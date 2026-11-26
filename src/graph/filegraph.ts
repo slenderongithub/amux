@@ -18,8 +18,8 @@ interface FileGraph {
 }
 
 const SRC_EXT = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go"]);
-// Build output and dependencies, plus niti's own sibling product: `niti-app/` is the desktop app
-// (its own product, sharing this tree), not part of the CLI, so it belongs neither in the CLI's
+// Build output and dependencies, plus niti's own sibling products: `niti-app/` and `niti-desktop/`
+// are the desktop app (Electron, and its Rust replacement; their own product, sharing this tree), not part of the CLI, so it belongs neither in the CLI's
 // dependency graph nor in what its agents are told the project contains. Listed by name rather
 // than inferred, because "which sibling directories are their own product" is a fact about this
 // repo that nothing in the tree states — and matched on any path segment, so the name must be one
@@ -30,7 +30,7 @@ const SRC_EXT = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".
 export const IGNORE = new Set([
   "node_modules", ".git", "dist", "build", ".niti", "vendor", ".next", "out", "target", "coverage",
   ".nuxt", ".svelte-kit", "__pycache__", ".venv", "venv", ".cache", ".turbo", ".output", ".gradle", ".idea",
-  "niti-app", "niti-relay", "niti-mobile",
+  "niti-app", "niti-desktop", "niti-relay", "niti-mobile",
 ]);
 
 // True when any segment of a project-relative path sits in IGNORE. The walk applies IGNORE as it

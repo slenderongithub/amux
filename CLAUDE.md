@@ -6,7 +6,7 @@ from this repository:
 | Product | Lives in | What it is | README |
 |---|---|---|---|
 | **CLI** (the main product) | `src/`, `tui/`, `web/`, `scripts/`, `bin/` | `niti` (Go TUI) + `niti-core` (Bun engine) + the web dashboard. | `tui/README.md` |
-| **Desktop app** | `niti-app/` | The same product as an Electron + React app over the same engine. | `niti-app/README.md` |
+| **Desktop app** | `niti-app/` → `niti-desktop/` | The same product as a desktop app over the same engine: the shipping Electron + React app, and its Rust (GPUI) rewrite with a new design language, built beside it until it matches every feature. | `niti-app/README.md`, `niti-desktop/README.md` |
 | **Relay** (companion) | `niti-relay/` | Cloudflare Worker + Durable Objects (or Bun): devices register under an email (only a name), forwards end-to-end encrypted frames between a Mac's core and a phone, sends pushes. Never sees content. | `niti-relay/README.md` |
 | **Mobile app** (companion) | `niti-mobile/` | Expo, iOS-first remote control for a running core: watch, steer, approve, pause. All work still runs on the Mac. | `niti-mobile/README.md` |
 
@@ -52,8 +52,8 @@ A doc change belongs in the same commit as the change it describes. `README.md`,
    design change on one gets its matching change on the other; `niti-mobile/src/lib/colors.test.ts`
    fails if the colour tokens drift. A change to `niti-app/src/renderer/src/lib/` or
    `src/remote/protocol.ts` is a change to the phone (and the relay): run their checks too.
-4. **Never let one product's files into another's view of the project.** `niti-app`, `niti-relay` and
-   `niti-mobile` are in the `IGNORE` set in `src/graph/filegraph.ts`, which bounds the `/graph` view
+4. **Never let one product's files into another's view of the project.** `niti-app`, `niti-desktop`,
+   `niti-relay` and `niti-mobile` are in the `IGNORE` set in `src/graph/filegraph.ts`, which bounds the `/graph` view
    and the project map in every agent's system prompt. Any other filter that lists project files
    must honour that set; `filegraph.test.ts` asserts it, so if you are about to make that test pass
    by editing the test, you have it backwards. IGNORE matches any path segment: only add names a
@@ -94,6 +94,10 @@ UI is a Go/Bubbletea terminal app (`tui/`) with none of this in it.
   equivalent. Animate with `motion`.
 - **Rule 3:** keep compound structures: a Card is `CardHeader` / `CardTitle` / `CardContent`, not
   arbitrary containers. The phone's `src/components/ui.tsx` mirrors the same variants and parts.
+- **The Rust app (`niti-desktop/`)** has its own design language (decided by the owner, November 2026):
+  its tokens live in `niti-desktop/src/ui/theme.rs` (light and dark) and its components in
+  `src/ui/kit.rs`; the shadcn rules in this section are for the Electron app and the web dashboard. The phone
+  follows the new look in a later pass; until then rule 3 holds between the phone and `niti-app/`.
 - **Rule 4:** semantic tokens only, never raw hex in components. Desktop: Tailwind variables from
   `niti-app/src/renderer/src/styles/globals.css` (the TUI's graphite / graphite light palettes).
   Phone: `niti-mobile/src/lib/colors.ts`, the same tokens. A new colour or palette change is proposed
@@ -113,6 +117,7 @@ UI is a Go/Bubbletea terminal app (`tui/`) with none of this in it.
 | The whole CLI end to end (core, remote path, CLI, TUI, real terminal, relay) | `zsh scripts/e2e/run.sh` |
 | Go TUI | `cd tui && go build ./... && go vet ./... && go test ./...` |
 | Desktop app (typecheck, tests, build, live, smoke, audit, perf) | `cd niti-app && npm run check` |
+| Desktop app, Rust | `cd niti-desktop && cargo test --lib && cargo test --test live && cargo build && bun scripts/smoke.ts && cargo clippy --all-targets` |
 | Relay | `cd niti-relay && bun test && bunx tsc --noEmit` |
 | Mobile | `cd niti-mobile && npm run typecheck && bun test ./src && npx expo export --platform ios` |
 | Agent quality | `bun run scripts/eval/run.ts --repeat 3` |
