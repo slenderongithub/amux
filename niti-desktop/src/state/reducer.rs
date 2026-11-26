@@ -250,15 +250,14 @@ fn close_streaming(a: &mut AgentView) {
 fn settle_running(a: &mut AgentView, time: i64, except: Option<&str>) {
     let start = a.items.len().saturating_sub(20);
     for it in a.items[start..].iter_mut() {
-        if let ItemKind::Tool { status, call_id, duration_ms, started_at, live, .. } = &mut it.kind {
-            if *status == ToolStatus::Running && (except.is_none() || call_id.as_deref() != except) {
+        if let ItemKind::Tool { status, call_id, duration_ms, started_at, live, .. } = &mut it.kind
+            && *status == ToolStatus::Running && (except.is_none() || call_id.as_deref() != except) {
                 *status = ToolStatus::Ok;
                 if duration_ms.is_none() {
                     *duration_ms = Some((time - *started_at).max(0));
                 }
                 *live = None;
             }
-        }
     }
 }
 
@@ -345,11 +344,10 @@ impl SessionState {
         let mut set: BTreeSet<i64> = self.changed_lines.get(path).map(|v| v.iter().copied().collect()).unwrap_or_default();
         for h in hunks {
             for l in &h.lines {
-                if l.k == "+" {
-                    if let Some(n) = l.n.filter(|n| *n > 0) {
+                if l.k == "+"
+                    && let Some(n) = l.n.filter(|n| *n > 0) {
                         set.insert(n);
                     }
-                }
             }
         }
         self.changed_lines.insert(path.clone(), set.into_iter().collect());
@@ -362,11 +360,10 @@ impl SessionState {
     }
 
     pub fn apply_event(&mut self, e: ServerEvent) {
-        if let Some(seq) = e.seq {
-            if !matches!(e.body, EventBody::Connection { .. } | EventBody::Resync { .. }) {
+        if let Some(seq) = e.seq
+            && !matches!(e.body, EventBody::Connection { .. } | EventBody::Resync { .. }) {
                 self.last_seq = self.last_seq.max(seq);
             }
-        }
         let time = e.time;
         match e.body {
             EventBody::AgentEvent { event } => self.apply_agent_event(event),
@@ -447,11 +444,10 @@ impl SessionState {
                 if !(self.status.starts_with("finished with") || self.status.starts_with("cancelled")) {
                     self.status = "done".into();
                 }
-                if let Some(g) = &self.goal_status {
-                    if g.state == "running" {
+                if let Some(g) = &self.goal_status
+                    && g.state == "running" {
                         self.status = format!("goal round {} done — starting the next", g.round);
                     }
-                }
                 for id in self.order.clone() {
                     if let Some(a) = self.agents.get_mut(&id) {
                         if a.status == AgentStatus::Working {
@@ -597,15 +593,14 @@ impl SessionState {
             return;
         }
         if ae.agent_id == "orchestrator" || ae.agent_id == "system" || !self.agents.contains_key(&ae.agent_id) {
-            if ae.kind == "error" || ae.kind == "warning" {
-                if let Some(n) = note_for(&ae.kind, &ae.payload) {
+            if (ae.kind == "error" || ae.kind == "warning")
+                && let Some(n) = note_for(&ae.kind, &ae.payload) {
                     let id = self.id();
                     self.system.push(Item { id, time: ae.time, kind: ItemKind::Note { tone: n.tone, text: n.text, key_error: n.key_error } });
                     if self.system.len() > 50 {
                         self.system.remove(0);
                     }
                 }
-            }
             return;
         }
         // Ids are handed out before borrowing the agent.
@@ -636,11 +631,10 @@ impl SessionState {
     /// Where a message typed mid-run goes when the user hasn't picked one: the focused agent if
     /// it's working, else the first working one, else the lead (the TUI's steerTarget rule).
     pub fn steer_target(&self, focused: Option<&str>) -> Option<String> {
-        if let Some(f) = focused {
-            if self.agents.get(f).is_some_and(|a| a.status == AgentStatus::Working) {
+        if let Some(f) = focused
+            && self.agents.get(f).is_some_and(|a| a.status == AgentStatus::Working) {
                 return Some(f.to_string());
             }
-        }
         self.order
             .iter()
             .find(|id| self.agents.get(*id).is_some_and(|a| a.status == AgentStatus::Working))
@@ -693,11 +687,10 @@ fn apply_to_agent(a: &mut AgentView, ae: &AgentEvent, fresh: u64, touched: &mut 
     // Live-view events first: they carry their own detail and don't mean "the agent moved on".
     match ae.kind.as_str() {
         "tool_output" => {
-            if let Some(i) = find_tool(a, call_id) {
-                if let ItemKind::Tool { live, .. } = &mut a.items[i].kind {
+            if let Some(i) = find_tool(a, call_id)
+                && let ItemKind::Tool { live, .. } = &mut a.items[i].kind {
                     *live = Some(ae.payload.split('\n').map(String::from).collect());
                 }
-            }
             return;
         }
         "todo" => {
@@ -714,15 +707,14 @@ fn apply_to_agent(a: &mut AgentView, ae: &AgentEvent, fresh: u64, touched: &mut 
             return;
         }
         "tool_end" => {
-            if let Some(i) = find_tool(a, call_id) {
-                if let ItemKind::Tool { status, duration_ms, live, .. } = &mut a.items[i].kind {
+            if let Some(i) = find_tool(a, call_id)
+                && let ItemKind::Tool { status, duration_ms, live, .. } = &mut a.items[i].kind {
                     *status = if ae.ok == Some(false) { ToolStatus::Fail } else { ToolStatus::Ok };
                     if ae.duration_ms.is_some() {
                         *duration_ms = ae.duration_ms;
                     }
                     *live = None;
                 }
-            }
             return;
         }
         _ => {}
@@ -774,8 +766,8 @@ fn apply_to_agent(a: &mut AgentView, ae: &AgentEvent, fresh: u64, touched: &mut 
             Some(Item { id, kind: ItemKind::Tool { tool, target, .. }, .. }) => (Some(*id), Some(tool.clone()), Some(target.clone())),
             _ => (None, None, None),
         };
-        if ae.kind == "file_edit" {
-            if let Some(path) = &ae.path {
+        if ae.kind == "file_edit"
+            && let Some(path) = &ae.path {
                 *bump_epoch = true;
                 let has_diff = ae.added.unwrap_or(0) > 0 || ae.removed.unwrap_or(0) > 0 || ae.hunks.as_ref().is_some_and(|h| !h.is_empty());
                 if has_diff {
@@ -818,7 +810,6 @@ fn apply_to_agent(a: &mut AgentView, ae: &AgentEvent, fresh: u64, touched: &mut 
                 }
                 return;
             }
-        }
         if ae.tool.as_deref() == Some("shell") || running_tool.as_deref() == Some("shell") {
             let item = Item {
                 id: running_id.unwrap_or(fresh),
@@ -860,14 +851,13 @@ fn apply_to_agent(a: &mut AgentView, ae: &AgentEvent, fresh: u64, touched: &mut 
             a.status = AgentStatus::Failed;
             return;
         }
-        if let Some(i) = i {
-            if let ItemKind::Tool { status, duration_ms, outcome, live, .. } = &mut a.items[i].kind {
+        if let Some(i) = i
+            && let ItemKind::Tool { status, duration_ms, outcome, live, .. } = &mut a.items[i].kind {
                 *status = if ae.ok == Some(false) { ToolStatus::Fail } else { ToolStatus::Ok };
                 *duration_ms = ae.duration_ms;
                 *outcome = ae.outcome.clone();
                 *live = None;
             }
-        }
         return;
     }
 
@@ -925,24 +915,22 @@ fn apply_to_agent(a: &mut AgentView, ae: &AgentEvent, fresh: u64, touched: &mut 
     }
     close_streaming(a);
     // niti's acceptance checks on a local agent's work: a checklist card, not a line of text.
-    if ae.protocol.as_deref() == Some("checks") {
-        if let Some(checks) = ae.checks.clone().filter(|c| !c.is_empty()) {
+    if ae.protocol.as_deref() == Some("checks")
+        && let Some(checks) = ae.checks.clone().filter(|c| !c.is_empty()) {
             let failing = checks.iter().filter(|c| !c.ok).count();
             a.items.push(Item { id: fresh, time: ae.time, kind: ItemKind::Checks { checks } });
             a.activity = if failing > 0 { format!("{failing} check{} to fix", if failing > 1 { "s" } else { "" }) } else { "checks pass".into() };
             cap_items(&mut a.items);
             return;
         }
-    }
     let Some(n) = note_for(&ae.kind, &ae.payload) else { return };
     a.activity = truncate(&n.text, 60);
     a.items.push(Item { id: fresh, time: ae.time, kind: ItemKind::Note { tone: n.tone, text: n.text, key_error: n.key_error } });
-    if ae.kind == "file_edit" {
-        if let Some(p) = &ae.path {
+    if ae.kind == "file_edit"
+        && let Some(p) = &ae.path {
             touched.push((p.clone(), Touch::Modified));
             *bump_epoch = true;
         }
-    }
     cap_items(&mut a.items);
 }
 
@@ -967,8 +955,8 @@ const GROUPABLE: &[&str] = &["Read", "List", "Find", "Search", "Inspect", "Check
 pub fn group_items(items: &[Item]) -> Vec<RenderItem<'_>> {
     let mut out: Vec<RenderItem> = Vec::new();
     for it in items {
-        if let ItemKind::Tool { status: ToolStatus::Ok, verb, duration_ms, .. } = &it.kind {
-            if GROUPABLE.contains(&verb.as_str()) {
+        if let ItemKind::Tool { status: ToolStatus::Ok, verb, duration_ms, .. } = &it.kind
+            && GROUPABLE.contains(&verb.as_str()) {
                 let d = duration_ms.unwrap_or(0);
                 match out.last_mut() {
                     Some(RenderItem::Group { verb: gv, items, duration_ms, .. }) if gv == verb => {
@@ -977,18 +965,16 @@ pub fn group_items(items: &[Item]) -> Vec<RenderItem<'_>> {
                         continue;
                     }
                     Some(RenderItem::One(prev)) => {
-                        if let ItemKind::Tool { status: ToolStatus::Ok, verb: pv, duration_ms: pd, .. } = &prev.kind {
-                            if pv == verb {
+                        if let ItemKind::Tool { status: ToolStatus::Ok, verb: pv, duration_ms: pd, .. } = &prev.kind
+                            && pv == verb {
                                 let group = RenderItem::Group { id: prev.id, verb: verb.clone(), items: vec![*prev, it], duration_ms: pd.unwrap_or(0) + d };
                                 *out.last_mut().expect("matched above") = group;
                                 continue;
                             }
-                        }
                     }
                     _ => {}
                 }
             }
-        }
         out.push(RenderItem::One(it));
     }
     out

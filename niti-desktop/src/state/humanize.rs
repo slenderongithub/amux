@@ -110,9 +110,9 @@ fn verb_for(tool: &str) -> String {
 /// "Read src/a.ts", "Run npm test", "Search TODO".
 pub fn describe_call(name: &str, args: &str) -> (String, String) {
     let verb = verb_for(name);
-    if verb == "Run" {
-        if let Ok(j) = serde_json::from_str::<serde_json::Value>(args) {
-            if let Some(cmd) = j.get("command").and_then(|c| c.as_str()) {
+    if verb == "Run"
+        && let Ok(j) = serde_json::from_str::<serde_json::Value>(args)
+            && let Some(cmd) = j.get("command").and_then(|c| c.as_str()) {
                 let rest: Vec<String> = j
                     .get("args")
                     .and_then(|a| a.as_array())
@@ -121,8 +121,6 @@ pub fn describe_call(name: &str, args: &str) -> (String, String) {
                 let full = format!("{} {}", cmd, rest.join(" "));
                 return (verb, truncate(full.trim(), 90));
             }
-        }
-    }
     for re in [&*RE_PATH, &*RE_CMD, &*RE_Q, &*RE_URL, &*RE_KEY] {
         if let Some(m) = re.captures(args).and_then(|c| c.get(1)) {
             return (verb, unescape(m.as_str()));

@@ -468,6 +468,8 @@ pub struct RuntimeStatus {
 
 /// The body of one event on `/events`. `seq` and `time` sit beside `kind` on the wire and are read
 /// separately (`Envelope`), so every variant here is only its own fields.
+// Events live for one batch on their way into the reducer: boxing the big ones buys nothing.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EventBody {

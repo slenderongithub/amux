@@ -94,11 +94,10 @@ pub fn user_env() -> &'static HashMap<String, String> {
     USER_ENV.get_or_init(|| {
         let mut env: HashMap<String, String> = std::env::vars().collect();
         let from_terminal = env.contains_key("TERM_PROGRAM") || env.contains_key("TERM");
-        if !from_terminal {
-            if let Some(shell) = login_shell_env() {
+        if !from_terminal
+            && let Some(shell) = login_shell_env() {
                 env.extend(shell);
             }
-        }
         let mut parts: Vec<String> = env.get("PATH").map(|p| p.split(':').filter(|s| !s.is_empty()).map(String::from).collect()).unwrap_or_default();
         for p in extra_paths() {
             if !parts.contains(&p) {
@@ -251,11 +250,10 @@ impl Core {
         let mut env = user_env().clone();
         env.extend(self.extra_env.clone());
         env.insert("NITI_TRUST".into(), "1".into());
-        if !env.contains_key("NITI_LLAMA_SERVER") {
-            if let Some(l) = dev_llama() {
+        if !env.contains_key("NITI_LLAMA_SERVER")
+            && let Some(l) = dev_llama() {
                 env.insert("NITI_LLAMA_SERVER".into(), l.display().to_string());
             }
-        }
         fs::create_dir_all(self.root.join(".niti")).ok();
         // Keep the previous run's log: after a crash, Restart must not erase the reason.
         let _ = fs::rename(self.log_path(), self.log_path().with_extension("log.1"));
