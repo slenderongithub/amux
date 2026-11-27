@@ -38,6 +38,8 @@ pub struct Ok_ {
     pub ok: bool,
     pub note: Option<String>,
     pub message: Option<String>,
+    /// POST /credentials: the agents that picked the new key up right away.
+    pub agents: Vec<String>,
 }
 
 impl Api {
@@ -209,6 +211,16 @@ impl Api {
         }
         Ok(self.get::<R>("/files")?.files)
     }
+    pub fn files_full(&self) -> Result<(Vec<String>, bool)> {
+        #[derive(serde::Deserialize)]
+        struct R {
+            files: Vec<String>,
+            #[serde(default)]
+            truncated: bool,
+        }
+        let r: R = self.get("/files")?;
+        Ok((r.files, r.truncated))
+    }
     pub fn file(&self, path: &str) -> Result<String> {
         #[derive(serde::Deserialize)]
         struct R {
@@ -220,15 +232,46 @@ impl Api {
     pub fn local_device(&self) -> Result<LocalDevice> {
         self.get("/local/device")
     }
-    pub fn catalog(&self, tab: &str, q: &str, sort: &str) -> Result<CatalogResult> {
-        let mut p = format!("tab={tab}");
-        if !q.is_empty() {
-            p.push_str(&format!("&q={}", enc(q)));
+    pub fn catalog(&self, q: &CatalogQuery) -> Result<CatalogResult> {
+        let mut p = format!("tab={}", q.tab);
+        if !q.q.is_empty() {
+            p.push_str(&format!("&q={}", enc(&q.q)));
         }
-        if !sort.is_empty() {
-            p.push_str(&format!("&sort={sort}"));
+        if !q.sort.is_empty() {
+            p.push_str(&format!("&sort={}", q.sort));
+        }
+        if q.tools {
+            p.push_str("&tools=1");
+        }
+        if q.fits {
+            p.push_str("&fits=1");
+        }
+        if !q.size.is_empty() {
+            p.push_str(&format!("&size={}", q.size));
+        }
+        if !q.format.is_empty() && q.format != "any" {
+            p.push_str(&format!("&format={}", q.format));
         }
         self.req("GET", &format!("/local/catalog?{p}"), None, Some(Duration::from_secs(45)))
+    }
+    pub fn found_models(&self) -> Result<Vec<FoundModel>> {
+        #[derive(serde::Deserialize)]
+        struct R {
+            models: Vec<FoundModel>,
+        }
+        Ok(self.req::<R>("GET", "/local/discover", None, Some(Duration::from_secs(45)))?.models)
+    }
+    pub fn add_found_model(&self, id: &str) -> Result<Value> {
+        self.post("/local/import", json!({ "id": id }))
+    }
+    pub fn team_fit(&self, models: &[String]) -> Result<TeamFit> {
+        self.post("/local/team-fit", json!({ "models": models }))
+    }
+    pub fn install_mlx(&self) -> Result<Value> {
+        self.post("/local/engine/mlx", json!({}))
+    }
+    pub fn remove_mlx(&self) -> Result<Value> {
+        self.req("DELETE", "/local/engine/mlx", None, None)
     }
     pub fn model_detail(&self, repo: &str) -> Result<ModelDetail> {
         self.req("GET", &format!("/local/catalog/model?repo={}", enc(repo)), None, Some(Duration::from_secs(45)))

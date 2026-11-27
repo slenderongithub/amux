@@ -24,7 +24,8 @@ const run = /SMOKE run done: ok=true approvals=(\d+) diffs=(\d+)/.exec(out);
 const fails: string[] = [];
 if (!run) fails.push("the run did not finish ok");
 else if (Number(run[1]) < 2 || Number(run[2]) < 2) fails.push(`expected 2+ approvals and diffs, got ${run[1]} and ${run[2]}`);
-if (pages !== 14) fails.push(`showed ${pages} of 14 pages`);
+// Seven idle pages, then all seven again in both appearances with a run on them.
+if (pages !== 21) fails.push(`showed ${pages} of 21 pages`);
 if (!out.includes("SMOKE OK")) fails.push("did not reach the end");
 if (/panicked/.test(err)) fails.push(`panic:\n${err.split("\n").filter((l) => /panicked|error/.test(l)).slice(0, 5).join("\n")}`);
 if (code !== 0 && !fails.length) fails.push(`exit ${code}`);

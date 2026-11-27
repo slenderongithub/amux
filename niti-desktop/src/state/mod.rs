@@ -5,3 +5,5 @@ pub mod diff;
 pub mod format;
 pub mod humanize;
 pub mod reducer;
+pub mod physics;
+pub mod stats;

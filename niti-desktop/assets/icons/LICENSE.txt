@@ -1,0 +1,2 @@
+Solar icons (Bold) by 480 Design, licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Fetched from the Iconify API (solar:*) and saved under the names the app uses (see the README).

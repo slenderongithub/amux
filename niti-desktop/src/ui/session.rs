@@ -1,864 +1,1597 @@
-//! The session page: the team down the left, one transcript (or every agent's, side by side) in
-//! the middle, and a floating composer with the pending approvals stacked above it.
+//! The session page (niti-app/.../features/session and features/files): the agents rail, the
+//! centre (every agent side by side, one agent, or a file, as tabs in one strip), the summary card,
+//! the comm feed, the composer, and the project's files on the right.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
-use gpui_component::input::Textarea;
+use gpui_component::button::{Button, ButtonRounded, ButtonVariants as _};
+use gpui_component::input::{Input, InputEvent, InputState, Textarea};
+use gpui_component::Disableable as _;
+use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
+use gpui_component::resizable::{h_resizable, resizable_panel};
+use gpui_component::switch::Switch;
 use gpui_component::text::TextView;
+use gpui_component::Sizable as _;
+use std::collections::{HashMap, HashSet};
 
-use super::kit::{self, Variant, icon, motion, spring};
-use super::theme::{MONO, R_CARD, R_PANEL, Tokens, Tone, tokens};
+use super::kit::{self, ic, icon};
+use super::theme::{MONO, R_LG, R_SM, Tokens, tint, tokens};
 use super::workspace::{Mode, Target, Workspace};
 use crate::core::types::*;
-use crate::state::diff::{RowKind, to_rows, parse_unified};
-use crate::state::format::{fmt_cost, fmt_tokens};
-use crate::state::humanize::{NoteTone, fmt_dur, group_label, tool_dur};
-use crate::state::reducer::{AgentStatus, AgentView, Item, ItemKind, RenderItem, ToolStatus, group_items};
+use crate::state::diff::{Row, RowKind, to_rows};
+use crate::state::format::{fmt_cost, fmt_tokens, greeting};
+use crate::state::humanize::{NoteTone, fmt_dur, group_label, past_verb, tool_dur, truncate};
+use crate::state::reducer::{AgentStatus, AgentView, FeedKind, Item, ItemKind, RenderItem, Touch, ToolStatus, group_items};
 
-const DIFF_ROWS: usize = 48;
-const SHELL_LINES: usize = 14;
+const WINDOW: usize = 150;
 
-pub fn status_chip(a: &AgentView, t: &Tokens) -> Div {
-    match a.status {
-        AgentStatus::Working => kit::chip("Working", Tone::Info, Some("loader-circle"), t),
-        AgentStatus::Done => kit::chip("Done", Tone::Success, Some("circle-check"), t),
-        AgentStatus::Failed => kit::chip("Failed", Tone::Danger, Some("circle-x"), t),
-        AgentStatus::Idle => kit::chip("Idle", Tone::Neutral, None, t),
+/// What the session page keeps between frames.
+pub struct SessionUi {
+    pub file_filter: Entity<InputState>,
+    pub only_touched: bool,
+    pub expanded: HashSet<String>,
+    pub files: Option<Vec<String>>,
+    pub truncated: bool,
+    files_epoch: Option<u64>,
+    pub open: HashSet<String>,
+    pub limits: HashMap<String, usize>,
+    pub scrolls: HashMap<String, ScrollHandle>,
+    pub follow: HashMap<String, bool>,
+    pub seen: HashMap<String, usize>,
+    pub summary_hidden: Option<i64>,
+    pub menu_sel: usize,
+    pub mention_files: Option<Vec<String>>,
+    pub last_esc: i64,
+    placeholder: String,
+    _sub: Subscription,
+}
+
+impl SessionUi {
+    pub fn new(window: &mut Window, cx: &mut Context<Workspace>) -> SessionUi {
+        let file_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter files…"));
+        let sub = cx.subscribe(&file_filter, |_, _, _: &InputEvent, cx| cx.notify());
+        SessionUi {
+            file_filter,
+            only_touched: false,
+            expanded: HashSet::new(),
+            files: None,
+            truncated: false,
+            files_epoch: None,
+            open: HashSet::new(),
+            limits: HashMap::new(),
+            scrolls: HashMap::new(),
+            follow: HashMap::new(),
+            seen: HashMap::new(),
+            summary_hidden: None,
+            menu_sel: 0,
+            mention_files: None,
+            last_esc: 0,
+            placeholder: String::new(),
+            _sub: sub,
+        }
     }
 }
 
-impl Workspace {
-    pub fn render_session(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = tokens(cx).clone();
-        let empty = self.s.ordered().all(|a| a.items.is_empty()) && !self.s.active && self.s.summary.is_none();
-        let main: AnyElement = if empty {
-            self.render_welcome(cx).into_any_element()
-        } else if let Some(id) = self.focus.clone().filter(|id| self.s.agents.contains_key(id)) {
-            div().size_full().px(px(4.)).pb(px(150.)).child(self.render_transcript(&id, true, cx)).into_any_element()
-        } else {
-            let ids: Vec<String> = self.s.order.clone();
-            let n = ids.len().max(1);
-            let mut row = div().id("columns").flex().gap(px(14.)).size_full().pb(px(150.)).overflow_x_scroll();
-            for id in ids {
-                row = row.child(div().h_full().flex_1().min_w(px(if n > 2 { 380. } else { 420. })).child(self.render_transcript(&id, n == 1, cx)));
-            }
-            row.into_any_element()
-        };
-        div()
-            .relative()
-            .size_full()
-            .flex()
-            .gap(px(14.))
-            .pl(px(4.))
-            .pr(px(20.))
-            .pt(px(6.))
-            .child(self.render_team(cx))
-            .child(div().relative().flex_1().min_w_0().h_full().child(main).child(
-                div()
-                    .absolute()
-                    .bottom(px(10.))
-                    .left_0()
-                    .right_0()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(self.render_approvals(cx))
-                    .child(self.render_composer(cx)),
-            ))
-            .when(t.dark, |d| d)
+fn toggle_open(w: &mut Workspace, key: &str) {
+    if !w.sess.open.remove(key) {
+        w.sess.open.insert(key.to_string());
     }
+}
 
-    /// The team as a column of cards: avatar, role, model, state, what it's doing now.
-    fn render_team(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = tokens(cx).clone();
-        let all = self.focus.is_none();
-        let mut col = div().id("team").flex().flex_col().gap(px(6.)).w(px(232.)).flex_none().h_full().overflow_y_scroll().pb(px(16.));
-        col = col.child(
-            div()
-                .id("team-all")
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .px(px(12.))
-                .py(px(9.))
-                .rounded(px(14.))
-                .cursor_pointer()
-                .when(all, |d| d.bg(t.card).shadow(t.lift()))
-                .when(!all, |d| d.hover(|s| s.bg(t.hover)))
-                .child(div().size(px(28.)).rounded(px(9.)).bg(t.sunken).flex().items_center().justify_center().child(icon("layers", 14., t.ink_2)))
-                .child(div().flex_1().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("Everyone"))
-                .child(kit::caption(format!("{}", self.s.order.len()), &t))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.focus = None;
-                    cx.notify();
-                })),
-        );
-        col = col.child(div().px(px(12.)).pt(px(10.)).pb(px(2.)).child(kit::eyebrow("Team", &t)));
-        for a in self.s.ordered() {
-            let on = self.focus.as_deref() == Some(&a.id);
-            let id = a.id.clone();
-            let lead = self.s.lead_id.as_deref() == Some(&a.id);
-            let color = t.agent(a.index);
-            let working = a.status == AgentStatus::Working;
-            let ctx = a.ctx_pct();
-            col = col.child(
+pub fn render(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) -> AnyElement {
+    let t = tokens(cx).clone();
+    let show_rail = !ws.focus_mode;
+    let show_context = ws.context_pane && !ws.focus_mode;
+    ws.load_files(cx);
+
+    let main = div()
+        .relative()
+        .size_full()
+        .flex()
+        .flex_col()
+        .min_h_0()
+        .child(div().flex_1().min_h_0().child(transcript_area(ws, window, cx)))
+        .children(summary_card(ws, cx))
+        .children(comm_feed(ws, cx))
+        .child(composer(ws, window, cx))
+        .when(!show_context && !ws.focus_mode, |d| {
+            d.child(div().absolute().right(px(8.)).top(px(6.)).child(Button::new("show-files").ghost().xsmall().icon(ic("folder-tree")).tooltip("Show files").on_click(cx.listener(|w, _, _, cx| w.toggle_context_pane(Some(true), cx)))))
+        });
+
+    let mut group = h_resizable(SharedString::from(format!("session-{show_rail}-{show_context}")));
+    if show_rail {
+        group = group.child(resizable_panel().size(px(248.)).size_range(px(232.)..px(420.)).child(div().size_full().bg(t.sidebar.opacity(0.4)).child(agents_rail(ws, cx))));
+    }
+    group = group.child(resizable_panel().child(main));
+    if show_context {
+        group = group.child(resizable_panel().size(px(280.)).size_range(px(240.)..px(560.)).child(context_pane(ws, cx)));
+    }
+    div().size_full().child(group).into_any_element()
+}
+
+// --- the agents rail -------------------------------------------------------------------------
+
+fn section(title: impl Into<SharedString>, action: Option<AnyElement>, body: impl IntoElement, t: &Tokens) -> Div {
+    div()
+        .px(px(12.))
+        .pb(px(16.))
+        .child(div().flex().items_center().gap(px(8.)).h(px(32.)).px(px(4.)).child(div().flex_1().min_w_0().truncate().child(kit::eyebrow(title.into(), t))).children(action))
+        .child(body)
+}
+
+fn agents_rail(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl IntoElement {
+    let t = tokens(cx).clone();
+    let c = ws.s.task_counts();
+    let mut team = div().flex().flex_col().gap(px(4.));
+    let agents: Vec<AgentView> = ws.s.ordered().cloned().collect();
+    for a in &agents {
+        let lead = ws.s.lead_id.as_deref() == Some(&a.id);
+        let sel = ws.focused_agent.as_deref() == Some(&a.id);
+        team = team.child(agent_row(a, lead, sel, cx));
+    }
+    let mut col = div().id("agents-rail").size_full().overflow_y_scroll().pt(px(12.)).child(section(format!("Team · {}", agents.len()), None, team, &t));
+
+    if !ws.s.tasks.is_empty() {
+        let mut list = div().flex().flex_col().gap(px(2.));
+        for task in ws.s.tasks.iter().take(12) {
+            let (glyph, color) = task_glyph(task.status, &t);
+            let who = ws.s.agent(task.assigned_to.as_deref().or(task.role.as_deref()).unwrap_or(""));
+            list = list.child(
                 div()
-                    .id(SharedString::from(format!("agent-{}", a.id)))
                     .flex()
-                    .flex_col()
+                    .items_start()
                     .gap(px(8.))
-                    .p(px(12.))
-                    .rounded(px(16.))
-                    .cursor_pointer()
-                    .when(on, |d| d.bg(t.card).shadow(t.lift()))
-                    .when(!on, |d| d.hover(|s| s.bg(t.hover)))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .child(kit::avatar(a.index, 34., working.then_some(color), &t))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .min_w_0()
-                                    .flex_1()
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(5.))
-                                            .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).truncate().child(a.cfg.role.clone()))
-                                            .when(lead, |d| d.child(icon("crown", 12., t.tones.warning.1))),
-                                    )
-                                    .child(div().text_size(px(11.5)).text_color(t.ink_3).truncate().child(a.cfg.model.clone())),
-                            )
-                            .child(if working { kit::live_dot(SharedString::from(format!("live-{}", a.id)), color, cx) } else { div().into_any_element() }),
-                    )
-                    .when(!a.activity.is_empty(), |d| d.child(div().text_size(px(12.)).text_color(t.ink_2).line_clamp(2).child(a.activity.clone())))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(status_chip(a, &t))
-                            .child(div().flex_1().child(kit::progress(SharedString::from(format!("ctx-{}", a.id)), ctx as f32, 4., cx)))
-                            .child(kit::caption(fmt_tokens(a.usage.input_tokens + a.usage.output_tokens), &t)),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.focus = Some(id.clone());
-                        cx.notify();
-                    })),
-            );
-        }
-        // The orchestrator's own problems (run failures, sandbox warnings).
-        for (i, it) in self.s.system.iter().rev().take(3).enumerate() {
-            if let ItemKind::Note { text, tone, .. } = &it.kind {
-                col = col.child(
-                    div()
-                        .id(SharedString::from(format!("sys-{i}")))
-                        .mt(px(6.))
-                        .p(px(10.))
-                        .rounded(px(12.))
-                        .bg(t.tone(if *tone == NoteTone::Error { Tone::Danger } else { Tone::Warning }).0)
-                        .text_size(px(11.5))
-                        .text_color(t.tone(if *tone == NoteTone::Error { Tone::Danger } else { Tone::Warning }).1)
-                        .child(text.clone()),
-                );
-            }
-        }
-        col
-    }
-
-    fn render_welcome(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = tokens(cx).clone();
-        let ideas = ["Add tests for the parts with none", "Find and fix one real bug", "Explain how this project fits together", "Tidy the README"];
-        let mut chips = div().flex().flex_wrap().justify_center().gap(px(8.)).max_w(px(620.));
-        for (i, idea) in ideas.iter().enumerate() {
-            let text = idea.to_string();
-            chips = chips.child(
-                div()
-                    .id(SharedString::from(format!("idea-{i}")))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .px(px(12.))
-                    .h(px(32.))
-                    .rounded_full()
-                    .bg(t.card)
-                    .shadow(t.lift())
-                    .text_size(px(12.5))
-                    .text_color(t.ink_2)
-                    .cursor_pointer()
-                    .hover(|s| s.text_color(t.ink))
-                    .child(icon("sparkles", 13., t.accent))
-                    .child(*idea)
-                    .on_click(cx.listener(move |this, _, window, cx| this.set_composer(&text, window, cx)))
-                    .with_spring(SharedString::from(format!("idea-in-{i}")), spring(motion::BOUNCY, 1.0f32, cx).from(-(i as f32) * 0.25), |d, v| {
-                        let v = v.clamp(0.0, 1.0);
-                        d.opacity(v).mt(px((1.0 - v) * 10.0))
-                    }),
-            );
-        }
-        let n = self.s.order.len();
-        let mut faces = div().flex().items_center();
-        for a in self.s.ordered() {
-            faces = faces.child(div().ml(px(-8.)).child(kit::avatar(a.index, 40., Some(t.ground), &t)));
-        }
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(18.))
-            .pb(px(170.))
-            .child(faces.pl(px(8.)))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(div().text_size(px(30.)).font_weight(FontWeight::BOLD).child("What should the team build?"))
-                    .child(div().text_size(px(14.)).text_color(t.ink_3).child(format!(
-                        "{n} agent{} ready. The lead plans your goal into tasks across the team.",
-                        if n == 1 { "" } else { "s" }
-                    ))),
-            )
-            .child(chips)
-    }
-
-    fn render_transcript(&self, id: &str, wide: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = tokens(cx).clone();
-        let Some(a) = self.s.agent(id) else { return div() };
-        let color = t.agent(a.index);
-        let lead = self.s.lead_id.as_deref() == Some(id);
-        let mut body = div().flex().flex_col().gap(px(10.)).px(px(if wide { 28. } else { 18. })).pt(px(6.)).pb(px(20.));
-        if wide {
-            body = body.max_w(px(860.)).mx_auto().w_full();
-        }
-        if a.items.is_empty() {
-            body = body.child(div().py(px(30.)).flex().justify_center().child(kit::caption(if a.status == AgentStatus::Working { "Thinking…" } else { "Nothing yet" }, &t)));
-        }
-        for ri in group_items(&a.items) {
-            body = body.child(self.render_item(&a.id, ri, cx));
-        }
-        if lead
-            && let Some(sum) = &self.s.summary {
-                body = body.child(self.render_summary(sum, cx));
-            }
-        if a.status == AgentStatus::Working && !a.items.last().is_some_and(|i| matches!(i.kind, ItemKind::Tool { status: ToolStatus::Running, .. } | ItemKind::Text { streaming: true, .. })) {
-            body = body.child(div().flex().items_center().gap(px(8.)).child(kit::spinner(SharedString::from(format!("think-{id}")), 14., t.ink_3, cx)).child(kit::caption("Thinking", &t)));
-        }
-        let scroll_id = SharedString::from(format!("tx-{id}"));
-        kit::card(&t)
-            .size_full()
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .px(px(18.))
-                    .py(px(12.))
-                    .child(kit::avatar(a.index, 30., None, &t))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().flex().items_center().gap(px(6.)).child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(a.cfg.role.clone())).when(lead, |d| d.child(kit::chip("Lead", Tone::Warning, Some("crown"), &t))))
-                            .child(div().text_size(px(11.5)).text_color(t.ink_3).truncate().child(format!("{} · {}", a.cfg.provider, a.cfg.model))),
-                    )
-                    .child(status_chip(a, &t))
-                    .child(div().w(px(3.)).h(px(22.)).rounded_full().bg(color)),
-            )
-            .when_some(a.todos.clone(), |d, todos| d.child(render_todos(&todos, &t)))
-            .child(kit::divider(&t))
-            .child(
-                div()
-                    .id(scroll_id)
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(body),
-            )
-    }
-
-    fn render_item(&self, agent: &str, ri: RenderItem<'_>, cx: &mut Context<Self>) -> AnyElement {
-        let t = tokens(cx).clone();
-        match ri {
-            RenderItem::Group { id, verb, items, duration_ms } => {
-                let target = match &items[0].kind {
-                    ItemKind::Tool { target, .. } => target.clone(),
-                    _ => String::new(),
-                };
-                tool_row(
-                    SharedString::from(format!("g-{agent}-{id}")),
-                    "check",
-                    t.tones.success.1,
-                    group_label(&verb, items.len(), if items.len() == 1 { &target } else { "" }),
-                    String::new(),
-                    tool_dur(Some(duration_ms)),
-                    &t,
-                    cx,
-                    None,
-                )
-                .into_any_element()
-            }
-            RenderItem::One(it) => self.render_one(agent, it, cx),
-        }
-    }
-
-    fn render_one(&self, agent: &str, it: &Item, cx: &mut Context<Self>) -> AnyElement {
-        let t = tokens(cx).clone();
-        let key = |p: &str| SharedString::from(format!("{p}-{agent}-{}", it.id));
-        match &it.kind {
-            ItemKind::Text { text, streaming } => {
-                let md = TextView::markdown(key("md"), text.clone()).selectable(true).text_size(px(14.)).text_color(t.ink);
-                div()
-                    .relative()
-                    .child(md)
-                    .when(*streaming, |d| d.child(div().mt(px(2.)).w(px(8.)).h(px(15.)).rounded(px(2.)).bg(t.accent).with_animation(key("caret"), Animation::new(std::time::Duration::from_millis(1000)).repeat(), |d, v| d.opacity(if v < 0.5 { 1.0 } else { 0.25 }))))
-                    .into_any_element()
-            }
-            ItemKind::Tool { verb, target, status, duration_ms, live, outcome, error, .. } => {
-                let (ic, color) = match status {
-                    ToolStatus::Running => ("loader-circle", t.tones.info.1),
-                    ToolStatus::Ok => ("check", t.tones.success.1),
-                    ToolStatus::Fail => ("x", t.tones.danger.1),
-                };
-                let live_lines = live.as_ref().map(|l| l.iter().rev().take(6).rev().cloned().collect::<Vec<_>>());
-                let extra = error.clone().or_else(|| outcome.clone());
-                tool_row(key("tool"), ic, color, verb.clone(), target.clone(), tool_dur(*duration_ms), &t, cx, Some(*status == ToolStatus::Running))
-                    .when_some(live_lines, |d, lines| {
-                        d.child(
-                            div()
-                                .ml(px(26.))
-                                .mt(px(6.))
-                                .p(px(10.))
-                                .rounded(px(10.))
-                                .bg(t.raised)
-                                .font_family(MONO)
-                                .text_size(px(11.5))
-                                .text_color(t.ink_3)
-                                .children(lines.into_iter().map(|l| div().truncate().child(l))),
-                        )
-                    })
-                    .when_some(extra, |d, e| d.child(div().ml(px(26.)).mt(px(4.)).text_size(px(12.)).text_color(if error.is_some() { t.tones.danger.1 } else { t.ink_3 }).child(e)))
-                    .into_any_element()
-            }
-            ItemKind::Shell { command, ok, duration_ms, outcome, body, lines, exit_code, .. } => {
-                let tone = if *ok { Tone::Success } else { Tone::Danger };
-                let shown: Vec<String> = body.iter().take(SHELL_LINES).cloned().collect();
-                let more = (*lines as usize).saturating_sub(shown.len());
-                div()
-                    .rounded(px(R_PANEL))
-                    .bg(t.raised)
-                    .border_1()
-                    .border_color(t.line)
-                    .overflow_hidden()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .px(px(12.))
-                            .py(px(8.))
-                            .child(icon("terminal", 14., t.ink_3))
-                            .child(div().flex_1().min_w_0().truncate().font_family(MONO).text_size(px(12.5)).text_color(t.ink).child(format!("$ {command}")))
-                            .child(kit::chip(
-                                match exit_code {
-                                    Some(c) if *c != 0 => format!("exit {c}"),
-                                    _ => if *ok { "ok".into() } else { "failed".into() },
-                                },
-                                tone,
-                                None,
-                                &t,
-                            ))
-                            .child(kit::caption(fmt_dur(*duration_ms), &t)),
-                    )
-                    .when(!shown.is_empty(), |d| {
-                        d.child(kit::divider(&t)).child(
-                            div()
-                                .px(px(12.))
-                                .py(px(8.))
-                                .font_family(MONO)
-                                .text_size(px(11.5))
-                                .text_color(t.ink_2)
-                                .children(shown.into_iter().map(|l| div().min_h(px(16.)).child(l)))
-                                .when(more > 0, |d| d.child(div().pt(px(4.)).text_color(t.ink_4).child(format!("… {more} more lines")))),
-                        )
-                    })
-                    .when_some(outcome.clone(), |d, o| d.child(div().px(px(12.)).pb(px(8.)).text_size(px(12.)).text_color(t.ink_3).child(o)))
-                    .into_any_element()
-            }
-            ItemKind::Diff { path, created, added, removed, hunks, more, .. } => render_diff(key("diff"), path, *created, *added, *removed, hunks, *more, &t, cx).into_any_element(),
-            ItemKind::Note { tone, text, key_error } => match tone {
-                NoteTone::User => div()
-                    .flex()
-                    .justify_end()
-                    .child(div().max_w(relative(0.8)).px(px(14.)).py(px(10.)).rounded(px(18.)).rounded_br(px(6.)).bg(t.sunken).text_size(px(13.5)).child(text.clone()))
-                    .into_any_element(),
-                NoteTone::Thought => div().flex().gap(px(8.)).child(icon("brain", 13., t.ink_4)).child(div().text_size(px(12.5)).italic().text_color(t.ink_3).child(text.clone())).into_any_element(),
-                NoteTone::Step => div().flex().items_center().gap(px(8.)).child(icon("circle-dot", 13., t.accent)).child(div().text_size(px(12.5)).text_color(t.ink_2).child(text.clone())).into_any_element(),
-                NoteTone::Info => div().flex().gap(px(8.)).child(icon("info", 13., t.ink_3)).child(div().text_size(px(12.5)).text_color(t.ink_2).child(text.clone())).into_any_element(),
-                NoteTone::Warning | NoteTone::Error => {
-                    let tn = if *tone == NoteTone::Error { Tone::Danger } else { Tone::Warning };
-                    let (bg, ink) = t.tone(tn);
-                    div()
-                        .flex()
-                        .gap(px(10.))
-                        .p(px(12.))
-                        .rounded(px(14.))
-                        .bg(bg)
-                        .child(icon(if tn == Tone::Danger { "circle-x" } else { "triangle-alert" }, 15., ink))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(6.))
-                                .min_w_0()
-                                .child(div().text_size(px(12.5)).text_color(ink).child(text.clone()))
-                                .when(*key_error, |d| {
-                                    d.child(kit::button(key("fixkey"), "Check the provider key").small().on_click(cx.listener(|this, _, _, cx| this.go(super::workspace::Page::Settings, cx))))
-                                }),
-                        )
-                        .into_any_element()
-                }
-            },
-            ItemKind::PlanDone { steps } => div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(icon("list-checks", 14., t.tones.success.1))
-                .child(div().text_size(px(12.5)).text_color(t.ink_2).child(format!("Checklist complete · {steps} step{}", if *steps == 1 { "" } else { "s" })))
-                .into_any_element(),
-            ItemKind::Checks { checks } => render_checks(checks, &t).into_any_element(),
-        }
-    }
-
-    fn render_summary(&self, s: &TurnSummary, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = tokens(cx).clone();
-        let (tone, ic, title) = if s.cancelled {
-            (Tone::Neutral, "square", "Stopped")
-        } else if s.ok {
-            (Tone::Success, "circle-check", "Done")
-        } else {
-            (Tone::Warning, "triangle-alert", "Finished with problems")
-        };
-        let (bg, ink) = t.tone(tone);
-        let mut files = div().flex().flex_col().gap(px(4.));
-        for f in s.files.iter().take(8) {
-            let p = f.path.clone();
-            files = files.child(
-                div()
-                    .id(SharedString::from(format!("sumf-{}", f.path)))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .px(px(8.))
+                    .rounded(px(R_SM - 2.))
+                    .px(px(4.))
                     .py(px(4.))
-                    .rounded(px(8.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(t.hover))
-                    .child(icon("file-text", 13., t.ink_3))
-                    .child(div().flex_1().min_w_0().truncate().font_family(MONO).text_size(px(12.)).child(f.path.clone()))
-                    .child(div().text_size(px(11.5)).text_color(t.add_ink).child(format!("+{}", f.added)))
-                    .child(div().text_size(px(11.5)).text_color(t.del_ink).child(format!("−{}", f.removed)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.go(super::workspace::Page::Files, cx);
-                        this.open_file(p.clone(), cx);
-                    })),
+                    .text_size(px(12.))
+                    .line_height(px(18.))
+                    .child(div().w(px(12.)).flex_none().text_center().font_family(MONO).text_size(px(11.)).text_color(color).child(glyph))
+                    .child(div().flex_1().min_w_0().when(task.status == TaskStatus::Done, |d| d.text_color(t.muted_fg)).child(task.description.clone()))
+                    .when_some(who, |d, a| d.child(div().mt(px(1.)).flex_none().child(img(SharedString::from(format!("avatars/niti{}.png", a.index % 6 + 1))).size(px(14.))))),
             );
         }
-        let mut next = div().flex().flex_wrap().gap(px(6.));
-        for (i, n) in s.next.iter().take(4).enumerate() {
-            let text = n.clone();
-            next = next.child(
-                kit::button(SharedString::from(format!("next-{i}")), n.clone())
-                    .small()
-                    .icon("arrow-right")
-                    .on_click(cx.listener(move |this, _, window, cx| this.set_composer(&text, window, cx))),
-            );
+        let pct = if c.total > 0 { c.done as f32 * 100.0 / c.total as f32 } else { 0.0 };
+        let board = Button::new("rail-board").ghost().xsmall().label("Board").icon(ic("arrow-right")).on_click(cx.listener(|w, _, _, cx| w.go(super::workspace::Page::Tasks, cx)));
+        col = col.child(section(format!("Tasks · {}/{}", c.done, c.total), Some(board.into_any_element()), div().child(div().mx(px(4.)).mb(px(8.)).child(kit::bar("rail-tasks", pct, 4., t.success, cx))).child(list), &t));
+    }
+
+    if !ws.info.mcp.is_empty() || !ws.info.lsp.is_empty() {
+        let mut list = div().flex().flex_col().gap(px(4.)).px(px(4.)).text_size(px(12.));
+        for l in &ws.info.lsp {
+            list = list.child(div().flex().items_center().gap(px(8.)).child(div().size(px(6.)).rounded_full().bg(if l.running { t.success } else { t.muted_fg.opacity(0.4) })).child(icon("cpu", 12., t.muted_fg)).child(div().flex_1().min_w_0().truncate().child(l.name.clone())).child(div().text_size(px(10.5)).text_color(t.muted_fg).child("lsp")));
         }
-        div()
-            .mt(px(6.))
-            .p(px(16.))
-            .rounded(px(R_CARD - 4.))
-            .bg(t.raised)
-            .border_1()
-            .border_color(t.line)
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(div().size(px(30.)).rounded(px(10.)).bg(bg).flex().items_center().justify_center().child(icon(ic, 15., ink)))
-                    .child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).child(title))
-                    .child(div().flex_1())
-                    .child(kit::caption(format!("{} · {} tokens · {}", fmt_dur(s.duration_ms), fmt_tokens(s.tokens), fmt_cost(s.cost, s.cost_known)), &t)),
-            )
-            .when(!s.summary.trim().is_empty(), |d| d.child(TextView::markdown("summary-md", s.summary.clone()).text_size(px(13.5)).text_color(t.ink_2)))
-            .when(!s.files.is_empty(), |d| d.child(files))
-            .when(!s.next.is_empty(), |d| d.child(div().flex().flex_col().gap(px(6.)).child(kit::eyebrow("Next", &t)).child(next)))
-            .with_spring("summary-in", spring(motion::BOUNCY, 1.0f32, cx).from(0.0), |d, v| d.opacity(v.clamp(0.0, 1.0)).mt(px(6. + (1.0 - v) * 16.0)))
-    }
-
-    /// Pending approvals as cards above the composer: what, who, the diff or command, a
-    /// countdown to the core's own deny, and the answers.
-    fn render_approvals(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = tokens(cx).clone();
-        let mut col = div().flex().flex_col().gap(px(8.)).w_full().max_w(px(820.));
-        let n = self.s.approvals.len();
-        let safe = self.s.approvals.iter().filter(|a| !a.dangerous.unwrap_or(false)).count();
-        for (i, req) in self.s.approvals.iter().take(2).enumerate() {
-            col = col.child(self.render_approval(req, i, cx));
+        for m in &ws.info.mcp {
+            list = list.child(div().flex().items_center().gap(px(8.)).child(div().size(px(6.)).rounded_full().bg(t.success)).child(icon("cpu", 12., t.muted_fg)).child(div().flex_1().min_w_0().truncate().child(m.name.clone())).child(div().text_size(px(10.5)).text_color(t.muted_fg).child(format!("{} tools", m.tools))));
         }
-        if n > 1 {
-            col = col.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px(px(6.))
-                    .child(kit::caption(format!("{n} requests waiting"), &t))
-                    .when(safe > 1, |d| d.child(kit::button("approve-all", format!("Allow all {safe}")).small().on_click(cx.listener(|this, _, _, cx| this.approve_all(cx))))),
-            );
-        }
-        col
-    }
-
-    fn render_approval(&self, req: &ApprovalRequest, i: usize, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = tokens(cx).clone();
-        let who = self.s.agent(&req.agent_id).map(|a| (a.cfg.role.clone(), a.index)).unwrap_or((req.agent_id.clone(), 0));
-        let get = |k: &str| req.input.get(k).and_then(|v| v.as_str()).map(String::from);
-        let (verb, target) = match req.tool.as_str() {
-            "shell" | "bash" => ("run", get("command").unwrap_or_default()),
-            "write_file" => ("write", get("path").unwrap_or_default()),
-            "edit" => ("edit", get("path").unwrap_or_default()),
-            "web_fetch" => ("fetch", get("url").unwrap_or_default()),
-            "web_search" => ("search the web for", get("query").unwrap_or_default()),
-            other => (other, String::new()),
-        };
-        let dangerous = req.dangerous.unwrap_or(false);
-        let diff = get("diff").map(|d| parse_unified(&d));
-        let id = req.id;
-        let now = now_ms();
-        let frac = req.expires_at.map(|e| ((e - now) as f32 / 300_000.0).clamp(0.0, 1.0));
-        let secs = req.expires_at.map(|e| ((e - now) / 1000).max(0));
-        let key = |p: &str| SharedString::from(format!("{p}-{}-{i}", id.unwrap_or(-1)));
-        div()
-            .w_full()
-            .rounded(px(R_CARD))
-            .bg(t.card)
-            .shadow(t.float())
-            .border_1()
-            .border_color(if dangerous { t.tones.danger.1.opacity(0.5) } else { t.line })
-            .overflow_hidden()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .px(px(16.))
-                    .pt(px(14.))
-                    .pb(px(10.))
-                    .child(kit::avatar(who.1, 28., None, &t))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().flex().items_center().gap(px(6.)).text_size(px(13.5)).child(div().font_weight(FontWeight::SEMIBOLD).child(who.0.clone())).child(div().text_color(t.ink_3).child(format!("wants to {verb}"))))
-                            .child(div().font_family(MONO).text_size(px(12.5)).text_color(t.ink).truncate().child(target)),
-                    )
-                    .when(dangerous, |d| d.child(kit::chip("Check this one", Tone::Danger, Some("shield"), &t)))
-                    .when_some(frac.zip(secs), |d, (f, s)| {
-                        d.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.))
-                                .child(kit::countdown_ring(f, 18., t.ink_3, t.sunken))
-                                .child(kit::caption(format!("{}:{:02}", s / 60, s % 60), &t))
-                                .id(key("cd"))
-                                .tooltip(|_, cx| cx.new(|_| kit::Tip("niti denies it on its own when this runs out, so an unattended run never blocks".into())).into()),
-                        )
-                    }),
-            )
-            .when_some(diff.filter(|h| !h.is_empty()), |d, hunks| {
-                let rows = to_rows(&hunks);
-                d.child(div().id(key("adiff")).max_h(px(200.)).overflow_y_scroll().mx(px(12.)).mb(px(10.)).rounded(px(12.)).bg(t.raised).py(px(6.)).children(rows.iter().take(80).map(|r| diff_row(r, &t))))
-            })
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .px(px(16.))
-                    .pb(px(14.))
-                    .child(kit::button(key("allow"), "Allow").primary().icon("check").on_click(cx.listener(move |this, _, _, cx| this.answer(true, None, id, cx))))
-                    .when(!dangerous, |d| d.child(kit::button(key("always"), format!("Always for {}", who.0)).on_click(cx.listener(move |this, _, _, cx| this.answer(true, Some("agent"), id, cx)))))
-                    .child(div().flex_1())
-                    .child(kit::button(key("tell"), "Deny and say why").ghost().on_click(cx.listener(move |this, _, window, cx| {
-                        let text = this.composer_text(cx);
-                        if text.trim().is_empty() {
-                            this.set_composer("", window, cx);
-                            this.toast(Tone::Neutral, "Type what to do instead, then choose Deny and say why again", None, cx);
-                        } else {
-                            this.set_composer("", window, cx);
-                            this.deny_with(id, text, cx);
-                        }
-                    })))
-                    .child(kit::button(key("deny"), "Deny").variant(Variant::Danger).icon("x").on_click(cx.listener(move |this, _, _, cx| this.answer(false, None, id, cx)))),
-            )
-            .with_spring(key("in"), spring(motion::BOUNCY, 1.0f32, cx).from(0.0), |d, v| d.opacity(v.clamp(0.0, 1.0)).mt(px((1.0 - v) * 24.0)))
-    }
-
-    /// The composer: a floating pill that grows with the text, the mode and target on its left,
-    /// send (the gradient) or stop on its right.
-    fn render_composer(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = tokens(cx).clone();
-        let running = self.running();
-        let text = self.composer_text(cx);
-        let has_text = !text.trim().is_empty();
-        let placeholder = if self.s.goal_status.as_ref().is_some_and(|g| g.live()) {
-            "A note for the goal's next round…"
-        } else if running {
-            "Steer the team: they'll read it at their next step…"
-        } else if self.mode == Mode::Plan {
-            "Describe a goal to plan; nothing runs until you build it…"
-        } else {
-            "Ask the team to build something…"
-        };
-        let target_label = match &self.target {
-            Target::Auto => if running { "niti picks".to_string() } else { "The team".to_string() },
-            Target::Broadcast => "Everyone working".to_string(),
-            Target::Agent(id) => self.s.agent(id).map(|a| a.cfg.role.clone()).unwrap_or(id.clone()),
-        };
-        let focused = self.composer_focused;
-        let hint = if text.starts_with('/') {
-            Some(("command", "slash"))
-        } else if text.starts_with('!') {
-            Some(("runs in the project's shell", "terminal"))
-        } else {
-            None
-        };
-        let mode_idx = if self.mode == Mode::Build { 0 } else { 1 };
-        let entity = cx.entity().downgrade();
-        div()
-            .w_full()
-            .max_w(px(820.))
-            .rounded(px(24.))
-            .bg(t.card)
-            .shadow(t.float())
-            .border_1()
-            .border_color(if focused { t.ring.opacity(0.55) } else { t.line })
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .px(px(18.))
-                    .pt(px(14.))
-                    .pb(px(4.))
-                    .text_size(px(14.5))
-                    .child(Textarea::new(&self.composer).appearance(false).aria_label(placeholder)),
-            )
-            .when_some(hint, |d, (h, ic)| d.child(div().px(px(18.)).flex().items_center().gap(px(6.)).child(icon(ic, 12., t.ink_3)).child(kit::caption(h, &t))))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .px(px(10.))
-                    .pb(px(10.))
-                    .pt(px(4.))
-                    .child(kit::segmented(
-                        "mode",
-                        &[("Build", Some("hammer")), ("Plan", Some("map"))],
-                        mode_idx,
-                        164.,
-                        {
-                            let e = entity.clone();
-                            move |i, _, cx| {
-                                let _ = e.update(cx, |this, cx| {
-                                    this.mode = if i == 0 { Mode::Build } else { Mode::Plan };
-                                    cx.notify();
-                                });
-                            }
-                        },
-                        cx,
-                    ))
-                    .child(
-                        kit::button("target", target_label)
-                            .ghost()
-                            .small()
-                            .icon(if running { "hand" } else { "bot" })
-                            .trailing(icon("chevron-down", 12., t.ink_3))
-                            .tooltip("Who it goes to: click to cycle")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let mut opts = vec![Target::Auto, Target::Broadcast];
-                                opts.extend(this.s.order.iter().cloned().map(Target::Agent));
-                                let i = opts.iter().position(|o| *o == this.target).unwrap_or(0);
-                                this.target = opts[(i + 1) % opts.len()].clone();
-                                cx.notify();
-                            })),
-                    )
-                    .when(running && matches!(self.target, Target::Agent(_) | Target::Auto), |d| {
-                        d.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.))
-                                .child(kit::switch("interrupt", self.interrupt, {
-                                    let e = entity.clone();
-                                    move |on, _, cx| {
-                                        let _ = e.update(cx, |this, cx| {
-                                            this.interrupt = on;
-                                            cx.notify();
-                                        });
-                                    }
-                                }, cx))
-                                .child(kit::caption("Interrupt now", &t)),
-                        )
-                    })
-                    .child(div().flex_1())
-                    .when(self.s.auto, |d| d.child(kit::chip("Auto-approve", Tone::Warning, Some("zap"), &t)))
-                    .when(running, |d| d.child(kit::button("stop", "Stop").small().icon("square").tooltip("Stop after the current step  ⌘.").on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))))
-                    .child(
-                        kit::button("send", "")
-                            .icon("arrow-up")
-                            .variant(if has_text { Variant::Primary } else { Variant::Secondary })
-                            .disabled(!has_text)
-                            .tooltip("Send  ⏎")
-                            .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
-                    ),
-            )
-    }
-}
-
-fn render_todos(todos: &[Todo], t: &Tokens) -> Div {
-    let done = todos.iter().filter(|x| x.status == "done").count();
-    let mut col = div().flex().flex_col().gap(px(5.)).mx(px(14.)).mb(px(10.)).p(px(12.)).rounded(px(14.)).bg(t.raised);
-    col = col.child(div().flex().items_center().justify_between().child(kit::eyebrow("Checklist", t)).child(kit::caption(format!("{done}/{}", todos.len()), t)));
-    for td in todos {
-        let (ic, color, ink) = match td.status.as_str() {
-            "done" => ("circle-check", t.tones.success.1, t.ink_3),
-            "doing" => ("circle-dashed", t.tones.info.1, t.ink),
-            _ => ("circle", t.ink_4, t.ink_2),
-        };
-        col = col.child(div().flex().items_center().gap(px(8.)).child(icon(ic, 13., color)).child(div().text_size(px(12.5)).text_color(ink).when(td.status == "done", |d| d.line_through()).child(td.text.clone())));
+        col = col.child(section("Connected", None, list, &t));
     }
     col
 }
 
-fn render_checks(checks: &[AcceptCheck], t: &Tokens) -> Div {
-    let failing = checks.iter().filter(|c| !c.ok).count();
-    let (tone, title) = if failing == 0 { (Tone::Success, "niti's checks pass".to_string()) } else { (Tone::Warning, format!("{failing} of niti's checks to fix")) };
-    let (bg, ink) = t.tone(tone);
-    let mut col = div().flex().flex_col().gap(px(6.)).p(px(14.)).rounded(px(R_PANEL)).bg(t.raised).border_1().border_color(t.line);
-    col = col.child(div().flex().items_center().gap(px(8.)).child(div().size(px(24.)).rounded(px(8.)).bg(bg).flex().items_center().justify_center().child(icon("list-checks", 13., ink))).child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(title)));
-    let mut sorted: Vec<&AcceptCheck> = checks.iter().collect();
-    sorted.sort_by_key(|c| c.ok);
-    for c in sorted {
-        col = col.child(
+pub fn task_glyph(s: TaskStatus, t: &Tokens) -> (&'static str, Hsla) {
+    match s {
+        TaskStatus::Done => ("●", t.success),
+        TaskStatus::InProgress => ("◐", t.info),
+        TaskStatus::Pending => ("○", t.muted_fg),
+        TaskStatus::Failed => ("✖", t.destructive),
+    }
+}
+
+fn agent_row(a: &AgentView, lead: bool, selected: bool, cx: &mut Context<Workspace>) -> impl IntoElement {
+    let t = tokens(cx).clone();
+    let color = t.agent(a.index);
+    let ctx = a.ctx_pct() as f32;
+    let id = a.id.clone();
+    let (id1, id2, id3) = (a.id.clone(), a.id.clone(), a.id.clone());
+    let working = a.status == AgentStatus::Working;
+    let me = cx.entity().downgrade();
+    let role = a.cfg.role.clone();
+    div()
+        .id(SharedString::from(format!("rail-{}", a.id)))
+        .relative()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .w_full()
+        .p(px(10.))
+        .rounded(px(R_LG - 2.))
+        .border_1()
+        .border_color(if selected { t.border } else { transparent_black() })
+        .when(selected, |d| d.bg(t.card).shadow_sm())
+        .when(!selected, |d| d.hover(|s| s.bg(t.muted.opacity(0.6))))
+        .cursor_pointer()
+        .when(selected, |d| d.child(div().absolute().left_0().top(px(12.)).bottom(px(12.)).w(px(3.)).rounded_full().bg(color)))
+        .child(
             div()
                 .flex()
+                .items_center()
+                .gap(px(10.))
+                .min_w_0()
+                .child(kit::avatar(a.index, 28., working, lead, Some(a.status), cx))
+                .child(div().flex().flex_col().flex_1().min_w_0().child(div().truncate().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).line_height(px(20.)).child(a.cfg.role.clone())).child(div().truncate().font_family(MONO).text_size(px(11.)).line_height(px(16.)).text_color(t.muted_fg).child(a.cfg.model.clone()))),
+        )
+        .when(working && !a.activity.is_empty(), |d| d.child(div().flex().items_center().gap(px(6.)).min_w_0().text_size(px(11.)).line_height(px(16.)).text_color(t.muted_fg).child(kit::spinner(SharedString::from(format!("rail-spin-{}", a.id)), t.primary, cx)).child(div().truncate().child(a.activity.clone()))))
+        .child(
+            div()
+                .flex()
+                .items_center()
                 .gap(px(8.))
-                .child(icon(if c.ok { "check" } else { "x" }, 13., if c.ok { t.tones.success.1 } else { t.tones.danger.1 }))
+                .min_w_0()
+                .child(div().flex_1().min_w_0().child(kit::bar(SharedString::from(format!("rail-ctx-{}", a.id)), ctx, 4., if ctx >= 80. { t.destructive } else if ctx >= 60. { t.warning } else { color }, cx)))
+                .child(div().w(px(44.)).flex_none().text_right().font_family(MONO).text_size(px(10.5)).text_color(t.muted_fg).child(fmt_tokens(a.usage.input_tokens + a.usage.output_tokens))),
+        )
+        .on_click(cx.listener(move |w, _, _, cx| {
+            let next = if w.focused_agent.as_deref() == Some(&id) { None } else { Some(id.clone()) };
+            w.focus_agent(next, cx);
+        }))
+        .context_menu(move |menu, _, _| {
+            let (m1, m2, m3, m4) = (me.clone(), me.clone(), me.clone(), me.clone());
+            let (i1, i2, i3) = (id1.clone(), id2.clone(), id3.clone());
+            menu.item(PopupMenuItem::new("Focus transcript").icon(ic("focus")).on_click(move |_, _, cx| {
+                let _ = m1.update(cx, |w, cx| w.focus_agent(Some(i1.clone()), cx));
+            }))
+            .item(PopupMenuItem::new("Switch model…").icon(ic("repeat")).on_click(move |_, w, cx| {
+                let _ = m2.update(cx, |ws, cx| {
+                    ws.focus_agent(Some(i2.clone()), cx);
+                    super::palette::open_model_picker(ws, w, cx);
+                });
+            }))
+            .item(PopupMenuItem::new(format!("Message {role}")).icon(ic("message")).disabled(!working).on_click(move |_, w, cx| {
+                let _ = m3.update(cx, |ws, cx| {
+                    ws.focus_agent(Some(i3.clone()), cx);
+                    ws.composer.update(cx, |c, cx| c.focus(w, cx));
+                });
+            }))
+            .separator()
+            .item(PopupMenuItem::new("Open dashboard").icon(ic("layout-dashboard")).on_click(move |_, _, cx| {
+                let _ = m4.update(cx, |ws, cx| ws.go(super::workspace::Page::Dashboard, cx));
+            }))
+        })
+}
+
+// --- the centre --------------------------------------------------------------------------------
+
+type CloseFn = Box<dyn Fn(&mut Workspace, &mut Window, &mut Context<Workspace>)>;
+
+fn tab(id: impl Into<ElementId>, active: bool, children: Vec<AnyElement>, on_close: Option<CloseFn>, cx: &mut Context<Workspace>) -> Stateful<Div> {
+    let t = tokens(cx).clone();
+    let id: ElementId = id.into();
+    let close_id = SharedString::from(format!("{id:?}-close"));
+    let closable = on_close.is_some();
+    div()
+        .id(id)
+        .group("tab")
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .h(px(32.))
+        .pl(px(10.))
+        .pr(px(if closable { 4. } else { 10. }))
+        .rounded(px(R_SM - 2.))
+        .text_size(px(12.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(if active { t.foreground } else { t.muted_fg })
+        .when(active, |d| d.bg(t.muted))
+        .when(!active, |d| d.hover(|s| s.bg(t.muted.opacity(0.6)).text_color(t.foreground)))
+        .cursor_pointer()
+        .children(children)
+        .when_some(on_close, |d, f| {
+            d.child(
+                div()
+                    .id(close_id)
+                    .size(px(22.))
+                    .rounded(px(4.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(!active, |d| d.invisible().group_hover("tab", |s| s.visible()))
+                    .hover(|s| s.bg(t.accent))
+                    .child(icon("x", 12., t.muted_fg))
+                    .on_click(cx.listener(move |w, _, window, cx| {
+                        cx.stop_propagation();
+                        f(w, window, cx);
+                    })),
+            )
+        })
+        .when(active, |d| d.child(div().absolute().left(px(8.)).right(px(8.)).bottom(px(-7.)).h(px(2.)).rounded_full().bg(t.primary)))
+}
+
+fn transcript_area(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) -> impl IntoElement {
+    let t = tokens(cx).clone();
+    let order = ws.s.order.clone();
+    let has_content = ws.s.active || !ws.s.goal.is_empty() || ws.s.ordered().any(|a| !a.items.is_empty());
+    let shown = if ws.active_file.is_none() { ws.focused_agent.clone().filter(|f| ws.s.agents.contains_key(f)) } else { None };
+    let show_strip = order.len() > 1 || !ws.open_files.is_empty();
+    let all_active = ws.active_file.is_none() && shown.is_none();
+
+    let mut strip = div().id("tabs").flex().flex_none().items_center().gap(px(4.)).h(px(44.)).px(px(12.)).border_b_1().border_color(t.border).overflow_x_scroll();
+    if order.len() > 1 {
+        strip = strip.child(tab("tab-all", all_active, vec![icon("layout-grid", 14., if all_active { t.foreground } else { t.muted_fg }).into_any_element(), div().child("All agents").into_any_element()], None, cx).on_click(cx.listener(|w, _, _, cx| w.focus_agent(None, cx))));
+        for id in &order {
+            let Some(a) = ws.s.agent(id).cloned() else { continue };
+            let lead = ws.s.lead_id.as_deref() == Some(id);
+            let on = ws.active_file.is_none() && shown.as_deref() == Some(id);
+            let mut kids = vec![kit::avatar(a.index, 20., false, lead, None, cx).into_any_element(), div().child(a.cfg.role.clone()).into_any_element()];
+            if a.status == AgentStatus::Working {
+                kids.push(div().size(px(6.)).rounded_full().bg(t.info).into_any_element());
+            }
+            let fid = id.clone();
+            strip = strip.child(tab(SharedString::from(format!("tab-{id}")), on, kids, None, cx).on_click(cx.listener(move |w, _, _, cx| w.focus_agent(Some(fid.clone()), cx))));
+        }
+    }
+    if !ws.open_files.is_empty() && order.len() > 1 {
+        strip = strip.child(div().mx(px(4.)).h(px(20.)).w(px(1.)).flex_none().bg(t.border));
+    }
+    for f in ws.open_files.clone() {
+        let on = ws.active_file.as_deref() == Some(&f);
+        let dirty = ws.editors.is_dirty(&f, cx);
+        let name = f.rsplit('/').next().unwrap_or(&f).to_string();
+        let mut kids = vec![icon("file-code", 14., t.muted_fg).into_any_element(), div().max_w(px(160.)).truncate().child(name).into_any_element()];
+        if dirty {
+            kids.push(div().size(px(6.)).rounded_full().bg(t.warning).into_any_element());
+        }
+        let (f1, f2) = (f.clone(), f.clone());
+        let close: CloseFn = Box::new(move |w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>| super::editor::close_tab(w, &f2, window, cx));
+        strip = strip.child(tab(SharedString::from(format!("tab-f-{f}")), on, kids, Some(close), cx).tooltip(kit::tip(f.clone())).on_click(cx.listener(move |w, _, _, cx| w.view_file(&f1, cx))));
+    }
+
+    let body: AnyElement = if let Some(f) = ws.active_file.clone() {
+        kit::fade_in(SharedString::from(format!("file-{f}")), div().absolute().inset_0().child(super::editor::render(ws, &f, window, cx)), cx)
+    } else if !has_content {
+        welcome(ws, cx).into_any_element()
+    } else if let Some(id) = shown {
+        let toggle = order.len() > 1;
+        kit::fade_in(SharedString::from(format!("agent-{id}")), div().absolute().inset_0().child(agent_panel(ws, &id, false, toggle, true, cx)), cx)
+    } else if order.len() == 1 {
+        let id = order[0].clone();
+        div().absolute().inset_0().child(agent_panel(ws, &id, false, false, false, cx)).into_any_element()
+    } else {
+        let cols = if order.len() <= 4 { 2 } else { 3 };
+        let rows = order.len().div_ceil(cols);
+        let mut grid = div().id("grid").absolute().inset_0().overflow_y_scroll().p(px(16.)).flex().flex_col().gap(px(16.));
+        for r in 0..rows {
+            let mut row = div().flex().gap(px(16.)).flex_1().min_h(px(if rows > 1 { 280. } else { 0. }));
+            for c in 0..cols {
+                match order.get(r * cols + c) {
+                    Some(id) => {
+                        let id = id.clone();
+                        row = row.child(div().flex_1().min_w_0().min_h_0().child(agent_panel(ws, &id, true, true, false, cx)));
+                    }
+                    None => row = row.child(div().flex_1()),
+                }
+            }
+            grid = grid.child(row);
+        }
+        kit::fade_in("grid-in", grid, cx)
+    };
+    div().size_full().flex().flex_col().min_h_0().when(show_strip, |d| d.child(strip)).child(div().relative().flex_1().min_h_0().child(body))
+}
+
+/// One agent's transcript, for the dashboard's inspector.
+pub fn agent_panel_pub(ws: &mut Workspace, id: &str, cx: &mut Context<Workspace>) -> AnyElement {
+    agent_panel(ws, id, false, false, true, cx)
+}
+
+fn agent_panel(ws: &mut Workspace, id: &str, compact: bool, can_toggle: bool, focused: bool, cx: &mut Context<Workspace>) -> AnyElement {
+    let t = tokens(cx).clone();
+    let Some(a) = ws.s.agent(id).cloned() else { return div().into_any_element() };
+    let lead = ws.s.lead_id.as_deref() == Some(id);
+    let color = t.agent(a.index);
+    let ctx = a.ctx_pct();
+    let tokens_n = a.usage.input_tokens + a.usage.output_tokens;
+    let scroll = ws.sess.scrolls.entry(id.to_string()).or_default().clone();
+    // Follows the bottom while you're there; once you scroll up it holds still and counts.
+    let at_bottom = {
+        let off = scroll.offset();
+        let max = scroll.max_offset();
+        max.y <= px(1.) || -off.y >= max.y - px(48.)
+    };
+    let follow = *ws.sess.follow.get(id).unwrap_or(&true);
+    if at_bottom != follow {
+        ws.sess.follow.insert(id.to_string(), at_bottom);
+    }
+    let n_items = a.items.len();
+    if at_bottom {
+        scroll.scroll_to_bottom();
+        ws.sess.seen.insert(id.to_string(), n_items);
+    }
+    let unseen = n_items.saturating_sub(*ws.sess.seen.get(id).unwrap_or(&n_items));
+    let items = group_items(&a.items);
+    let limit = *ws.sess.limits.get(id).unwrap_or(&WINDOW);
+    let hidden = items.len().saturating_sub(limit);
+    let mut body = div().flex().flex_col().min_h_full().when(!compact, |d| d.mx_auto().w_full().max_w(px(768.)));
+    if let Some(todos) = &a.todos {
+        body = body.child(div().mb(px(12.)).child(todo_list(id, todos, color, &t, cx)));
+    }
+    if hidden > 0 {
+        let aid = id.to_string();
+        body = body.child(div().mb(px(8.)).flex().justify_center().child(Button::new(SharedString::from(format!("earlier-{id}"))).ghost().small().icon(ic("chevron-up")).label(format!("Show {} earlier", hidden.min(WINDOW))).on_click(cx.listener(move |w, _, _, cx| {
+            *w.sess.limits.entry(aid.clone()).or_insert(WINDOW) += WINDOW;
+            cx.notify();
+        }))));
+    }
+    if items.is_empty() && a.todos.is_none() {
+        let working = a.status == AgentStatus::Working;
+        body = body.child(kit::empty_state("hourglass", if working { "Thinking…" } else { "Waiting for work" }, (!working).then(|| SharedString::from(format!("{} picks up tasks the lead hands out.", a.cfg.role))), true, &t));
+    } else {
+        let rendered: Vec<AnyElement> = items.into_iter().skip(hidden).map(|it| item_view(ws, id, it, cx)).collect();
+        body = body.children(rendered);
+    }
+    let (aid, aid2) = (id.to_string(), id.to_string());
+    let sub = if a.status == AgentStatus::Working && !a.activity.is_empty() { a.activity.clone() } else { format!("{}/{}", a.cfg.provider, a.cfg.model) };
+    let status_word = match a.status {
+        AgentStatus::Idle => "idle",
+        AgentStatus::Working => "working",
+        AgentStatus::Done => "done",
+        AgentStatus::Failed => "failed",
+    };
+    div()
+        .relative()
+        .size_full()
+        .flex()
+        .flex_col()
+        .min_h_0()
+        .overflow_hidden()
+        .when(compact, |d| d.rounded(px(R_LG + 2.)).border_1().border_color(t.border).bg(t.card))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(12.))
+                .h(px(56.))
+                .px(px(16.))
+                .border_b_1()
+                .border_color(t.border)
+                .when(!compact, |d| d.bg(t.background))
+                .child(kit::avatar(a.index, if compact { 28. } else { 36. }, a.status == AgentStatus::Working, lead, Some(a.status), cx))
                 .child(
                     div()
                         .flex()
                         .flex_col()
+                        .flex_1()
                         .min_w_0()
-                        .child(div().flex().items_center().gap(px(6.)).child(div().text_size(px(12.5)).child(c.name.clone())).when(c.grade == "quality", |d| d.child(kit::caption("quality", t))))
-                        .when_some(c.detail.clone().filter(|_| !c.ok), |d, det| d.child(div().text_size(px(12.)).text_color(t.ink_3).child(det))),
-                ),
+                        .child(div().flex().items_center().gap(px(8.)).child(div().truncate().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).line_height(px(20.)).text_color(color).child(a.cfg.role.clone())).child(div().flex_none().text_size(px(11.)).text_color(t.muted_fg).child(status_word)))
+                        .child(div().truncate().font_family(MONO).text_size(px(11.)).line_height(px(16.)).text_color(t.muted_fg).child(sub)),
+                )
+                .child(
+                    div()
+                        .id(SharedString::from(format!("ctx-{id}")))
+                        .w(px(80.))
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .items_end()
+                        .gap(px(4.))
+                        .child(div().font_family(MONO).text_size(px(11.)).text_color(t.muted_fg).child(format!("{} tok", fmt_tokens(tokens_n))))
+                        .child(kit::bar(SharedString::from(format!("panel-ctx-{id}")), ctx as f32, 4., if ctx >= 80. { t.destructive } else if ctx >= 60. { t.warning } else { t.primary.opacity(0.7) }, cx))
+                        .tooltip(kit::tip(format!("Context {}% of {}", ctx.round(), fmt_tokens(a.ctx_limit)))),
+                )
+                .when(can_toggle, |d| {
+                    d.child(Button::new(SharedString::from(format!("toggle-{id}"))).ghost().small().icon(ic(if focused { "minimize" } else { "maximize" })).tooltip(if focused { "Back to all agents (esc)" } else { "Focus this agent" }).on_click(cx.listener(move |w, _, _, cx| {
+                        let next = if focused { None } else { Some(aid.clone()) };
+                        w.focus_agent(next, cx);
+                    })))
+                }),
+        )
+        .child(div().id(SharedString::from(format!("scroll-{id}"))).track_scroll(&scroll).flex_1().min_h_0().overflow_y_scroll().px(px(if compact { 16. } else { 24. })).py(px(if compact { 12. } else { 16. })).child(body))
+        .when(!at_bottom, |d| {
+            d.child(div().absolute().bottom(px(12.)).left_0().right_0().flex().justify_center().child(
+                Button::new(SharedString::from(format!("jump-{id}"))).small().icon(ic("arrow-down")).label(if unseen > 0 { format!("{unseen} new below") } else { "Jump to latest".into() }).rounded(ButtonRounded::Large).on_click(cx.listener(move |w, _, _, cx| {
+                    if let Some(h) = w.sess.scrolls.get(&aid2) {
+                        h.scroll_to_bottom();
+                    }
+                    w.sess.follow.insert(aid2.clone(), true);
+                    cx.notify();
+                })),
+            ))
+        })
+        .into_any_element()
+}
+
+fn todo_list(id: &str, todos: &[Todo], color: Hsla, t: &Tokens, cx: &App) -> Div {
+    let done = todos.iter().filter(|x| x.status == "done").count();
+    let mut list = div().flex().flex_col().gap(px(2.)).text_size(px(12.5));
+    for td in todos {
+        let (glyph, gc) = match td.status.as_str() {
+            "done" => ("☑", t.success),
+            "doing" => ("◼", t.primary),
+            _ => ("☐", t.muted_fg.opacity(0.6)),
+        };
+        list = list.child(
+            div()
+                .flex()
+                .gap(px(8.))
+                .when(td.status == "done", |d| d.text_color(t.muted_fg).line_through())
+                .when(td.status == "doing", |d| d.font_weight(FontWeight::MEDIUM))
+                .child(div().font_family(MONO).text_color(gc).child(glyph))
+                .child(div().min_w_0().child(td.text.clone())),
         );
     }
-    col
+    let pct = if todos.is_empty() { 0.0 } else { done as f32 * 100.0 / todos.len() as f32 };
+    div()
+        .rounded(px(R_LG - 2.))
+        .border_1()
+        .border_color(t.border)
+        .bg(t.muted.opacity(0.3))
+        .px(px(12.))
+        .py(px(8.))
+        .child(div().mb(px(6.)).flex().items_center().gap(px(8.)).text_size(px(11.)).font_weight(FontWeight::MEDIUM).text_color(t.muted_fg).child(icon("list-checks", 14., t.muted_fg)).child("Plan").child(div().ml_auto().child(format!("{done}/{}", todos.len()))))
+        .child(div().mb(px(8.)).child(kit::bar(SharedString::from(format!("todo-{id}")), pct, 4., color, cx)))
+        .child(list)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn tool_row(id: SharedString, ic: &'static str, color: Hsla, verb: String, target: String, dur: String, t: &Tokens, cx: &App, running: Option<bool>) -> Div {
-    let glyph: AnyElement = if running == Some(true) { kit::spinner(id.clone(), 13., color, cx) } else { icon(ic, 13., color).into_any_element() };
-    div().flex().flex_col().child(
-        div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .min_h(px(22.))
-            .child(div().size(px(18.)).flex().items_center().justify_center().child(glyph))
-            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(t.ink).child(verb))
-            .when(!target.is_empty(), |d| d.child(div().flex_1().min_w_0().truncate().font_family(MONO).text_size(px(12.)).text_color(t.ink_3).child(target)))
-            .when(dur.is_empty(), |d| d.child(div().flex_1()))
-            .when(!dur.is_empty(), |d| d.child(kit::caption(dur, t))),
-    )
+fn verb_icon(verb: &str) -> &'static str {
+    match verb {
+        "Read" => "file-code",
+        "Write" | "Edit" => "file-pen",
+        "List" => "folder-tree",
+        "Find" => "folder-search",
+        "Search" => "search",
+        "Run" => "terminal",
+        "Check" => "shield-check",
+        "Inspect" => "scan",
+        "Remember" => "brain",
+        "Recall" => "book",
+        "Plan" => "list-checks",
+        "Fetch" | "Search the web" | "Look up" => "globe",
+        _ => "wrench",
+    }
 }
 
-fn diff_row(r: &crate::state::diff::Row, t: &Tokens) -> Div {
-    let (bg, hi, sign, ink) = match r.kind {
-        RowKind::Add => (t.add_bg, t.add_hi, "+", t.add_ink),
-        RowKind::Del => (t.del_bg, t.del_hi, "−", t.del_ink),
-        RowKind::Ctx => (transparent_black(), transparent_black(), " ", t.ink_3),
-        RowKind::Gap => return div().h(px(14.)).mx(px(10.)).flex().items_center().child(div().h(px(1.)).w_full().bg(t.line)),
+fn path_target(key: &str, target: &str, verb: &str, cx: &mut Context<Workspace>) -> AnyElement {
+    let t = tokens(cx).clone();
+    let is_path = matches!(verb, "Read" | "Write" | "Edit") && !target.is_empty() && !target.contains(' ');
+    let base = div().min_w_0().truncate().font_family(MONO).text_size(px(12.)).text_color(t.foreground.opacity(0.9)).child(target.to_string());
+    if !is_path {
+        return base.into_any_element();
+    }
+    let p = target.trim_start_matches("./").to_string();
+    base.id(SharedString::from(format!("path-{key}"))).cursor_pointer().hover(|s| s.underline()).on_click(cx.listener(move |w, _, _, cx| w.view_file(&p, cx))).into_any_element()
+}
+
+fn item_view(ws: &mut Workspace, agent: &str, it: RenderItem<'_>, cx: &mut Context<Workspace>) -> AnyElement {
+    let t = tokens(cx).clone();
+    match it {
+        RenderItem::Group { id, verb, items, duration_ms } => {
+            let key = format!("g-{agent}-{id}");
+            let open = ws.sess.open.contains(&key);
+            let k2 = key.clone();
+            let mut col = div().flex().flex_col().child(
+                div()
+                    .id(SharedString::from(key.clone()))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .py(px(3.))
+                    .px(px(6.))
+                    .ml(px(-6.))
+                    .rounded(px(R_SM - 2.))
+                    .text_size(px(12.5))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t.accent))
+                    .child(div().w(px(16.)).flex().justify_center().child(icon("check", 14., t.success)))
+                    .child(icon(verb_icon(&verb), 14., t.muted_fg))
+                    .child(div().text_color(t.muted_fg).child(group_label(&verb, items.len(), "")))
+                    .child(icon(if open { "chevron-down" } else { "chevron-right" }, 12., t.muted_fg.opacity(0.6)))
+                    .child(div().ml_auto().text_size(px(11.)).text_color(t.muted_fg.opacity(0.7)).child(tool_dur(Some(duration_ms))))
+                    .on_click(cx.listener(move |w, _, _, cx| {
+                        toggle_open(w, &k2);
+                        cx.notify();
+                    })),
+            );
+            if open {
+                let mut list = div().ml(px(34.)).border_l_1().border_color(t.border).pl(px(12.));
+                for (k, i) in items.iter().enumerate() {
+                    if let ItemKind::Tool { target, verb, outcome, .. } = &i.kind {
+                        list = list.child(div().flex().items_center().gap(px(8.)).py(px(1.)).text_size(px(12.)).child(path_target(&format!("{key}-{k}"), target, verb, cx)).when_some(outcome.clone(), |d, o| d.child(div().truncate().text_size(px(11.)).text_color(t.muted_fg.opacity(0.7)).child(format!("· {o}")))));
+                    }
+                }
+                col = col.child(list);
+            }
+            col.into_any_element()
+        }
+        RenderItem::One(item) => one(ws, agent, item, cx),
+    }
+}
+
+fn one(ws: &mut Workspace, agent: &str, item: &Item, cx: &mut Context<Workspace>) -> AnyElement {
+    let t = tokens(cx).clone();
+    let key = |p: &str| format!("{p}-{agent}-{}", item.id);
+    match &item.kind {
+        ItemKind::Text { text, streaming } => {
+            // While a reply streams in, plain text; formatted once it's final.
+            let el: AnyElement = if *streaming {
+                div()
+                    .text_size(px(13.5))
+                    .line_height(relative(1.6))
+                    .text_color(t.foreground.opacity(0.95))
+                    .child(text.clone())
+                    .child(div().mt(px(2.)).w(px(7.)).h(px(15.)).rounded(px(1.)).bg(t.primary).with_animation(SharedString::from(key("caret")), Animation::new(std::time::Duration::from_millis(1000)).repeat(), |d, v| d.opacity(if v < 0.5 { 1.0 } else { 0.2 })))
+                    .into_any_element()
+            } else {
+                TextView::markdown(SharedString::from(key("md")), text.clone()).selectable(true).text_size(px(13.5)).text_color(t.foreground.opacity(0.95)).into_any_element()
+            };
+            div().py(px(6.)).child(el).into_any_element()
+        }
+        ItemKind::Tool { verb, target, status, started_at, duration_ms, live, outcome, error, .. } => {
+            let running = *status == ToolStatus::Running;
+            let failed = *status == ToolStatus::Fail;
+            let glyph: AnyElement = if running { kit::spinner(SharedString::from(key("spin")), t.primary, cx) } else if failed { icon("x", 14., t.destructive).into_any_element() } else { icon("check", 14., t.success).into_any_element() };
+            let time = if running { fmt_dur((now_ms() - started_at).max(0)) } else { tool_dur(*duration_ms) };
+            div()
+                .group(SharedString::from(key("tool")))
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .min_w_0()
+                        .py(px(3.))
+                        .text_size(px(12.5))
+                        .child(div().w(px(16.)).flex_none().flex().justify_center().child(glyph))
+                        .child(icon(verb_icon(verb), 14., t.muted_fg))
+                        .child(div().flex_none().text_color(if running { t.foreground } else { t.muted_fg }).child(if running { verb.clone() } else { past_verb(verb) }))
+                        .when(!target.is_empty(), |d| d.child(path_target(&key("path"), target, verb, cx)))
+                        .when_some(outcome.clone().filter(|_| !running), |d, o| d.child(div().invisible().group_hover(SharedString::from(key("tool")), |s| s.visible()).truncate().text_size(px(11.5)).text_color(t.muted_fg.opacity(0.8)).child(format!("· {o}"))))
+                        .child(div().ml_auto().flex_none().pl(px(8.)).text_size(px(11.)).text_color(t.muted_fg.opacity(0.7)).child(time)),
+                )
+                .when_some(live.clone().filter(|l| running && !l.is_empty()), |d, lines| {
+                    let tail: Vec<String> = lines.iter().rev().take(4).rev().cloned().collect();
+                    d.child(div().ml(px(24.)).mt(px(2.)).rounded(px(6.)).border_l_2().border_color(t.primary.opacity(0.3)).bg(t.muted.opacity(0.4)).px(px(10.)).py(px(4.)).font_family(MONO).text_size(px(11.)).line_height(relative(1.6)).text_color(t.muted_fg).children(tail.into_iter().map(|l| div().truncate().child(if l.is_empty() { " ".to_string() } else { l }))))
+                })
+                .when_some(error.clone().filter(|_| failed), |d, e| d.child(div().ml(px(24.)).mt(px(2.)).text_size(px(12.)).text_color(t.destructive.opacity(0.9)).child(e)))
+                .into_any_element()
+        }
+        ItemKind::Shell { command, ok, duration_ms, outcome, body, lines, exit_code, .. } => {
+            let k = key("shell");
+            let open = ws.sess.open.contains(&k);
+            let shown: Vec<String> = if open { body.clone() } else { body.iter().take(3).cloned().collect() };
+            let hidden = (*lines as usize).max(body.len()).saturating_sub(shown.len());
+            let k2 = k.clone();
+            let (ok_c, ok_icon) = if *ok { (t.success, "check") } else { (t.destructive, "x") };
+            div()
+                .my(px(4.))
+                .rounded(px(R_LG - 2.))
+                .border_1()
+                .border_color(if *ok { t.border } else { t.destructive.opacity(0.4) })
+                .bg(t.card)
+                .overflow_hidden()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .px(px(12.))
+                        .py(px(6.))
+                        .border_b_1()
+                        .border_color(t.border)
+                        .bg(t.muted.opacity(0.4))
+                        .text_size(px(12.))
+                        .child(icon("terminal", 14., t.muted_fg))
+                        .child(div().flex_1().min_w_0().truncate().font_family(MONO).child(command.clone()))
+                        .child(div().flex().items_center().gap(px(4.)).text_size(px(11.)).text_color(ok_c).child(icon(ok_icon, 12., ok_c)).child(match exit_code {
+                            Some(c) => format!("exit {c}"),
+                            None => if *ok { "ok".into() } else { "failed".into() },
+                        }))
+                        .child(div().text_size(px(11.)).text_color(t.muted_fg).child(tool_dur(Some(*duration_ms)))),
+                )
+                .when_some(outcome.clone(), |d, o| d.child(div().flex().items_center().gap(px(6.)).px(px(12.)).pt(px(6.)).text_size(px(12.)).text_color(if *ok { t.foreground.opacity(0.9) } else { t.destructive }).child(icon("arrow-right", 12., t.muted_fg)).child(o)))
+                .when(!shown.is_empty(), |d| d.child(div().id(SharedString::from(format!("{k}-body"))).max_h(px(420.)).overflow_y_scroll().px(px(12.)).py(px(6.)).font_family(MONO).text_size(px(11.)).line_height(relative(1.6)).text_color(t.muted_fg).children(shown.into_iter().map(|l| div().whitespace_nowrap().child(if l.is_empty() { " ".to_string() } else { l })))))
+                .when(hidden > 0 || open, |d| {
+                    d.child(div().pl(px(6.)).pb(px(4.)).child(Button::new(SharedString::from(format!("{k}-more"))).ghost().xsmall().label(if open { "Show less".to_string() } else { format!("+{hidden} lines") }).on_click(cx.listener(move |w, _, _, cx| {
+                        toggle_open(w, &k2);
+                        cx.notify();
+                    }))))
+                })
+                .into_any_element()
+        }
+        ItemKind::Diff { path, created, added, removed, hunks, more, .. } => {
+            let k = key("diff");
+            let p = path.clone();
+            let rows = (!hunks.is_empty()).then(|| diff_rows(ws, &k, hunks, 12, *more, cx));
+            div()
+                .my(px(4.))
+                .rounded(px(R_LG - 2.))
+                .border_1()
+                .border_color(t.border)
+                .bg(t.card)
+                .overflow_hidden()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .px(px(12.))
+                        .py(px(6.))
+                        .border_b_1()
+                        .border_color(t.border)
+                        .bg(t.muted.opacity(0.4))
+                        .text_size(px(12.))
+                        .child(icon(if *created { "file-plus" } else { "file-pen" }, 14., if *created { t.success } else { t.primary }))
+                        .child(div().text_color(t.muted_fg).child(if *created { "Created" } else { "Updated" }))
+                        .child(div().id(SharedString::from(format!("{k}-path"))).min_w_0().truncate().font_family(MONO).font_weight(FontWeight::MEDIUM).cursor_pointer().hover(|s| s.underline()).child(path.clone()).on_click(cx.listener(move |w, _, _, cx| w.view_file(&p, cx))))
+                        .child(div().ml_auto().flex().gap(px(6.)).font_family(MONO).text_size(px(11.)).child(div().text_color(t.success).child(format!("+{added}"))).when(*removed > 0, |d| d.child(div().text_color(t.destructive).child(format!("−{removed}"))))),
+                )
+                .children(rows)
+                .into_any_element()
+        }
+        ItemKind::Note { tone, text, key_error } => match tone {
+            NoteTone::Thought => div().py(px(3.)).pl(px(24.)).text_size(px(12.5)).italic().text_color(t.muted_fg.opacity(0.9)).child(text.clone()).into_any_element(),
+            NoteTone::Step => div().flex().gap(px(8.)).py(px(3.)).text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(t.primary).child(div().w(px(16.)).text_center().font_family(MONO).child("▸")).child(text.clone()).into_any_element(),
+            NoteTone::Warning => div().my(px(4.)).flex().gap(px(8.)).rounded(px(6.)).bg(tint(t.warning, 10.)).px(px(10.)).py(px(6.)).text_size(px(12.5)).text_color(t.warning).child(div().mt(px(1.)).child(icon("triangle-alert", 14., t.warning))).child(text.clone()).into_any_element(),
+            NoteTone::Error => div()
+                .my(px(4.))
+                .flex()
+                .items_start()
+                .gap(px(8.))
+                .rounded(px(6.))
+                .bg(tint(t.destructive, 10.))
+                .px(px(10.))
+                .py(px(6.))
+                .text_size(px(12.5))
+                .text_color(t.destructive)
+                .child(div().mt(px(1.)).child(icon("x", 14., t.destructive)))
+                .child(div().flex_1().min_w_0().child(text.clone()))
+                .when(*key_error, |d| d.child(Button::new(SharedString::from(key("fixkey"))).outline().xsmall().icon(ic("key")).label("Change key").on_click(cx.listener(|w, _, _, cx| w.go(super::workspace::Page::Settings, cx)))))
+                .into_any_element(),
+            NoteTone::User => div().my(px(6.)).flex().justify_end().child(div().max_w(relative(0.85)).rounded(px(16.)).rounded_br(px(6.)).bg(tint(t.primary, 12.)).px(px(12.)).py(px(6.)).text_size(px(13.)).child(text.clone())).into_any_element(),
+            NoteTone::Info => div().py(px(3.)).pl(px(24.)).text_size(px(12.5)).text_color(t.muted_fg).child(text.clone()).into_any_element(),
+        },
+        ItemKind::PlanDone { steps } => div().flex().items_center().gap(px(8.)).py(px(3.)).text_size(px(12.5)).text_color(t.success).child(div().w(px(16.)).flex().justify_center().child(icon("list-checks", 14., t.success))).child(format!("Plan complete · {steps}/{steps} steps")).into_any_element(),
+        ItemKind::Checks { checks } => checks_card(ws, &key("checks"), checks, cx).into_any_element(),
+    }
+}
+
+/// A file change as numbered, tinted rows; paired changes get their differing middle marked.
+pub fn diff_rows(ws: &mut Workspace, key: &str, hunks: &[Hunk], fold: usize, more: i64, cx: &mut Context<Workspace>) -> Div {
+    let t = tokens(cx).clone();
+    let rows = to_rows(hunks);
+    let open = ws.sess.open.contains(key);
+    let shown: Vec<&Row> = if open || rows.len() <= fold + 2 { rows.iter().collect() } else { rows.iter().take(fold).collect() };
+    let hidden = rows.len() - shown.len();
+    let mut table = div().py(px(4.)).font_family(MONO).text_size(px(11.5)).line_height(relative(1.6));
+    for r in shown {
+        table = table.child(diff_row(r, &t));
+    }
+    let k2 = key.to_string();
+    table.when(hidden > 0 || more > 0, |d| {
+        let label = if open { if more > 0 { format!("{more} more lines not shown") } else { "Show less".into() } } else { format!("Show {} more lines", hidden as i64 + more) };
+        d.child(div().ml(px(36.)).mt(px(2.)).child(Button::new(SharedString::from(format!("{key}-more"))).ghost().xsmall().icon(ic(if open { "chevron-up" } else { "chevron-down" })).label(label).disabled(hidden == 0 && !open).on_click(cx.listener(move |w, _, _, cx| {
+            toggle_open(w, &k2);
+            cx.notify();
+        }))))
+    })
+}
+
+pub fn diff_row(r: &Row, t: &Tokens) -> Div {
+    if r.kind == RowKind::Gap {
+        return div().px(px(12.)).text_color(t.muted_fg.opacity(0.5)).child("⋮");
+    }
+    let (bg, sign, sign_c, hi) = match r.kind {
+        RowKind::Add => (tint(t.success, 10.), "+", t.success, tint(t.success, 30.)),
+        RowKind::Del => (tint(t.destructive, 10.), "−", t.destructive, tint(t.destructive, 30.)),
+        _ => (transparent_black(), "", t.muted_fg.opacity(0.4), transparent_black()),
     };
-    let text: AnyElement = match r.hi {
+    let text_c = if r.kind == RowKind::Ctx { t.muted_fg } else { t.foreground };
+    let body: AnyElement = match r.hi {
         Some((a, b)) => {
-            let chars: Vec<char> = r.text.chars().collect();
-            let (pre, mid, post): (String, String, String) = (chars[..a.min(chars.len())].iter().collect(), chars[a.min(chars.len())..b.min(chars.len())].iter().collect(), chars[b.min(chars.len())..].iter().collect());
-            div().flex().child(div().child(pre)).child(div().bg(hi).rounded(px(3.)).child(mid)).child(div().child(post)).into_any_element()
+            let ch: Vec<char> = r.text.chars().collect();
+            let (a, b) = (a.min(ch.len()), b.min(ch.len()));
+            div().flex().child(ch[..a].iter().collect::<String>()).child(div().rounded(px(3.)).bg(hi).child(ch[a..b].iter().collect::<String>())).child(ch[b..].iter().collect::<String>()).into_any_element()
         }
         None => div().child(if r.text.is_empty() { " ".to_string() } else { r.text.clone() }).into_any_element(),
     };
     div()
         .flex()
         .bg(bg)
-        .font_family(MONO)
-        .text_size(px(11.5))
-        .line_height(px(18.))
-        .child(div().w(px(40.)).flex_none().pr(px(8.)).text_right().text_color(t.ink_4).child(r.n.map(|n| n.to_string()).unwrap_or_default()))
-        .child(div().w(px(14.)).flex_none().text_color(ink).child(sign))
-        .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_color(if r.kind == RowKind::Ctx { t.ink_2 } else { t.ink }).child(text))
+        .child(div().w(px(40.)).flex_none().pr(px(8.)).text_right().border_r_1().border_color(t.border.opacity(0.5)).text_color(t.muted_fg.opacity(0.6)).child(r.n.map(|n| n.to_string()).unwrap_or_default()))
+        .child(div().w(px(20.)).flex_none().pl(px(6.)).text_color(sign_c).child(sign))
+        .child(div().flex_1().min_w_0().pr(px(16.)).whitespace_nowrap().overflow_hidden().text_color(text_c).child(body))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn render_diff(id: SharedString, path: &str, created: bool, added: i64, removed: i64, hunks: &[Hunk], more: i64, t: &Tokens, _cx: &App) -> Stateful<Div> {
-    let rows = to_rows(hunks);
-    let shown = rows.len().min(DIFF_ROWS);
-    let hidden = rows.len() - shown + more.max(0) as usize;
+fn checks_card(ws: &mut Workspace, key: &str, checks: &[AcceptCheck], cx: &mut Context<Workspace>) -> Div {
+    let t = tokens(cx).clone();
+    let mut failing: Vec<&AcceptCheck> = checks.iter().filter(|c| !c.ok).collect();
+    failing.sort_by_key(|c| if c.grade == "must" { 0 } else { 1 });
+    let passed: Vec<&AcceptCheck> = checks.iter().filter(|c| c.ok).collect();
+    let ok = failing.is_empty();
+    let open = ws.sess.open.contains(key) || ok;
+    let mut body = div().flex().flex_col().gap(px(4.)).px(px(12.));
+    for c in failing {
+        let must = c.grade == "must";
+        body = body.child(div().flex().gap(px(8.)).text_size(px(12.5)).child(div().mt(px(2.)).child(icon(if must { "x-circle" } else { "circle-alert" }, 14., if must { t.destructive } else { t.warning }))).child(div().min_w_0().child(div().font_weight(FontWeight::MEDIUM).child(c.name.clone())).when_some(c.detail.clone(), |d, det| d.child(div().text_color(t.muted_fg).child(det)))));
+    }
+    if !passed.is_empty() {
+        if !ok {
+            let k2 = key.to_string();
+            body = body.child(div().id(SharedString::from(format!("{key}-passed"))).flex().items_center().gap(px(4.)).text_size(px(12.)).text_color(t.muted_fg).cursor_pointer().hover(|s| s.underline()).child(icon(if open { "chevron-down" } else { "chevron-right" }, 12., t.muted_fg)).child(format!("{} passed", passed.len())).on_click(cx.listener(move |w, _, _, cx| {
+                toggle_open(w, &k2);
+                cx.notify();
+            })));
+        }
+        if open {
+            for c in &passed {
+                body = body.child(div().flex().items_center().gap(px(8.)).text_size(px(12.)).text_color(t.muted_fg).child(icon("check-circle", 14., t.success)).child(div().truncate().child(c.name.clone())));
+            }
+        }
+    }
     div()
-        .id(id)
-        .rounded(px(R_PANEL))
-        .bg(t.raised)
+        .my(px(6.))
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .py(px(10.))
+        .rounded(px(R_LG - 2.))
         .border_1()
-        .border_color(t.line)
+        .border_color(t.border)
+        .bg(t.card)
+        .child(div().flex().items_center().gap(px(8.)).px(px(12.)).child(icon("shield-check", 14., if ok { t.success } else { t.warning })).child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(if ok { "niti checked the work — all clear" } else { "niti checked the work — not done yet" })).child(div().ml_auto().font_family(MONO).text_size(px(11.)).text_color(t.muted_fg).child(format!("{}/{} pass", passed.len(), checks.len()))))
+        .child(body)
+}
+
+// --- under the transcript ----------------------------------------------------------------------
+
+fn summary_card(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<AnyElement> {
+    let t = tokens(cx).clone();
+    let run = ws.s.runs.last()?.clone();
+    let sum = ws.s.summary.clone()?;
+    if ws.s.active || ws.sess.summary_hidden == Some(run.at) {
+        return None;
+    }
+    let (title, ic_name, color) = if sum.cancelled { ("Cancelled", "x-circle", t.muted_fg) } else if sum.ok { ("Done", "check-circle", t.success) } else { ("Finished with failures", "triangle-alert", t.warning) };
+    let at = run.at;
+    let mut files = div().flex().flex_col().gap(px(2.)).w(px(260.)).flex_none();
+    if !sum.files.is_empty() {
+        files = files.child(div().mb(px(4.)).flex().items_center().gap(px(6.)).text_size(px(11.)).font_weight(FontWeight::MEDIUM).text_color(t.muted_fg).child(icon("file-diff", 14., t.muted_fg)).child(format!("{} file{} changed", sum.files.len(), if sum.files.len() == 1 { "" } else { "s" })));
+        for f in sum.files.iter().take(8) {
+            let p = f.path.clone();
+            files = files.child(kit::row(SharedString::from(format!("sum-{}", f.path)), &t).justify_between().gap(px(12.)).h(px(24.)).px(px(6.)).font_family(MONO).text_size(px(11.5)).child(div().truncate().child(f.path.clone())).child(div().flex().gap(px(4.)).flex_none().child(div().text_color(t.success).child(format!("+{}", f.added))).child(div().text_color(t.destructive).child(format!("−{}", f.removed)))).on_click(cx.listener(move |w, _, _, cx| w.view_file(&p, cx))));
+        }
+    }
+    let mut next = div().flex().flex_wrap().items_center().gap(px(6.)).border_t_1().border_color(t.border).bg(t.muted.opacity(0.3)).px(px(16.)).py(px(8.)).child(div().mr(px(4.)).text_size(px(11.)).font_weight(FontWeight::MEDIUM).text_color(t.muted_fg).child("Next"));
+    for (i, n) in sum.next.iter().take(4).enumerate() {
+        let text = n.clone();
+        next = next.child(
+            div()
+                .id(("next", i))
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .h(px(24.))
+                .max_w_full()
+                .px(px(10.))
+                .rounded_full()
+                .border_1()
+                .border_color(t.border)
+                .bg(t.card)
+                .text_size(px(11.5))
+                .cursor_pointer()
+                .hover(|s| s.bg(t.accent))
+                .child(div().truncate().child(n.clone()))
+                .child(icon("arrow-right", 12., t.muted_fg))
+                .on_click(cx.listener(move |w, _, window, cx| w.set_composer(&text, window, cx))),
+        );
+    }
+    let card = kit::card(&t)
+        .shadow_md()
         .overflow_hidden()
+        .flex()
+        .flex_col()
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .px(px(12.))
-                .py(px(8.))
-                .child(icon(if created { "file-plus" } else { "file-diff" }, 14., t.ink_3))
-                .child(div().flex_1().min_w_0().truncate().font_family(MONO).text_size(px(12.5)).text_color(t.ink).child(path.to_string()))
-                .when(created, |d| d.child(kit::chip("new", Tone::Violet, None, t)))
-                .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(t.add_ink).child(format!("+{added}")))
-                .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(t.del_ink).child(format!("−{removed}"))),
+                .gap(px(10.))
+                .border_b_1()
+                .border_color(t.border)
+                .px(px(16.))
+                .py(px(10.))
+                .child(icon(ic_name, 16., color))
+                .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(color).child(title))
+                .child(div().text_size(px(12.)).text_color(t.muted_fg).child(format!("{} · {} tokens · {}", fmt_dur(sum.duration_ms), fmt_tokens(sum.tokens), fmt_cost(sum.cost, sum.cost_known))))
+                .child(div().ml_auto().child(Button::new("sum-dismiss").ghost().xsmall().icon(ic("x")).on_click(cx.listener(move |w, _, _, cx| {
+                    w.sess.summary_hidden = Some(at);
+                    cx.notify();
+                })))),
         )
-        .child(kit::divider(t))
-        .child(div().py(px(6.)).children(rows.iter().take(shown).map(|r| diff_row(r, t))))
-        .when(hidden > 0, |d| d.child(div().px(px(12.)).pb(px(8.)).child(kit::caption(format!("… {hidden} more lines"), t))))
+        .child(
+            div()
+                .id("sum-body")
+                .flex()
+                .gap(px(16.))
+                .max_h(px(224.))
+                .overflow_y_scroll()
+                .px(px(16.))
+                .py(px(12.))
+                .when(!sum.summary.trim().is_empty(), |d| d.child(div().flex_1().min_w_0().child(TextView::markdown("sum-md", sum.summary.clone()).text_size(px(13.)).text_color(t.foreground))))
+                .when(!sum.files.is_empty(), |d| d.child(files)),
+        )
+        .when(!sum.next.is_empty(), |d| d.child(next));
+    Some(div().px(px(16.)).child(card).with_animation(SharedString::from(format!("sum-in-{at}")), Animation::new(std::time::Duration::from_millis(260)).with_easing(ease_out_quint()), |d, p| d.opacity(p).mt(px((1.0 - p) * 16.))).into_any_element())
+}
+
+pub fn message_color(kind: &str, t: &Tokens) -> Hsla {
+    match kind {
+        "question" => t.warning,
+        "answer" => t.success,
+        "handoff" | "artifact" => t.info,
+        "review" => t.pink,
+        "note" => t.agent(5),
+        _ => t.primary,
+    }
+}
+
+/// The last line of agent-to-agent traffic, ticking over above the composer.
+fn comm_feed(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<AnyElement> {
+    let t = tokens(cx).clone();
+    let last = ws.s.feed.last()?.clone();
+    if !ws.s.active {
+        return None;
+    }
+    let name = |id: &str| ws.s.agent(id).map(|a| a.cfg.role.clone()).unwrap_or(id.to_string());
+    let line: Div = match &last.kind {
+        FeedKind::Message(m) => div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(div().font_weight(FontWeight::MEDIUM).text_color(t.foreground.opacity(0.8)).child(name(&m.from)))
+            .child(div().font_family(MONO).text_color(message_color(&m.kind, &t)).child(format!("─{}→", m.kind)))
+            .child(div().font_weight(FontWeight::MEDIUM).text_color(t.foreground.opacity(0.8)).child(if m.to == "*" { "everyone".to_string() } else { name(&m.to) }))
+            .child(div().truncate().child(truncate(&m.subject, 90))),
+        FeedKind::Event { text, .. } => div().truncate().child(text.clone()),
+    };
+    Some(
+        div()
+            .h(px(24.))
+            .overflow_hidden()
+            .px(px(24.))
+            .text_size(px(11.5))
+            .text_color(t.muted_fg)
+            .child(line.h(px(24.)).with_animation(SharedString::from(format!("feed-{}", last.id)), Animation::new(std::time::Duration::from_millis(220)).with_easing(ease_out_quint()), |d, p| d.mt(px((1.0 - p) * 14.)).opacity(p)))
+            .into_any_element(),
+    )
+}
+
+fn welcome(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl IntoElement {
+    let t = tokens(cx).clone();
+    let agents: Vec<AgentView> = ws.s.ordered().cloned().collect();
+    let on_mac = agents.iter().filter(|a| a.cfg.provider == "local").count();
+    let mut team = div().mb(px(24.)).flex().items_center().gap(px(10.));
+    for (i, a) in agents.iter().enumerate() {
+        if i > 0 {
+            team = team.child(div().text_size(px(12.)).text_color(t.muted_fg.opacity(0.6)).child("⇄"));
+        }
+        team = team.child(kit::avatar(a.index, 48., false, ws.s.lead_id.as_deref() == Some(&a.id), None, cx));
+    }
+    let starters = [
+        ("book", "Explain how this codebase is structured and where to start reading"),
+        ("bug", "Find the most likely bug in this project and fix it"),
+        ("check-check", "Add tests for the parts of this project that have none"),
+        ("sparkles", "Suggest three improvements worth making, then make the first"),
+    ];
+    let mut rows = div().mt(px(32.)).w_full().flex().flex_col().gap(px(12.));
+    for pair in starters.chunks(2) {
+        let mut row = div().flex().gap(px(12.));
+        for (ic_name, text) in pair {
+            let tx = text.to_string();
+            let i = starters.iter().position(|s| s.1 == *text).unwrap_or(0);
+            row = row.child(
+                div()
+                    .id(("starter", i))
+                    .group(SharedString::from(format!("starter-{i}")))
+                    .flex_1()
+                    .h(px(72.))
+                    .flex()
+                    .items_start()
+                    .gap(px(12.))
+                    .p(px(14.))
+                    .rounded(px(R_LG + 2.))
+                    .border_1()
+                    .border_color(t.border)
+                    .bg(t.card)
+                    .text_left()
+                    .cursor_pointer()
+                    .hover(|s| s.border_color(t.primary.opacity(0.35)))
+                    .child(div().flex_none().size(px(28.)).rounded(px(R_SM)).bg(t.muted).flex().items_center().justify_center().group_hover(SharedString::from(format!("starter-{i}")), |s| s.bg(tint(t.primary, 12.))).child(icon(ic_name, 14., t.muted_fg)))
+                    .child(div().flex_1().min_w_0().line_clamp(2).text_size(px(13.)).line_height(relative(1.4)).child(*text))
+                    .on_click(cx.listener(move |w, _, window, cx| w.set_composer(&tx, window, cx)))
+                    .with_animation(SharedString::from(format!("starter-in-{i}")), Animation::new(std::time::Duration::from_millis(240 + i as u64 * 40)).with_easing(ease_out_quint()), |d, p| d.opacity(p).mt(px((1.0 - p) * 6.))),
+            );
+        }
+        rows = rows.child(row);
+    }
+    div().absolute().inset_0().flex().items_center().justify_center().p(px(32.)).child(
+        div()
+            .relative()
+            .w_full()
+            .max_w(px(672.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .text_center()
+            .child(team)
+            .child(div().text_size(px(24.)).font_weight(FontWeight::SEMIBOLD).child(format!("{}.", greeting(local_hour()))))
+            .child(div().mt(px(8.)).text_size(px(14.)).text_color(t.muted_fg).child(format!("{} agent{} ready · {} · tell the team what to do below", agents.len(), if agents.len() == 1 { "" } else { "s" }, if ws.s.auto { "auto-approve" } else { "manual approvals" })))
+            .when(on_mac > 0, |d| {
+                d.child(div().mt(px(8.)).flex().items_center().gap(px(6.)).rounded_full().border_1().border_color(t.border).bg(t.card.opacity(0.7)).px(px(10.)).py(px(2.)).text_size(px(11.5)).text_color(t.muted_fg).child(icon("cpu", 12., t.primary)).child(if on_mac == agents.len() { "Runs entirely on this Mac — private and offline".to_string() } else { format!("{on_mac} of {} run on this Mac", agents.len()) }))
+            })
+            .child(rows),
+    )
+}
+
+pub fn local_hour() -> u32 {
+    let secs = now_ms() / 1000;
+    let tt: libc::time_t = secs as libc::time_t;
+    // SAFETY: localtime_r writes into our own zeroed `tm`.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe { libc::localtime_r(&tt, &mut tm) };
+    tm.tm_hour as u32
+}
+
+// --- the composer ------------------------------------------------------------------------------
+
+enum Menu {
+    Slash(String),
+    Mention(String, usize),
+}
+
+fn menu_of(text: &str) -> Option<Menu> {
+    if let Some(rest) = text.strip_prefix('/')
+        && !rest.contains(char::is_whitespace) && !rest.contains('/') {
+            return Some(Menu::Slash(rest.to_string()));
+        }
+    let re = regex::Regex::new(r"(^|\s)@([^\s@]*)$").expect("static regex");
+    re.captures(text).map(|c| {
+        let q = c.get(2).map(|m| m.as_str().to_string()).unwrap_or_default();
+        Menu::Mention(q.clone(), text.len() - q.len() - 1)
+    })
+}
+
+/// prefix > substring > subsequence: the TUI's menu ranking.
+fn rank(name: &str, q: &str) -> u8 {
+    if q.is_empty() {
+        return 1;
+    }
+    let (n, s) = (name.to_lowercase(), q.to_lowercase());
+    if n.starts_with(&s) {
+        return 3;
+    }
+    if n.contains(&s) {
+        return 2;
+    }
+    let mut it = s.chars().peekable();
+    for ch in n.chars() {
+        if it.peek() == Some(&ch) {
+            it.next();
+        }
+    }
+    if it.peek().is_none() { 1 } else { 0 }
+}
+
+/// The menu's values: "/name" for commands, paths for mentions.
+fn menu_values(ws: &Workspace, text: &str) -> Vec<(String, String)> {
+    match menu_of(text) {
+        Some(Menu::Slash(q)) => {
+            let mut all: Vec<(String, String)> = super::workspace::LOCAL_COMMANDS.iter().map(|(n, d)| (n.to_string(), d.to_string())).collect();
+            for c in &ws.commands {
+                if !all.iter().any(|(n, _)| n == &c.name) {
+                    all.push((c.name.clone(), c.description.clone()));
+                }
+            }
+            let mut r: Vec<(u8, (String, String))> = all.into_iter().map(|c| (rank(&c.0, &q), c)).filter(|(r, _)| *r > 0).collect();
+            r.sort_by_key(|x| std::cmp::Reverse(x.0));
+            r.into_iter().take(50).map(|(_, (n, d))| (format!("/{n}"), d)).collect()
+        }
+        Some(Menu::Mention(q, _)) => {
+            let Some(files) = &ws.sess.mention_files else { return Vec::new() };
+            let ql = q.to_lowercase();
+            let mut r: Vec<(u8, &String)> = files.iter().map(|f| (rank(f, &q) + if f.rsplit('/').next().unwrap_or("").to_lowercase().starts_with(&ql) { 2 } else { 0 }, f)).filter(|(r, _)| *r > 0).collect();
+            r.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.len().cmp(&b.1.len())));
+            r.into_iter().take(40).map(|(_, f)| (f.clone(), String::new())).collect()
+        }
+        None => Vec::new(),
+    }
+}
+
+/// Picks the menu's current value into the text (a command runs straight from the menu).
+pub fn pick_menu(ws: &mut Workspace, value: Option<String>, run: bool, window: &mut Window, cx: &mut Context<Workspace>) -> bool {
+    let text = ws.composer_text(cx);
+    let vals = menu_values(ws, &text);
+    if vals.is_empty() {
+        return false;
+    }
+    let v = value.unwrap_or_else(|| vals.get(ws.sess.menu_sel.min(vals.len() - 1)).map(|v| v.0.clone()).unwrap_or_default());
+    match menu_of(&text) {
+        Some(Menu::Slash(_)) => {
+            if run {
+                ws.set_composer("", window, cx);
+                ws.send(if text.trim() == v { text.clone() } else { v }, cx);
+            } else {
+                ws.set_composer(&format!("{v} "), window, cx);
+            }
+        }
+        Some(Menu::Mention(_, start)) => {
+            let next = format!("{}@{} ", &text[..start], v);
+            ws.set_composer(&next, window, cx);
+        }
+        None => return false,
+    }
+    ws.sess.menu_sel = 0;
+    true
+}
+
+/// Enter in the composer: a menu pick when one is open, else send.
+pub fn on_enter(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
+    if pick_menu(ws, None, true, window, cx) {
+        return;
+    }
+    ws.submit(window, cx);
+}
+
+actions!(niti_composer, [MenuUp, MenuDown, MenuTab, ComposerEscape]);
+
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("up", MenuUp, Some("Composer > Input")),
+        KeyBinding::new("down", MenuDown, Some("Composer > Input")),
+        KeyBinding::new("tab", MenuTab, Some("Composer > Input")),
+        KeyBinding::new("escape", ComposerEscape, Some("Composer > Input")),
+    ]);
+}
+
+fn composer(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) -> impl IntoElement {
+    let t = tokens(cx).clone();
+    let active = ws.s.active;
+    let text = ws.composer_text(cx);
+    let suggestion = if !active { ws.s.summary.as_ref().and_then(|x| x.next.first().cloned()).unwrap_or_default() } else { String::new() };
+    let working = ws.s.working();
+    let auto_to = ws.s.steer_target(ws.focused_agent.as_deref());
+    let role_of = |id: &str| ws.s.agent(id).map(|a| a.cfg.role.clone()).unwrap_or(id.to_string());
+    let target_label = match &ws.target {
+        _ if !active => "Team".to_string(),
+        Target::Auto | Target::Team => format!("Auto · {}", auto_to.as_deref().map(role_of).unwrap_or_else(|| "lead".into())),
+        Target::Broadcast => format!("Everyone working ({})", working.len()),
+        Target::Agent(id) => role_of(id),
+    };
+    let interrupting = active && ws.interrupt && ws.target != Target::Broadcast;
+    let short = target_label.trim_start_matches("Auto · ").to_string();
+    let placeholder = if active {
+        if ws.target == Target::Broadcast { "Message everyone working…".to_string() } else if interrupting { format!("Interrupt {short} — what should it do instead?") } else { format!("Message {short}…") }
+    } else if !suggestion.is_empty() {
+        format!("{suggestion}   (tab to use)")
+    } else if ws.mode == Mode::Plan {
+        "What should the team plan?".into()
+    } else {
+        "What should the team build?".into()
+    };
+    if ws.sess.placeholder != placeholder {
+        ws.sess.placeholder = placeholder.clone();
+        let c = ws.composer.clone();
+        c.update(cx, |c, cx| c.set_placeholder(placeholder.clone(), window, cx));
+    }
+    let plan = ws.mode == Mode::Plan;
+    let is_planned_run = !plan && !ws.s.planned_goal.is_empty() && text.trim() == ws.s.planned_goal;
+
+    // The menu above: commands or files.
+    let mention = matches!(menu_of(&text), Some(Menu::Mention(..)));
+    if mention && ws.sess.mention_files.is_none() {
+        ws.sess.mention_files = Some(Vec::new());
+        ws.call(cx, |api| api.files(), |w, r, cx| {
+            w.sess.mention_files = Some(r.unwrap_or_default());
+            cx.notify();
+        });
+    }
+    let vals = menu_values(ws, &text);
+    let sel = ws.sess.menu_sel.min(vals.len().saturating_sub(1));
+    let menu: Option<AnyElement> = (!vals.is_empty()).then(|| {
+        let mut list = div().id("composer-menu").max_h(px(288.)).overflow_y_scroll().p(px(4.)).child(div().px(px(8.)).py(px(6.)).text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(t.muted_fg).child(if mention { "Files" } else { "Commands" }));
+        for (i, (v, d)) in vals.iter().enumerate() {
+            let on = i == sel;
+            let pick = v.clone();
+            let row = div().id(("menu", i)).flex().items_center().gap(px(8.)).h(px(32.)).px(px(8.)).rounded(px(R_SM - 2.)).cursor_pointer().when(on, |d| d.bg(t.accent)).child(icon(if mention { "at-sign" } else { "slash" }, 14., t.muted_fg));
+            let row = if mention {
+                let (dir, file) = match v.rfind('/') {
+                    Some(k) => (v[..=k].to_string(), v[k + 1..].to_string()),
+                    None => (String::new(), v.clone()),
+                };
+                row.child(div().flex().truncate().font_family(MONO).text_size(px(12.5)).child(div().text_color(t.muted_fg).child(dir)).child(file))
+            } else {
+                row.child(div().font_family(MONO).text_size(px(13.)).child(v.trim_start_matches('/').to_string())).child(div().ml(px(12.)).truncate().text_size(px(12.)).text_color(t.muted_fg).child(d.clone()))
+            };
+            list = list.child(row.on_mouse_down(MouseButton::Left, cx.listener(move |w, _, window, cx| {
+                pick_menu(w, Some(pick.clone()), false, window, cx);
+            })));
+        }
+        div().absolute().left(px(16.)).right(px(16.)).bottom_full().mb(px(4.)).rounded(px(R_LG + 2.)).border_1().border_color(t.border).bg(t.popover).shadow_xl().child(list).into_any_element()
+    });
+
+    let me = cx.entity().downgrade();
+    let mode_toggle = kit::segmented(
+        "composer-mode",
+        &[("Build", Some("hammer")), ("Plan", Some("list-checks"))],
+        if plan { 1 } else { 0 },
+        150.,
+        {
+            let me = me.clone();
+            move |i, _, cx| {
+                let _ = me.update(cx, |w, cx| {
+                    w.mode = if i == 0 { Mode::Build } else { Mode::Plan };
+                    cx.notify();
+                });
+            }
+        },
+        cx,
+    );
+
+    let target_el: AnyElement = if active {
+        let agents: Vec<(String, String, bool)> = ws.s.ordered().map(|a| (a.id.clone(), a.cfg.role.clone(), a.status == AgentStatus::Working)).collect();
+        let (cur, interrupt, n_working, auto_name) = (ws.target.clone(), ws.interrupt, working.len(), auto_to.as_deref().map(role_of).unwrap_or_default());
+        Button::new("composer-target")
+            .ghost()
+            .small()
+            .icon(ic(if ws.target == Target::Broadcast { "megaphone" } else { "wand" }))
+            .label(format!("To: {target_label}"))
+            .child(icon("chevron-down", 12., t.muted_fg))
+            .dropdown_menu(move |menu, _, _| {
+                let set = |target: Target| {
+                    let me = me.clone();
+                    move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                        let _ = me.update(cx, |w, cx| {
+                            w.target = target.clone();
+                            cx.notify();
+                        });
+                    }
+                };
+                let me2 = me.clone();
+                let mut m = menu
+                    .label("Send mid-run messages to")
+                    .item(PopupMenuItem::new(format!("Auto · {auto_name}")).icon(ic("wand")).checked(matches!(cur, Target::Auto | Target::Team)).on_click(set(Target::Auto)))
+                    .item(PopupMenuItem::new(format!("Everyone working ({n_working})")).icon(ic("megaphone")).checked(cur == Target::Broadcast).disabled(n_working == 0).on_click(set(Target::Broadcast)))
+                    .separator()
+                    .item(PopupMenuItem::new("Interrupt it now — don't wait").checked(interrupt).disabled(cur == Target::Broadcast).on_click(move |_, _, cx| {
+                        let _ = me2.update(cx, |w, cx| {
+                            w.interrupt = !w.interrupt;
+                            cx.notify();
+                        });
+                    }))
+                    .separator();
+                for (id, role, working) in agents.clone() {
+                    m = m.item(PopupMenuItem::new(role).icon(ic("user")).checked(cur == Target::Agent(id.clone())).disabled(!working).on_click(set(Target::Agent(id))));
+                }
+                m
+            })
+            .into_any_element()
+    } else {
+        let lead = ws.s.lead_id.as_deref().map(role_of);
+        div()
+            .id("to-team")
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .h(px(28.))
+            .min_w_0()
+            .px(px(8.))
+            .text_size(px(11.5))
+            .text_color(t.muted_fg)
+            .child(icon("users", 12., t.muted_fg))
+            .child("To:")
+            .child(div().font_weight(FontWeight::MEDIUM).text_color(t.foreground).child("the team"))
+            .when_some(lead, |d, l| d.child(div().truncate().child(format!("· {l} leads"))))
+            .tooltip(kit::tip("Every prompt goes to the whole team: the lead plans it into tasks for each agent."))
+            .into_any_element()
+    };
+
+    let can_send = !text.trim().is_empty();
+    let focus_ring = if plan { t.plan.opacity(0.6) } else { t.primary.opacity(0.5) };
+    let focused = ws.composer.read(cx).focus_handle(cx).is_focused(window);
+    div()
+        .relative()
+        .flex_none()
+        .px(px(16.))
+        .pb(px(16.))
+        .pt(px(8.))
+        .children(menu)
+        .child(
+            div()
+                .key_context("Composer")
+                .on_action(cx.listener(|w, _: &MenuUp, window, cx| composer_up(w, window, cx)))
+                .on_action(cx.listener(|w, _: &MenuDown, window, cx| composer_down(w, window, cx)))
+                .on_action(cx.listener(|w, _: &MenuTab, window, cx| composer_tab(w, window, cx)))
+                .on_action(cx.listener(|w, _: &ComposerEscape, window, cx| composer_escape(w, window, cx)))
+                .rounded(px(R_LG + 2.))
+                .border_1()
+                .border_color(if focused { focus_ring } else if active { t.info.opacity(0.3) } else { t.border })
+                .bg(t.card)
+                .when(focused, |d| d.shadow_md())
+                .when(!focused, |d| d.shadow_sm())
+                .child(div().px(px(16.)).pt(px(14.)).pb(px(4.)).text_size(px(14.)).child(Textarea::new(&ws.composer).appearance(false)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .h(px(44.))
+                        .px(px(10.))
+                        .child(mode_toggle)
+                        .child(target_el)
+                        .child(
+                            div()
+                                .ml_auto()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap(px(8.))
+                                .when(text.starts_with('!'), |d| d.child(div().flex().items_center().gap(px(4.)).text_size(px(11.)).text_color(t.muted_fg).child(icon("terminal", 12., t.muted_fg)).child("shell")))
+                                .when(is_planned_run, |d| d.child(div().text_size(px(11.)).text_color(t.plan).child("runs the plan above")))
+                                .child(div().flex().items_center().gap(px(4.)).text_size(px(11.)).text_color(t.muted_fg).child(kit::kbd("⏎", &t)).child("send").child(kit::kbd("⇧⏎", &t)).child("newline"))
+                                .when(active, |d| d.child(Button::new("stop").outline().small().icon(ic("square")).rounded(ButtonRounded::Large).tooltip("Stop after the current step  esc").on_click(cx.listener(|w, _, _, cx| w.cancel(cx)))))
+                                .child({
+                                    let b = Button::new("send").small().icon(ic("arrow-up")).rounded(ButtonRounded::Large).disabled(!can_send).tooltip("Send  ⏎");
+                                    let b = if plan { b.warning() } else { b.primary() };
+                                    b.on_click(cx.listener(|w, _, window, cx| w.submit(window, cx)))
+                                }),
+                        ),
+                ),
+        )
+}
+
+fn composer_up(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
+    let text = w.composer_text(cx);
+    let n = menu_values(w, &text).len();
+    if n > 0 {
+        w.sess.menu_sel = (w.sess.menu_sel + n - 1) % n;
+        return cx.notify();
+    }
+    if !w.history.is_empty() && (text.is_empty() || w.history_at.is_some()) {
+        let i = match w.history_at {
+            None => w.history.len() - 1,
+            Some(i) => i.saturating_sub(1),
+        };
+        w.history_at = Some(i);
+        let h = w.history[i].clone();
+        w.composer.update(cx, |c, cx| c.set_value(h, window, cx));
+        return cx.notify();
+    }
+    window.dispatch_action(Box::new(gpui_component::input::MoveUp), cx);
+}
+
+fn composer_down(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
+    let text = w.composer_text(cx);
+    let n = menu_values(w, &text).len();
+    if n > 0 {
+        w.sess.menu_sel = (w.sess.menu_sel + 1) % n;
+        return cx.notify();
+    }
+    if let Some(i) = w.history_at {
+        let next = i + 1;
+        let v = if next >= w.history.len() {
+            w.history_at = None;
+            String::new()
+        } else {
+            w.history_at = Some(next);
+            w.history[next].clone()
+        };
+        w.composer.update(cx, |c, cx| c.set_value(v, window, cx));
+        return cx.notify();
+    }
+    window.dispatch_action(Box::new(gpui_component::input::MoveDown), cx);
+}
+
+fn composer_tab(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
+    if pick_menu(w, None, false, window, cx) {
+        return;
+    }
+    let text = w.composer_text(cx);
+    if text.is_empty() && !w.s.active
+        && let Some(sug) = w.s.summary.as_ref().and_then(|s| s.next.first().cloned()) {
+            w.set_composer(&sug, window, cx);
+        }
+}
+
+fn composer_escape(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
+    let text = w.composer_text(cx);
+    if !menu_values(w, &text).is_empty() {
+        let keep = text.trim_end_matches(|c: char| !c.is_whitespace()).trim_end().to_string();
+        w.set_composer(&keep, window, cx);
+        return;
+    }
+    if w.s.active {
+        // Esc is a reflex for closing things; stopping the whole run takes a second press.
+        let now = now_ms();
+        if now - w.sess.last_esc < 1500 {
+            w.sess.last_esc = 0;
+            w.cancel(cx);
+        } else {
+            w.sess.last_esc = now;
+            w.toast(super::app::ToastKind::Info, "Press Esc again to stop the run", None, cx);
+        }
+        return;
+    }
+    if !text.is_empty() {
+        w.set_composer("", window, cx);
+        return;
+    }
+    if w.focused_agent.is_some() {
+        w.focus_agent(None, cx);
+    }
+}
+
+// --- the files pane ------------------------------------------------------------------------------
+
+impl Workspace {
+    /// The project's files, refetched when an agent changes one.
+    pub fn load_files(&mut self, cx: &mut Context<Self>) {
+        if self.sess.files_epoch == Some(self.s.file_epoch) {
+            return;
+        }
+        self.sess.files_epoch = Some(self.s.file_epoch);
+        self.sess.mention_files = None;
+        self.call(cx, |api| api.files_full(), |w, r, cx| {
+            let (files, truncated) = r.unwrap_or_default();
+            w.sess.files = Some(files);
+            w.sess.truncated = truncated;
+            cx.notify();
+        });
+    }
+}
+
+struct Node {
+    name: String,
+    path: String,
+    dir: bool,
+    children: Vec<Node>,
+}
+
+fn build_tree(files: &[String]) -> Node {
+    let mut root = Node { name: String::new(), path: String::new(), dir: true, children: Vec::new() };
+    for f in files {
+        let parts: Vec<&str> = f.split('/').collect();
+        let mut cur = &mut root;
+        for (i, p) in parts.iter().enumerate() {
+            let is_dir = i < parts.len() - 1;
+            let idx = match cur.children.iter().position(|c| c.name == *p && c.dir == is_dir) {
+                Some(k) => k,
+                None => {
+                    cur.children.push(Node { name: p.to_string(), path: parts[..=i].join("/"), dir: is_dir, children: Vec::new() });
+                    cur.children.len() - 1
+                }
+            };
+            cur = &mut cur.children[idx];
+        }
+    }
+    fn sort(n: &mut Node) {
+        n.children.sort_by(|a, b| b.dir.cmp(&a.dir).then(a.name.cmp(&b.name)));
+        n.children.iter_mut().for_each(sort);
+    }
+    sort(&mut root);
+    root
+}
+
+fn context_pane(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl IntoElement {
+    let t = tokens(cx).clone();
+    let touched = ws.s.touched.clone();
+    let changed = touched.values().filter(|v| !matches!(v, Touch::Read)).count();
+    let q = ws.sess.file_filter.read(cx).value().to_lowercase();
+    let only = ws.sess.only_touched;
+    let body: AnyElement = match ws.sess.files.clone() {
+        None => div().py(px(32.)).flex().justify_center().child(kit::spinner("files-load", t.muted_fg, cx)).into_any_element(),
+        Some(files) => {
+            let visible: Vec<String> = files.into_iter().filter(|f| !only || matches!(touched.get(f), Some(Touch::Modified) | Some(Touch::Added))).filter(|f| q.trim().is_empty() || f.to_lowercase().contains(q.trim())).collect();
+            if visible.is_empty() {
+                div().h(px(160.)).child(kit::empty_state(if only { "file-diff" } else { "search-x" }, if only { "No files changed yet" } else { "No files match" }, None, true, &t)).into_any_element()
+            } else {
+                let tree = build_tree(&visible);
+                let auto_open = !q.trim().is_empty() || only;
+                let mut rows: Vec<AnyElement> = Vec::new();
+                render_nodes(ws, &tree, 0, auto_open, &touched, &mut rows, cx);
+                div().flex().flex_col().children(rows).into_any_element()
+            }
+        }
+    };
+    let truncated = ws.sess.truncated.then(|| ws.sess.files.as_ref().map(|f| f.len()).unwrap_or(0));
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .min_h_0()
+        .bg(t.sidebar.opacity(0.4))
+        .child(div().flex().flex_none().items_center().gap(px(8.)).h(px(44.)).px(px(12.)).border_b_1().border_color(t.border).child(icon("folder-tree", 16., t.muted_fg)).child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child("Files")).child(div().ml_auto().child(Button::new("hide-files").ghost().small().icon(ic("x")).on_click(cx.listener(|w, _, _, cx| w.toggle_context_pane(Some(false), cx))))))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .flex_col()
+                .gap(px(8.))
+                .p(px(10.))
+                .border_b_1()
+                .border_color(t.border)
+                .child(Input::new(&ws.sess.file_filter).small().prefix(icon("search", 14., t.muted_fg)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .px(px(2.))
+                        .child(div().flex().gap(px(4.)).text_size(px(11.)).text_color(t.muted_fg).child("Changed only").when(changed > 0, |d| d.child(div().text_color(t.warning).child(format!("({changed})")))))
+                        .child(Switch::new("only-touched").small().checked(only).on_click(cx.listener(|w, v: &bool, _, cx| {
+                            w.sess.only_touched = *v;
+                            cx.notify();
+                        }))),
+                ),
+        )
+        .child(div().id("tree").flex_1().min_h_0().overflow_y_scroll().p(px(6.)).child(body).when_some(truncated, |d, n| d.child(div().px(px(8.)).py(px(8.)).text_size(px(11.)).text_color(t.muted_fg).child(format!("Showing the first {n} files.")))))
+}
+
+fn render_nodes(ws: &Workspace, n: &Node, depth: usize, auto_open: bool, touched: &HashMap<String, Touch>, out: &mut Vec<AnyElement>, cx: &mut Context<Workspace>) {
+    let t = tokens(cx).clone();
+    for c in &n.children {
+        if c.dir {
+            let open = auto_open || ws.sess.expanded.contains(&c.path);
+            let pre = format!("{}/", c.path);
+            let edited = touched.iter().any(|(p, k)| p.starts_with(&pre) && !matches!(k, Touch::Read));
+            let path = c.path.clone();
+            out.push(
+                div()
+                    .id(SharedString::from(format!("dir-{}", c.path)))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .h(px(24.))
+                    .pl(px(4. + depth as f32 * 12.))
+                    .pr(px(4.))
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t.accent))
+                    .child(icon(if open { "chevron-down" } else { "chevron-right" }, 12., t.muted_fg))
+                    .child(icon(if open { "folder-open" } else { "folder" }, 14., t.primary.opacity(0.8)))
+                    .child(div().truncate().text_size(px(12.)).child(c.name.clone()))
+                    .when(edited, |d| d.child(div().ml_auto().size(px(6.)).rounded_full().bg(t.warning)))
+                    .on_click(cx.listener(move |w, _, _, cx| {
+                        if !w.sess.expanded.remove(&path) {
+                            w.sess.expanded.insert(path.clone());
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+            if open {
+                render_nodes(ws, c, depth + 1, auto_open, touched, out, cx);
+            }
+        } else {
+            let mark = touched.get(&c.path).copied();
+            let on = ws.active_file.as_deref() == Some(&c.path);
+            let (label, mc) = match mark {
+                Some(Touch::Modified) => ("M", t.warning),
+                Some(Touch::Added) => ("A", t.success),
+                Some(Touch::Read) => ("·", t.muted_fg),
+                None => ("", t.muted_fg),
+            };
+            let path = c.path.clone();
+            out.push(
+                div()
+                    .id(SharedString::from(format!("file-{}", c.path)))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .h(px(24.))
+                    .pl(px(20. + depth as f32 * 12.))
+                    .pr(px(4.))
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .when(on, |d| d.bg(tint(t.primary, 10.)).text_color(t.primary))
+                    .when(!on, |d| d.hover(|s| s.bg(t.accent)))
+                    .child(icon("file", 14., t.muted_fg))
+                    .child(div().truncate().text_size(px(12.)).when(mark == Some(Touch::Modified), |d| d.text_color(t.warning)).when(mark == Some(Touch::Added), |d| d.text_color(t.success)).child(c.name.clone()))
+                    .when(mark.is_some(), |d| d.child(div().ml_auto().font_family(MONO).text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(mc).child(label)))
+                    .on_click(cx.listener(move |w, _, _, cx| w.view_file(&path, cx)))
+                    .into_any_element(),
+            );
+        }
+    }
 }

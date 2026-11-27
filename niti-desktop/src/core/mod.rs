@@ -2,6 +2,7 @@
 //! wire types they share.
 
 pub mod api;
+pub mod fsjail;
 pub mod process;
 pub mod sse;
 pub mod types;

@@ -1,542 +1,439 @@
-//! niti's components, drawn from the tokens in `theme`. Compound where it matters (a `card` has a
-//! header and a body, CLAUDE.md UI rule 3); every control has a hover, a press and a focus ring;
-//! everything spatial moves on a spring (`motion`), colour and opacity never overshoot.
+//! niti's own components, on top of gpui-component's shadcn set: Solar icons, the TUI's braille
+//! spinner, the agents' avatars (they blink and bob), the wordmark, and the layout system every
+//! page is built from (niti-app/src/renderer/src/components/layout.tsx): page gutter 24 · section
+//! gap 16 · card padding 20 · header 56 · tiles 104.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
+use gpui_component::Icon;
+use gpui_component::tooltip::Tooltip;
 use std::time::Duration;
 
-use super::theme::{FONT, MONO, R_CARD, R_CTRL, R_SMALL, Tokens, Tone, tokens};
+use super::theme::{MONO, R_LG, R_MD, R_SM, Tokens, Tone, tint, tokens};
 
 // --- motion --------------------------------------------------------------------------------
 
 pub mod motion {
     use gpui::SpringConfig;
-    /// Controls: quick, a touch of give.
-    pub const SNAPPY: SpringConfig = SpringConfig::new(520.0, 38.0, 1.0);
-    /// Things moving across the window: calmer, a soft settle.
-    pub const SMOOTH: SpringConfig = SpringConfig::new(260.0, 30.0, 1.0);
-    /// Something arriving (a card, a sheet): a little overshoot.
-    pub const BOUNCY: SpringConfig = SpringConfig::new(340.0, 22.0, 1.0);
+    /// The nav's active tile, toggles, segmented controls (Electron: stiffness 500, damping 38).
+    pub const SNAPPY: SpringConfig = SpringConfig::new(500.0, 38.0, 1.0);
+    /// The sidebar's width (stiffness 420, damping 40).
+    pub const RAIL: SpringConfig = SpringConfig::new(420.0, 40.0, 1.0);
+    /// Values that roll (counts, bars).
+    pub const SMOOTH: SpringConfig = SpringConfig::new(170.0, 26.0, 1.0);
 }
 
-/// Reduce Motion: springs jump to their target, loops stop.
-pub fn reduced(cx: &App) -> bool {
-    cx.try_global::<ReduceMotion>().map(|r| r.0).unwrap_or(false)
-}
+/// Reduce Motion (the core's `reduceMotion` pref): springs settle at once, loops stop.
 pub struct ReduceMotion(pub bool);
 impl Global for ReduceMotion {}
 
-/// A spring that has already settled when motion is reduced.
+pub fn reduced(cx: &App) -> bool {
+    cx.try_global::<ReduceMotion>().map(|r| r.0).unwrap_or(false)
+}
+
 pub fn spring<T: SpringTarget>(cfg: SpringConfig, target: T, cx: &App) -> SpringAnimation<T> {
     let s = SpringAnimation::new(cfg).to(target);
     if reduced(cx) { s.with_epsilon(1e9) } else { s }
 }
 
+/// A short enter fade, the Electron app's page and screen transition (0.12s, ease-out).
+pub fn fade_in<E: IntoElement + Styled + 'static>(id: impl Into<ElementId>, el: E, cx: &App) -> AnyElement {
+    if reduced(cx) {
+        return el.into_any_element();
+    }
+    el.with_animation(id, Animation::new(Duration::from_millis(130)).with_easing(ease_out_quint()), |e, t| e.opacity(t)).into_any_element()
+}
+
 // --- icons ---------------------------------------------------------------------------------
 
+/// A Solar icon by the app's name for it (assets/icons/<name>.svg).
 pub fn icon(name: &str, size: f32, color: Hsla) -> Svg {
     svg().path(SharedString::from(format!("icons/{name}.svg"))).size(px(size)).flex_none().text_color(color)
 }
 
-/// A rotating loader.
-pub fn spinner(id: impl Into<ElementId>, size: f32, color: Hsla, cx: &App) -> AnyElement {
-    let base = icon("loader-circle", size, color);
-    if reduced(cx) {
-        return base.into_any_element();
-    }
-    base.with_animation(id, Animation::new(Duration::from_millis(900)).repeat(), |s, d| s.with_transformation(Transformation::rotate(percentage(d))))
-        .into_any_element()
+/// The same icon for gpui-component's controls (buttons, menu items).
+pub fn ic(name: &str) -> Icon {
+    Icon::default().path(SharedString::from(format!("icons/{name}.svg")))
 }
 
-/// A small dot that breathes while something is live.
-pub fn live_dot(id: impl Into<ElementId>, color: Hsla, cx: &App) -> AnyElement {
-    let dot = div().size(px(7.)).rounded_full().bg(color).flex_none();
+/// The TUI's braille spinner (toolfeed.go), one frame per 100ms; still under Reduce Motion.
+pub fn spinner(id: impl Into<ElementId>, color: Hsla, cx: &App) -> AnyElement {
+    const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+    let base = div().flex_none().w(px(8.)).font_family(MONO).text_color(color).line_height(relative(1.0));
     if reduced(cx) {
-        return dot.into_any_element();
+        return base.child(FRAMES[0]).into_any_element();
     }
-    dot.with_animation(id, Animation::new(Duration::from_millis(1400)).repeat().with_easing(ease_in_out), |d, t| {
-        let a = 0.45 + 0.55 * (1.0 - (t * 2.0 - 1.0).abs());
-        d.opacity(a)
+    base.with_animation(id, Animation::new(Duration::from_millis(1000)).repeat(), |d, t| {
+        let i = ((t * 10.0) as usize).min(9);
+        d.child(FRAMES[i])
     })
     .into_any_element()
 }
 
-// --- text ----------------------------------------------------------------------------------
-
-pub fn label(s: impl Into<SharedString>, t: &Tokens) -> Div {
-    div().text_size(px(13.)).text_color(t.ink_2).child(s.into())
+pub fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let text: SharedString = text.into();
+    move |w, cx| Tooltip::new(text.clone()).build(w, cx)
 }
 
-pub fn caption(s: impl Into<SharedString>, t: &Tokens) -> Div {
-    div().text_size(px(11.5)).text_color(t.ink_3).child(s.into())
+// --- brand ---------------------------------------------------------------------------------
+
+/// The TUI's wordmark: "niti" with the dot in the accent, monospace, an underline bar.
+pub fn wordmark(size: f32, t: &Tokens) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .font_family(MONO)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(px(size))
+        .text_color(t.foreground)
+        .child(div().flex().child("niti").child(div().text_color(t.primary).child(".")))
+        .child(div().w(relative(0.62)).h(px((size / 7.0).max(2.0))).mt(px(size / 8.0)).rounded_full().bg(t.primary))
 }
 
-pub fn eyebrow(s: impl Into<SharedString>, t: &Tokens) -> Div {
-    div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.ink_3).child(s.into().to_uppercase())
+// --- avatars -------------------------------------------------------------------------------
+
+const BLINK_PERIOD: f32 = 5200.0;
+const BLINK_LENGTH: f32 = 160.0;
+
+fn avatar_index(slot: usize) -> usize {
+    slot % 6
 }
 
-pub fn mono(s: impl Into<SharedString>, t: &Tokens) -> Div {
-    div().font_family(MONO).text_size(px(12.)).text_color(t.ink_2).child(s.into())
+/// An agent's identity mark: its character, on nothing. It blinks every few seconds (staggered by
+/// slot) and bobs while working; the lead wears a ★; a status dot sits on the corner.
+pub fn avatar(slot: usize, size: f32, working: bool, lead: bool, status: Option<crate::state::reducer::AgentStatus>, cx: &App) -> Div {
+    use crate::state::reducer::AgentStatus;
+    let t = tokens(cx);
+    let i = avatar_index(slot);
+    let open = SharedString::from(format!("avatars/niti{}.png", i + 1));
+    let still = reduced(cx);
+    let mut face = div().relative().size(px(size)).child(img(open).absolute().top_0().left_0().size(px(size)));
+    if i != 3 && !still {
+        let offset = (i as f32 * 1700.0) % BLINK_PERIOD;
+        let blink = SharedString::from(format!("avatars/niti{}-blink.png", i + 1));
+        face = face.child(
+            img(blink).absolute().top_0().left_0().size(px(size)).with_animation(
+                SharedString::from(format!("blink-{slot}-{size}")),
+                Animation::new(Duration::from_millis(BLINK_PERIOD as u64)).repeat(),
+                move |e, p| {
+                    let ms = (p * BLINK_PERIOD + offset) % BLINK_PERIOD;
+                    e.opacity(if ms < BLINK_LENGTH { 1.0 } else { 0.0 })
+                },
+            ),
+        );
+    }
+    let face: AnyElement = if working && !still {
+        face.with_animation(SharedString::from(format!("bob-{slot}-{size}")), Animation::new(Duration::from_millis(1100)).repeat().with_easing(ease_in_out), |d, p| {
+            d.mt(px(-(1.0 - (p * 2.0 - 1.0).abs()) * 1.5))
+        })
+        .into_any_element()
+    } else {
+        face.into_any_element()
+    };
+    let dot = status.filter(|s| *s != AgentStatus::Idle).map(|s| match s {
+        AgentStatus::Working => t.info,
+        AgentStatus::Failed => t.destructive,
+        _ => t.success,
+    });
+    div()
+        .relative()
+        .flex_none()
+        .size(px(size))
+        .child(face)
+        .when(lead, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top(px(-4.))
+                    .right(px(-4.))
+                    .size(px(14.))
+                    .rounded_full()
+                    .bg(t.background)
+                    .border_1()
+                    .border_color(t.border)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(9.))
+                    .line_height(relative(1.0))
+                    .text_color(t.warning)
+                    .child("★"),
+            )
+        })
+        .when_some(dot, |d, c| {
+            d.child(div().absolute().bottom(px(-2.)).right(px(-2.)).size(px(10.)).rounded_full().bg(c).border_2().border_color(t.background))
+        })
 }
 
-pub fn title(s: impl Into<SharedString>, t: &Tokens) -> Div {
-    div().text_size(px(22.)).font_weight(FontWeight::BOLD).text_color(t.ink).child(s.into())
-}
-
-/// A big, bold number, the references' dashboard numerals.
-pub fn numeral(s: impl Into<SharedString>, size: f32, t: &Tokens) -> Div {
-    div().text_size(px(size)).font_weight(FontWeight::BOLD).text_color(t.ink).line_height(relative(1.0)).child(s.into())
-}
+// --- text and small marks ------------------------------------------------------------------
 
 pub fn kbd(s: impl Into<SharedString>, t: &Tokens) -> Div {
     div()
-        .px(px(5.))
+        .flex_none()
         .h(px(18.))
+        .min_w(px(18.))
+        .px(px(4.))
         .flex()
         .items_center()
-        .rounded(px(5.))
-        .bg(t.raised)
-        .border_1()
-        .border_color(t.line)
-        .font_family(FONT)
+        .justify_center()
+        .rounded(px(4.))
+        .bg(t.muted)
         .text_size(px(10.5))
-        .text_color(t.ink_3)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(t.muted_fg)
         .child(s.into())
 }
 
-// --- surfaces ------------------------------------------------------------------------------
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum BadgeKind {
+    /// Solid primary.
+    Default,
+    /// Muted fill.
+    Secondary,
+    /// A hairline.
+    Outline,
+    /// A tone's ink on its tint.
+    Tone(Tone),
+}
 
-/// A card on the ground: white (charcoal), very round, lifted by a soft neutral shadow.
+/// shadcn's Badge: rounded-md px-2 py-0.5 text-xs font-medium.
+pub fn badge(text: impl Into<SharedString>, kind: BadgeKind, t: &Tokens) -> Div {
+    let base = div().flex().flex_none().items_center().gap(px(4.)).h(px(20.)).px(px(7.)).rounded(px(6.)).border_1().text_size(px(11.)).font_weight(FontWeight::MEDIUM).whitespace_nowrap();
+    let base = match kind {
+        BadgeKind::Default => base.bg(t.primary).border_color(transparent_black()).text_color(t.primary_fg),
+        BadgeKind::Secondary => base.bg(t.secondary).border_color(transparent_black()).text_color(t.foreground),
+        BadgeKind::Outline => base.border_color(t.border).text_color(t.foreground),
+        BadgeKind::Tone(tn) => {
+            let c = t.tone(tn);
+            base.bg(tint(c, 12.)).border_color(tint(c, 25.)).text_color(c)
+        }
+    };
+    base.child(text.into())
+}
+
+pub fn badge_icon(text: impl Into<SharedString>, icon_name: &str, tone: Tone, t: &Tokens) -> Div {
+    let c = t.tone(tone);
+    badge("", BadgeKind::Tone(tone), t).child(icon(icon_name, 11., c)).child(text.into())
+}
+
+pub fn separator(t: &Tokens) -> Div {
+    div().h(px(1.)).w_full().flex_none().bg(t.border)
+}
+
+pub fn vseparator(t: &Tokens) -> Div {
+    div().w(px(1.)).h_full().flex_none().bg(t.border)
+}
+
+/// A count that rolls to its new value instead of jumping.
+pub fn rolling(id: impl Into<ElementId>, value: f64, format: fn(f64) -> String, cx: &App) -> AnyElement {
+    if reduced(cx) {
+        return div().child(format(value)).into_any_element();
+    }
+    div().with_spring(id, spring(motion::SMOOTH, value as f32, cx), move |d, v| d.child(format(v as f64))).into_any_element()
+}
+
+// --- surfaces and the page layout ----------------------------------------------------------
+
+/// shadcn's Card: rounded-xl, a border, the card fill.
 pub fn card(t: &Tokens) -> Div {
-    div().bg(t.card).rounded(px(R_CARD)).shadow(t.lift()).border_1().border_color(if t.dark { t.line } else { transparent_black() })
+    div().bg(t.card).rounded(px(R_LG + 2.)).border_1().border_color(t.border)
 }
 
-pub fn card_header(title_text: impl Into<SharedString>, t: &Tokens) -> Div {
-    div().flex().items_center().justify_between().px(px(18.)).pt(px(16.)).pb(px(6.)).child(
-        div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.ink).child(title_text.into()),
-    )
+/// Every page: a scroll area, the column centred between 24px gutters, sections 16px apart.
+pub fn page(id: impl Into<ElementId>, wide: bool) -> (Stateful<Div>, Div) {
+    let outer = div().id(id).size_full().overflow_y_scroll();
+    let inner = div().relative().mx_auto().w_full().max_w(px(if wide { 1280. } else { 1152. })).flex().flex_col().gap(px(16.)).px(px(24.)).py(px(24.));
+    (outer, inner)
 }
 
-pub fn card_body() -> Div {
-    div().px(px(18.)).pb(px(16.)).pt(px(4.))
-}
-
-pub fn divider(t: &Tokens) -> Div {
-    div().h(px(1.)).w_full().bg(t.line)
-}
-
-/// The grainy gradient as a fill behind `child`, clipped to `radius`.
-pub fn gradient_fill(radius: f32) -> Img {
-    img("textures/grad-wide.jpg").absolute().top_0().left_0().size_full().rounded(px(radius)).object_fit(ObjectFit::Cover)
-}
-
-/// A glossy, blurred highlight across the top of a gradient control.
-pub fn gloss(radius: f32) -> Div {
-    div().absolute().top_0().left_0().w_full().h_1_2().rounded_t(px(radius)).bg(linear_gradient(
-        180.,
-        linear_color_stop(hsla(0., 0., 1., 0.32), 0.),
-        linear_color_stop(hsla(0., 0., 1., 0.0), 1.),
-    ))
-}
-
-// --- chips ---------------------------------------------------------------------------------
-
-/// A pastel status chip with a same-hue icon: "Pending", "In progress", "Done".
-pub fn chip(text: impl Into<SharedString>, tone: Tone, icon_name: Option<&str>, t: &Tokens) -> Div {
-    let (bg, ink) = t.tone(tone);
+/// A page's title row: 56px, the icon in a tinted square, title and one line under it, actions.
+pub fn page_header(title: impl Into<SharedString>, description: Option<SharedString>, icon_name: Option<&str>, actions: Option<AnyElement>, t: &Tokens) -> Div {
     div()
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(5.))
-        .h(px(22.))
-        .px(px(8.))
-        .rounded_full()
-        .bg(bg)
-        .text_size(px(11.5))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(ink)
-        .whitespace_nowrap()
-        .when_some(icon_name, |d, n| d.child(icon(n, 12., ink)))
-        .child(text.into())
+        .gap(px(16.))
+        .h(px(56.))
+        .when_some(icon_name, |d, n| {
+            d.child(div().flex_none().size(px(36.)).rounded(px(R_LG)).bg(tint(t.primary, 12.)).border_1().border_color(tint(t.primary, 20.)).flex().items_center().justify_center().child(icon(n, 18., t.primary)))
+        })
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(div().truncate().text_size(px(20.)).line_height(px(28.)).font_weight(FontWeight::SEMIBOLD).child(title.into()))
+                .when_some(description, |d, s| d.child(div().truncate().text_size(px(13.)).line_height(px(20.)).text_color(t.muted_fg).child(s))),
+        )
+        .when_some(actions, |d, a| d.child(div().flex_none().flex().items_center().gap(px(8.)).child(a)))
 }
 
-// --- buttons -------------------------------------------------------------------------------
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Variant {
-    /// The one thing to do: the grainy gradient with a gloss.
-    Primary,
-    /// Solid ink on the ground.
-    Solid,
-    /// A quiet filled control.
-    Secondary,
-    /// Text only until hovered.
-    Ghost,
-    /// Destructive.
-    Danger,
-    /// A hairline outline.
-    Outline,
+/// A stat tile: fixed height, so a row of tiles is a row of equal boxes.
+pub fn stat_tile(icon_name: &str, label: impl Into<SharedString>, value: AnyElement, sub: Option<SharedString>, tone: Option<Hsla>, t: &Tokens) -> Div {
+    let sub = div().truncate().text_size(px(11.)).line_height(px(16.)).text_color(t.muted_fg).child(sub.unwrap_or_else(|| " ".into())).into_any_element();
+    stat_tile_with(icon_name, label, value, sub, tone, t)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Size {
-    Sm,
-    Md,
-    Lg,
+/// A stat tile whose last line is any element (a progress bar, say), in the same 16px slot.
+pub fn stat_tile_with(icon_name: &str, label: impl Into<SharedString>, value: AnyElement, sub: AnyElement, tone: Option<Hsla>, t: &Tokens) -> Div {
+    card(t)
+        .relative()
+        .h(px(104.))
+        .min_w_0()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .justify_between()
+        .px(px(16.))
+        .py(px(14.))
+        .overflow_hidden()
+        .child(div().flex().items_center().gap(px(6.)).h(px(16.)).text_size(px(12.)).text_color(t.muted_fg).child(icon(icon_name, 14., tone.unwrap_or(t.muted_fg))).child(div().truncate().child(label.into())))
+        .child(div().truncate().text_size(px(24.)).line_height(px(32.)).font_weight(FontWeight::SEMIBOLD).child(value))
+        .child(div().h(px(16.)).flex().flex_col().justify_center().child(sub))
 }
 
-type ClickFn = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
-
-#[derive(IntoElement)]
-pub struct Button {
-    id: ElementId,
-    label: Option<SharedString>,
-    icon: Option<&'static str>,
-    trailing: Option<AnyElement>,
-    variant: Variant,
-    size: Size,
-    disabled: bool,
-    full: bool,
-    selected: bool,
-    tooltip: Option<SharedString>,
-    on_click: Option<ClickFn>,
+/// A section: a card with a 64px header (icon, title, a line under it, an action) and a body.
+pub fn section(title: impl Into<SharedString>, description: Option<SharedString>, icon_name: Option<&str>, action: Option<AnyElement>, body: impl IntoElement, flush: bool, t: &Tokens) -> Div {
+    card(t)
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .min_h(px(64.))
+                .px(px(20.))
+                .py(px(12.))
+                .border_b_1()
+                .border_color(t.border)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .text_size(px(14.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .when_some(icon_name, |d, n| d.child(icon(n, 16., t.muted_fg)))
+                                .child(div().truncate().child(title.into())),
+                        )
+                        .when_some(description, |d, s| d.child(div().mt(px(2.)).truncate().text_size(px(12.)).text_color(t.muted_fg).child(s))),
+                )
+                .when_some(action, |d, a| d.child(div().flex_none().child(a))),
+        )
+        .child(div().flex_1().min_h_0().when(!flush, |d| d.p(px(20.))).child(body))
 }
 
-pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
-    Button {
-        id: id.into(),
-        label: Some(label.into()),
-        icon: None,
-        trailing: None,
-        variant: Variant::Secondary,
-        size: Size::Md,
-        disabled: false,
-        full: false,
-        selected: false,
-        tooltip: None,
-        on_click: None,
-    }
+/// Every empty area: a quiet, centred message.
+pub fn empty_state(icon_name: &str, title: impl Into<SharedString>, description: Option<SharedString>, compact: bool, t: &Tokens) -> Div {
+    let box_ = if compact { 32. } else { 40. };
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .text_center()
+        .gap(px(if compact { 8. } else { 12. }))
+        .p(px(if compact { 20. } else { 32. }))
+        .child(div().size(px(box_)).rounded(px(R_LG)).bg(t.muted).flex().items_center().justify_center().child(icon(icon_name, if compact { 16. } else { 20. }, t.foreground)))
+        .child(div().text_size(px(if compact { 13. } else { 14. })).font_weight(FontWeight::MEDIUM).child(title.into()))
+        .when_some(description, |d, s| d.child(div().max_w(px(360.)).text_size(px(if compact { 12. } else { 13. })).text_color(t.muted_fg).child(s)))
 }
 
-pub fn icon_button(id: impl Into<ElementId>, icon_name: &'static str) -> Button {
-    Button { label: None, icon: Some(icon_name), variant: Variant::Ghost, ..button(id, "") }
+/// A thin bar with a spring-driven fill.
+pub fn bar(id: impl Into<ElementId>, pct: f32, height: f32, color: Hsla, cx: &App) -> Div {
+    let t = tokens(cx);
+    div().relative().w_full().h(px(height)).rounded_full().bg(t.muted).overflow_hidden().child(
+        div().absolute().top_0().left_0().h_full().rounded_full().bg(color).with_spring(id, spring(motion::SMOOTH, pct.clamp(0.0, 100.0), cx), |d, v| d.w(relative(v.max(0.0) / 100.0))),
+    )
 }
 
-impl Button {
-    pub fn variant(mut self, v: Variant) -> Self {
-        self.variant = v;
-        self
-    }
-    pub fn primary(self) -> Self {
-        self.variant(Variant::Primary)
-    }
-    pub fn ghost(self) -> Self {
-        self.variant(Variant::Ghost)
-    }
-    pub fn solid(self) -> Self {
-        self.variant(Variant::Solid)
-    }
-    pub fn danger(self) -> Self {
-        self.variant(Variant::Danger)
-    }
-    pub fn outline(self) -> Self {
-        self.variant(Variant::Outline)
-    }
-    pub fn size(mut self, s: Size) -> Self {
-        self.size = s;
-        self
-    }
-    pub fn small(self) -> Self {
-        self.size(Size::Sm)
-    }
-    pub fn large(self) -> Self {
-        self.size(Size::Lg)
-    }
-    pub fn icon(mut self, name: &'static str) -> Self {
-        self.icon = Some(name);
-        self
-    }
-    pub fn trailing(mut self, e: impl IntoElement) -> Self {
-        self.trailing = Some(e.into_any_element());
-        self
-    }
-    pub fn disabled(mut self, d: bool) -> Self {
-        self.disabled = d;
-        self
-    }
-    pub fn full(mut self) -> Self {
-        self.full = true;
-        self
-    }
-    pub fn selected(mut self, s: bool) -> Self {
-        self.selected = s;
-        self
-    }
-    pub fn tooltip(mut self, s: impl Into<SharedString>) -> Self {
-        self.tooltip = Some(s.into());
-        self
-    }
-    pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
-        self.on_click = Some(Box::new(f));
-        self
-    }
+/// A row that highlights on hover: list items, menu-like rows.
+pub fn row(id: impl Into<ElementId>, t: &Tokens) -> Stateful<Div> {
+    let hover = t.accent;
+    div().id(id).flex().items_center().gap(px(8.)).rounded(px(R_SM)).cursor_pointer().hover(move |s| s.bg(hover))
 }
 
-impl RenderOnce for Button {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = tokens(cx).clone();
-        let (h, px_, text, icon_size, radius) = match self.size {
-            Size::Sm => (28., 10., 12., 14., R_SMALL + 1.),
-            Size::Md => (34., 13., 13., 15., R_CTRL - 2.),
-            Size::Lg => (42., 18., 14., 16., R_CTRL),
-        };
-        let only_icon = self.label.as_ref().is_none_or(|l| l.is_empty());
-        let (bg, fg, hover, border) = match self.variant {
-            Variant::Primary => (transparent_black(), hsla(0., 0., 1., 1.), hsla(0., 0., 1., 0.08), None),
-            Variant::Solid => (t.ink, t.card, t.ink_2, None),
-            Variant::Secondary => (t.raised, t.ink, t.sunken, Some(t.line)),
-            Variant::Ghost => (if self.selected { t.sunken } else { transparent_black() }, if self.selected { t.ink } else { t.ink_2 }, t.hover, None),
-            Variant::Danger => (t.tones.danger.0, t.tones.danger.1, t.tones.danger.0.opacity(0.7), None),
-            Variant::Outline => (transparent_black(), t.ink, t.hover, Some(t.line_strong)),
-        };
-        let disabled = self.disabled;
-        let tooltip = self.tooltip.clone();
-        div()
-            .id(self.id)
-            .relative()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .gap(px(6.))
-            .h(px(h))
-            .when(only_icon, |d| d.w(px(h)))
-            .when(!only_icon, |d| d.px(px(px_)))
-            .when(self.full, |d| d.w_full())
-            .rounded(px(radius))
-            .bg(bg)
-            .when_some(border, |d, b| d.border_1().border_color(b))
-            .text_size(px(text))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(fg)
-            .whitespace_nowrap()
-            .when(self.variant == Variant::Primary, |d| d.overflow_hidden().child(gradient_fill(radius)).child(gloss(radius)).shadow(t.lift()))
-            .when(disabled, |d| d.opacity(0.45).cursor_not_allowed())
-            .when(!disabled, |d| {
-                d.cursor_pointer().hover(move |s| if matches!(bg.a, a if a == 0.0) { s.bg(hover) } else { s.opacity(0.92) }).active(|s| s.opacity(0.8))
-            })
-            .when_some(self.icon, |d, n| d.child(div().relative().child(icon(n, icon_size, fg))))
-            .when_some(self.label.filter(|l| !l.is_empty()), |d, l| d.child(div().relative().child(l)))
-            .when_some(self.trailing, |d, e| d.child(div().relative().child(e)))
-            .when_some(tooltip, |d, tip| d.tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into()))
-            .when_some(self.on_click.filter(|_| !disabled), |d, f| d.on_click(move |e, w, cx| f(e, w, cx)))
-    }
-}
-
-/// A small dark tooltip, the references' kind.
-pub struct Tip(pub SharedString);
-impl Render for Tip {
-    fn render(&mut self, _w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = tokens(cx);
-        div()
-            .px(px(8.))
-            .py(px(4.))
-            .rounded(px(7.))
-            .bg(t.tooltip_bg)
-            .text_color(t.tooltip_ink)
-            .text_size(px(11.5))
-            .font_family(FONT)
-            .shadow(t.float())
-            .child(self.0.clone())
-    }
-}
-
-/// A segmented control: options on a sunken track, the chosen one raised on a tile that springs
-/// across to it.
-pub fn segmented<F>(id: &str, options: &[(&'static str, Option<&'static str>)], selected: usize, width: f32, on_pick: F, cx: &App) -> Stateful<Div>
+/// A segmented control: options on a muted track, the chosen one raised; the tile springs.
+pub fn segmented<F>(id: &str, options: &[(&str, Option<&str>)], selected: usize, width: f32, on_pick: F, cx: &App) -> Stateful<Div>
 where
     F: Fn(usize, &mut Window, &mut App) + Clone + 'static,
 {
-    let t = tokens(cx);
+    let t = tokens(cx).clone();
     let n = options.len().max(1) as f32;
-    let seg = (width - 6.) / n;
-    let mut track = div()
-        .id(SharedString::from(format!("{id}-track")))
-        .relative()
-        .flex()
-        .w(px(width))
-        .h(px(32.))
-        .p(px(3.))
-        .rounded(px(10.))
-        .bg(t.sunken)
-        .child(
-            div()
-                .absolute()
-                .top(px(3.))
-                .h(px(26.))
-                .w(px(seg))
-                .rounded(px(8.))
-                .bg(t.card)
-                .shadow(t.lift())
-                .with_spring(SharedString::from(format!("{id}-tile")), spring(motion::SNAPPY, px(3. + seg * selected as f32), cx), |d, x| d.left(x)),
-        );
-    for (i, (text, ic)) in options.iter().enumerate() {
+    // A width of 0 sizes each segment to its label; otherwise they share the width equally.
+    let widths: Vec<f32> = if width > 0. {
+        vec![(width - 6.) / n; options.len()]
+    } else {
+        options.iter().map(|(text, ic)| text.chars().count() as f32 * 6.9 + if ic.is_some() { 18. } else { 0. } + 26.).collect()
+    };
+    let width = if width > 0. { width } else { widths.iter().sum::<f32>() + 6. };
+    let left: f32 = 3. + widths.iter().take(selected).sum::<f32>();
+    let seg = widths.get(selected).copied().unwrap_or(0.);
+    let mut track = div().id(SharedString::from(format!("{id}-track"))).relative().flex().flex_none().w(px(width)).h(px(30.)).p(px(3.)).rounded(px(R_MD)).bg(t.muted).child(
+        div()
+            .absolute()
+            .top(px(3.))
+            .h(px(24.))
+            .with_spring(SharedString::from(format!("{id}-tile")), spring(motion::SNAPPY, px(left), cx), |d, x| d.left(x))
+            .child(
+                div()
+                    .h_full()
+                    .rounded(px(R_SM - 1.))
+                    .bg(t.background)
+                    .border_1()
+                    .border_color(t.border)
+                    .with_spring(SharedString::from(format!("{id}-tile-w")), spring(motion::SNAPPY, px(seg), cx), |d, w| d.w(w)),
+            ),
+    );
+    for (i, (text, ic_name)) in options.iter().enumerate() {
         let on = i == selected;
         let f = on_pick.clone();
-        let color = if on { t.ink } else { t.ink_3 };
+        let color = if on { t.foreground } else { t.muted_fg };
         track = track.child(
             div()
                 .id(SharedString::from(format!("{id}-{i}")))
                 .relative()
                 .flex()
-                .flex_1()
+                .flex_none()
+                .w(px(widths[i]))
                 .items_center()
                 .justify_center()
                 .gap(px(5.))
-                .text_size(px(12.5))
+                .text_size(px(12.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(color)
                 .cursor_pointer()
-                .when_some(*ic, |d, n| d.child(icon(n, 13., color)))
-                .child(*text)
+                .when_some(*ic_name, |d, n| d.child(icon(n, 13., color)))
+                .child(text.to_string())
                 .on_click(move |_, w, cx| f(i, w, cx)),
         );
     }
     track
 }
 
-/// A switch whose knob springs across.
-pub fn switch(id: impl Into<ElementId>, on: bool, on_toggle: impl Fn(bool, &mut Window, &mut App) + 'static, cx: &App) -> Stateful<Div> {
-    let t = tokens(cx);
-    let id: ElementId = id.into();
-    let knob_id = SharedString::from(format!("{id:?}-knob"));
-    div()
-        .id(id)
-        .relative()
-        .flex_none()
-        .w(px(38.))
-        .h(px(22.))
-        .rounded_full()
-        .bg(if on { t.accent } else { t.sunken })
-        .cursor_pointer()
-        .child(
-            div()
-                .absolute()
-                .top(px(2.))
-                .size(px(18.))
-                .rounded_full()
-                .bg(hsla(0., 0., 1., 1.))
-                .shadow(t.lift())
-                .with_spring(knob_id, spring(motion::SNAPPY, px(if on { 18. } else { 2. }), cx), |d, x| d.left(x)),
-        )
-        .on_click(move |_, w, cx| on_toggle(!on, w, cx))
+/// Muted text helpers.
+pub fn muted(s: impl Into<SharedString>, size: f32, t: &Tokens) -> Div {
+    div().text_size(px(size)).text_color(t.muted_fg).child(s.into())
 }
 
-// --- avatars -------------------------------------------------------------------------------
-
-/// An agent's character, by roster position. niti4 has no blink frame.
-pub fn avatar(index: usize, size: f32, ring: Option<Hsla>, t: &Tokens) -> Div {
-    let n = index % 6 + 1;
-    div()
-        .flex_none()
-        .size(px(size))
-        .rounded_full()
-        .bg(t.agent(index).opacity(0.16))
-        .when_some(ring, |d, c| d.border_2().border_color(c))
-        .flex()
-        .items_center()
-        .justify_center()
-        .overflow_hidden()
-        .child(img(SharedString::from(format!("avatars/niti{n}.png"))).size(px(size * 0.86)).object_fit(ObjectFit::Contain))
+pub fn mono(s: impl Into<SharedString>, size: f32, color: Hsla) -> Div {
+    div().font_family(MONO).text_size(px(size)).text_color(color).child(s.into())
 }
 
-// --- meters --------------------------------------------------------------------------------
-
-/// A thin progress bar filled with the gradient; the fill springs to its width.
-pub fn progress(id: impl Into<ElementId>, pct: f32, height: f32, cx: &App) -> Div {
-    let t = tokens(cx);
-    let pct = pct.clamp(0.0, 100.0);
-    div().relative().w_full().h(px(height)).rounded_full().bg(t.sunken).overflow_hidden().child(
-        div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .h_full()
-            .rounded_full()
-            .overflow_hidden()
-            .child(gradient_fill(height / 2.))
-            .with_spring(id, spring(motion::SMOOTH, pct, cx), |d, v| d.w(relative(v.max(0.0) / 100.0))),
-    )
+pub fn eyebrow(s: impl Into<SharedString>, t: &Tokens) -> Div {
+    div().text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(t.muted_fg.opacity(0.75)).child(s.into().to_uppercase())
 }
 
-/// A dot-matrix meter: `filled` of `total` dots in reading order, along the gradient.
-pub fn dot_grid(total: usize, filled: usize, cols: usize, dot: f32, gap: f32, t: &Tokens) -> Div {
-    let mut grid = div().flex().flex_wrap().gap(px(gap)).w(px(cols as f32 * (dot + gap)));
-    for i in 0..total {
-        let on = i < filled;
-        let f = if total > 1 { i as f32 / (total - 1) as f32 } else { 0.0 };
-        let color = if on { lerp_grad(&t.grad, f) } else { t.sunken };
-        grid = grid.child(div().size(px(dot)).rounded_full().bg(color));
-    }
-    grid
-}
-
-/// A colour along the gradient, 0 → 1.
-pub fn lerp_grad(stops: &[Hsla; 4], f: f32) -> Hsla {
-    let f = f.clamp(0.0, 1.0) * 3.0;
-    let i = (f.floor() as usize).min(2);
-    let k = f - i as f32;
-    let (a, b) = (stops[i].to_rgb(), stops[i + 1].to_rgb());
-    Rgba { r: a.r + (b.r - a.r) * k, g: a.g + (b.g - a.g) * k, b: a.b + (b.b - a.b) * k, a: 1.0 }.into()
-}
-
-/// A small ring that empties as a deadline approaches (an approval's auto-deny).
-pub fn countdown_ring(frac: f32, size: f32, color: Hsla, track: Hsla) -> impl IntoElement {
-    let frac = frac.clamp(0.0, 1.0);
-    canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            let c = bounds.center();
-            let r = size / 2.0 - 2.0;
-            let mut path = PathBuilder::stroke(px(2.5));
-            path.move_to(point(c.x + px(r), c.y));
-            path.arc_to(point(px(r), px(r)), px(0.), false, true, point(c.x - px(r), c.y));
-            path.arc_to(point(px(r), px(r)), px(0.), false, true, point(c.x + px(r), c.y));
-            if let Ok(p) = path.build() {
-                window.paint_path(p, track);
-            }
-            if frac > 0.001 {
-                let mut arc = PathBuilder::stroke(px(2.5));
-                let start = -std::f32::consts::FRAC_PI_2;
-                let steps = (frac * 48.0).ceil() as usize + 1;
-                for s in 0..=steps {
-                    let a = start + frac * std::f32::consts::TAU * (s as f32 / steps as f32);
-                    let p = point(c.x + px(r * a.cos()), c.y + px(r * a.sin()));
-                    if s == 0 { arc.move_to(p) } else { arc.line_to(p) }
-                }
-                if let Ok(p) = arc.build() {
-                    window.paint_path(p, color);
-                }
-            }
-        },
-    )
-    .size(px(size))
-    .flex_none()
-}
-
-// --- empty states --------------------------------------------------------------------------
-
-pub fn empty(icon_name: &str, title_text: impl Into<SharedString>, body: impl Into<SharedString>, t: &Tokens) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(px(10.))
-        .py(px(48.))
-        .child(div().size(px(52.)).rounded(px(16.)).bg(t.raised).flex().items_center().justify_center().child(icon(icon_name, 22., t.ink_3)))
-        .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(t.ink).child(title_text.into()))
-        .child(div().max_w(px(360.)).text_center().text_size(px(13.)).text_color(t.ink_3).child(body.into()))
-}
+#[allow(dead_code)]
+pub const RADII: (f32, f32) = (R_SM, R_MD);

@@ -45,11 +45,11 @@ pub fn open(url: impl Fn(i64) -> String + Send + 'static, from: i64, tx: Unbound
 }
 
 fn run(url: impl Fn(i64) -> String, closed: Arc<AtomicBool>, last: Arc<AtomicI64>, tx: UnboundedSender<ServerEvent>) {
-    // No overall timeout: the stream is meant to stay open. The core pings every few seconds,
-    // so a read that hangs far longer than that means a half-open link.
+    // No body timeout: the stream is meant to stay open, and ureq's recv_body timeout bounds the
+    // whole body, not one read, so it would cut a healthy stream every so often. A core that dies
+    // is caught by the workspace's liveness check instead.
     let config = ureq::Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(5)))
-        .timeout_recv_body(Some(Duration::from_secs(45)))
         .http_status_as_error(false)
         .build();
     let agent = ureq::Agent::new_with_config(config);

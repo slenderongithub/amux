@@ -12,51 +12,44 @@ stream. How the whole repo fits together: `../project_context.md`.
 
 ## The look
 
-A new design language, "paper & ink", from the owner's lisn references
-(`~/Downloads/lisn design ideas`, lisn's `docs/DESIGN.md`):
+The Electron app's design, rebuilt natively and made sharper: its graphite palettes and violet
+accent as tokens (`src/ui/theme.rs`, light and dark), Inter and JetBrains Mono (vendored, OFL),
+borders and dividers on every card and list, no gradients and no glow. Icons are
+[Solar](https://github.com/480-Design/Solar-Icon-Set) Bold (CC BY 4.0, `assets/icons/LICENSE.txt`),
+referred to by meaning (`icon("trash", …)`), so swapping a glyph is one file.
 
-- Soft off-white (or near-black) grounds, white (or charcoal) cards with very round corners and
-  wide, neutral, low-opacity shadows. No glow: hover and selection are a fill or a crisp ring.
-- One signature: a grainy orange → coral → pink → violet gradient (`assets/textures/`) with a
-  glossy top, on the one thing that matters (send, a primary action, progress).
-- Pastel status chips with a same-hue lucide icon; dot-matrix meters; big bold numerals.
-- Inter and JetBrains Mono (vendored, OFL). Every colour is a token in `src/ui/theme.rs`, in
-  light and dark.
-- Springs on everything spatial (GPUI's `with_spring`, keyed so velocity carries across
-  changes): the rail's page tile, segmented controls, switches, cards arriving, progress.
-  Reduce Motion (Settings) settles them at once.
+Springs on everything spatial (GPUI's `with_spring`, keyed so velocity carries across changes):
+the rail's page tile, segmented controls, the settings nav, cards arriving, progress. Reduce
+Motion (Settings) settles them at once.
 
 ## Features
 
-- **Open a folder:** recents, drop a folder on the window, a trust prompt, a clear error with the
-  core's log when it won't start.
-- **Session:** the team down the left (avatar, role, model, state, what each agent is doing, its
-  context), every transcript side by side or one focused. Streaming Markdown, live tool calls
-  with their output, read/search runs grouped ("Read 3 files"), shell cards, diffs with line
-  numbers and word-level highlights, the checklist pinned on top, niti's checks on local agents'
-  work, and the run summary with next steps.
-- **Composer:** a floating pill. Build/Plan, who it goes to (the team, niti picks, everyone
-  working, one agent), Interrupt now, `/commands`, `!shell`, Stop. A live goal turns text into
-  a note for its next round.
-- **Approvals:** cards above the composer with the diff or command, a countdown to the core's
-  own deny, Allow, Always for this agent, Deny, Deny and say why, Allow all (never the
-  dangerous ones).
-- **Overview:** run progress as a dot grid, tokens, cost, files; the team as live cards; the
-  agents' conversation; changed files.
-- **Tasks:** a board by status, with hand-offs and reassigning.
-- **Usage:** per agent, rate limits, all-time history as a 26-week dot heatmap, per model.
-- **Files:** the project's files with changed ones marked; a viewer with the agents' changed
-  lines highlighted and write locks shown.
-- **Models:** this Mac, downloads in flight, installed models with niti's check, unload, check
-  again.
-- **Settings:** appearance, Reduce Motion, auto-approve, thinking, compaction, project
-  instructions, the team, provider keys, integrations, restart the core.
-- **Keys:** ⌘1–⌘6 pages, ⌘, settings, ⌘L composer, ⇧⇥ Build/Plan, ⌘. stop, ⇧⌘L light/dark,
-  ⌘W close the project.
+Everything the Electron app does, page for page:
 
-Not here yet (the Electron app still has them): the team builder and key entry in setup, the
-models catalogue and downloads, the import graph, editing files, the command palette, and
-packaging.
+- **Open a folder:** recents, a trust prompt, a clear error with the core's log when it won't
+  start; the team builder (providers, keys, local models, roles) on first run and from
+  Settings → Team.
+- **Session:** the team rail, transcripts side by side or one focused, streaming Markdown, tool
+  calls, grouped reads, shell cards, diffs with word-level highlights, checks, the run summary;
+  the composer with Build/Plan, targets, `/commands`, `@files` and `!shell`; files open as
+  editor tabs (syntax highlighting, save with conflict checks, write locks).
+- **Approvals:** the diff or command, edit or tell before allowing, a countdown, Allow all.
+- **Tasks:** the board and the dependency graph, a sheet per task with reassigning.
+- **Tokens:** this session (per agent, context windows, rate limits, runs) and all time
+  (heatmap, 90-day chart, per model).
+- **Graph:** the project's import graph or the team's message graph, on the Electron engine
+  ported exactly (`state/physics.rs`: Barnes–Hut, collisions, a 60Hz step that freezes when
+  still): eased camera, zoom to the cursor, flick to pan, drag to pin, search, hover and
+  selection cards, a minimap, the layout sliders, message pulses.
+- **Dashboard:** run tiles, the agents' conversations threaded by pair, agents, changed files,
+  tasks, an inspector per agent with a mid-task message.
+- **Models:** recommended for this Mac, the whole Hugging Face catalogue with filters, a sheet
+  per model (quantizations and their fit, niti's check, the model card), installed models,
+  downloads, models found from other apps, the MLX engine.
+- **Settings:** appearance, team, provider keys, web search, agent behaviour, integrations,
+  worktree, history, about.
+- **Everywhere:** the ⌘K palette, the model picker, the shortcuts sheet (F1), notifications and
+  the dock badge.
 
 ## Run
 
@@ -85,6 +78,7 @@ cargo test --lib                    # reducer, humanize, diff, format, SSE, wire
 cargo test --test live              # client + reducer vs a real niti-core and the scripted model
 cargo build && bun scripts/smoke.ts # the real app: a run with approvals, every page in both themes
 cargo clippy --all-targets
+bun scripts/tour.ts /tmp/niti-tour  # the same walk, photographing every page, sheet and section
 ```
 
 The live and smoke checks use the repo's scripted model (`scripts/e2e/fakellm.ts`) and the
@@ -97,9 +91,10 @@ Electron app's fixture (`scripts/fixture.ts` reuses it), with the isolation env,
 src/core/    niti-core: process + handshake + trust (process.rs), routes (api.rs),
              the event stream (sse.rs), wire types (types.rs)
 src/state/   the session reducer and its helpers, ported from niti-app's lib/
-src/ui/      theme (tokens), kit (components, motion), app (launch → workspace),
-             workspace (shell, actions), session, pages, assets
-assets/      fonts, lucide icons, avatars, grain textures (embedded by build.rs)
-scripts/     fixture.ts, smoke.ts
+src/ui/      theme (tokens), kit (components, motion), app (launch → trust → setup →
+             workspace), workspace + shell, one file per page and overlay, harness (the
+             app driving itself for smoke and tour)
+assets/      fonts, Solar icons, avatars (embedded by build.rs)
+scripts/     fixture.ts, smoke.ts, tour.ts (+ winid.c, the window finder it builds)
 tests/       live.rs
 ```

@@ -1,4 +1,4 @@
-//! Icons (lucide, CLAUDE.md UI rule 5), the agents' avatars, the grain textures and the fonts,
+//! Icons (Solar Bold, by meaning: see assets/icons), the agents' avatars and the fonts,
 //! embedded at build time (build.rs) and served to GPUI by path.
 
 use gpui::{App, AssetSource, Result, SharedString};

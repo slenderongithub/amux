@@ -843,6 +843,31 @@ pub struct LocalDevice {
     pub runtime: Vec<RuntimeStatus>,
 }
 
+/// What the Models page asks the catalogue for (GET /local/catalog).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct CatalogQuery {
+    /// "recommended" | "all"
+    pub tab: String,
+    pub q: String,
+    /// downloads | likes | trendingScore | lastModified
+    pub sort: String,
+    pub tools: bool,
+    pub fits: bool,
+    /// small | medium | large
+    pub size: String,
+    /// any | gguf | mlx
+    pub format: String,
+}
+
+/// Whether a team's local models fit in memory together (POST /local/team-fit).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct TeamFit {
+    pub together: bool,
+    pub need: f64,
+    pub budget: f64,
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct FoundModel {
@@ -854,6 +879,7 @@ pub struct FoundModel {
     pub bytes: f64,
     pub source: String,
     pub params: Option<f64>,
+    pub context_length: Option<f64>,
     pub added: bool,
 }
 
