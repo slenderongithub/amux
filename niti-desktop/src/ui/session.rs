@@ -723,8 +723,8 @@ fn one(ws: &mut Workspace, agent: &str, item: &Item, cx: &mut Context<Workspace>
         }
         ItemKind::Note { tone, text, key_error } => match tone {
             NoteTone::Thought => div().py(px(3.)).pl(px(24.)).text_size(px(12.5)).italic().text_color(t.muted_fg.opacity(0.9)).child(text.clone()).into_any_element(),
-            NoteTone::Step => div().flex().gap(px(8.)).py(px(3.)).text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(t.primary).child(div().w(px(16.)).text_center().font_family(MONO).child("▸")).child(text.clone()).into_any_element(),
-            NoteTone::Warning => div().my(px(4.)).flex().gap(px(8.)).rounded(px(6.)).bg(tint(t.warning, 10.)).px(px(10.)).py(px(6.)).text_size(px(12.5)).text_color(t.warning).child(div().mt(px(1.)).child(icon("triangle-alert", 14., t.warning))).child(text.clone()).into_any_element(),
+            NoteTone::Step => div().flex().gap(px(8.)).py(px(3.)).text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(t.primary).child(div().w(px(16.)).flex_none().text_center().font_family(MONO).child("▸")).child(div().flex_1().min_w_0().child(text.clone())).into_any_element(),
+            NoteTone::Warning => div().my(px(4.)).flex().gap(px(8.)).rounded(px(6.)).bg(tint(t.warning, 10.)).px(px(10.)).py(px(6.)).text_size(px(12.5)).text_color(t.warning).child(div().mt(px(1.)).flex_none().child(icon("triangle-alert", 14., t.warning))).child(div().flex_1().min_w_0().child(text.clone())).into_any_element(),
             NoteTone::Error => div()
                 .my(px(4.))
                 .flex()
@@ -977,7 +977,7 @@ fn welcome(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl IntoElement 
     ];
     let mut rows = div().mt(px(32.)).w_full().flex().flex_col().gap(px(12.));
     for pair in starters.chunks(2) {
-        let mut row = div().flex().gap(px(12.));
+        let mut row = div().w_full().flex().gap(px(12.));
         for (ic_name, text) in pair {
             let tx = text.to_string();
             let i = starters.iter().position(|s| s.1 == *text).unwrap_or(0);
@@ -986,7 +986,9 @@ fn welcome(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl IntoElement 
                     .id(("starter", i))
                     .group(SharedString::from(format!("starter-{i}")))
                     .flex_1()
-                    .h(px(72.))
+                    .flex_basis(px(0.))
+                    .min_w_0()
+                    .min_h(px(72.))
                     .flex()
                     .items_start()
                     .gap(px(12.))
@@ -999,7 +1001,7 @@ fn welcome(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl IntoElement 
                     .cursor_pointer()
                     .hover(|s| s.border_color(t.primary.opacity(0.35)))
                     .child(div().flex_none().size(px(28.)).rounded(px(R_SM)).bg(t.muted).flex().items_center().justify_center().group_hover(SharedString::from(format!("starter-{i}")), |s| s.bg(tint(t.primary, 12.))).child(icon(ic_name, 14., t.muted_fg)))
-                    .child(div().flex_1().min_w_0().line_clamp(2).text_size(px(13.)).line_height(relative(1.4)).child(*text))
+                    .child(div().flex_1().min_w_0().text_size(px(13.)).line_height(relative(1.4)).child(*text))
                     .on_click(cx.listener(move |w, _, window, cx| w.set_composer(&tx, window, cx)))
                     .with_animation(SharedString::from(format!("starter-in-{i}")), Animation::new(std::time::Duration::from_millis(240 + i as u64 * 40)).with_easing(ease_out_quint()), |d, p| d.opacity(p).mt(px((1.0 - p) * 6.))),
             );
