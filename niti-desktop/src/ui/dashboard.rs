@@ -391,7 +391,8 @@ fn conversations(w: &mut Workspace, cx: &mut Context<Workspace>) -> Div {
         div()
             .h(px(320.))
             .flex()
-            .child(div().id("dash-threads").w(px(248.)).flex_none().border_r_1().border_color(t.border).overflow_y_scroll().child(list))
+            // The thread column only once agents have talked to each other.
+            .when(!threads.is_empty(), |d| d.child(div().id("dash-threads").w(px(248.)).flex_none().border_r_1().border_color(t.border).overflow_y_scroll().child(list)))
             .child(div().id("dash-stream").flex_1().min_w_0().overflow_y_scroll().px(px(20.)).py(px(16.)).child(stream))
             .into_any_element()
     };

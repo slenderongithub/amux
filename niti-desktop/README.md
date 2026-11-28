@@ -15,9 +15,10 @@ stream. How the whole repo fits together: `../project_context.md`.
 Its own design language (the owner's revamp, November 2026), not the Electron app's. A tinted
 rail runs the window's full height (the workspace switcher with niti's mark, Search ⌘K, the
 pages with live counts, the team, this session's spend) and collapses to an icon column with
-dark tooltips; each page sits in a raised panel set into it. Pages are dense and calm: 13px Inter
-with JetBrains Mono for data, cards with a hairline and a soft shadow on light, sentence-case
-labels, dot status chips, ink (black or white) primary buttons. Colour goes to data: agents,
+dark tooltips; each page sits in a raised panel set into it. Pages are minimal: a title and no
+subtitle, lists and tables over decorated cards, nothing shown twice, 13px Inter with JetBrains
+Mono for data. Labels are text on a solid tint (no icons, dots or outlines); primary buttons are
+ink (black or white). Colour goes to data: agents,
 stacked token bars, the context windows as dot grids, task progress. Tokens in
 `src/ui/theme.rs` (light and dark), components in `src/ui/kit.rs`; no gradients, no glow.
 Icons are [Solar](https://github.com/480-Design/Solar-Icon-Set) Bold (CC BY 4.0,
