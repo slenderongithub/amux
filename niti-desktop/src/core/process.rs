@@ -154,12 +154,12 @@ fn not_found() -> anyhow::Error {
     anyhow!("niti-core was not found. Install niti (npm i -g @slenderbuilds/niti) or set NITI_CORE_ENTRY.")
 }
 
-/// The llama-server the Electron app's `bundle-llama` script fetched, for a dev run that has no
-/// llama/ beside the core.
+/// The llama-server `bun scripts/llama.ts` fetches into the repo's `resources/<arch>/llama/`
+/// (gitignored), for a dev run that has no llama/ beside the core.
 fn dev_llama() -> Option<PathBuf> {
     let repo = repo_root()?;
     let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
-    let p = repo.join("niti-app/resources").join(arch).join("llama/llama-server");
+    let p = repo.join("resources").join(arch).join("llama/llama-server");
     p.is_file().then_some(p)
 }
 
