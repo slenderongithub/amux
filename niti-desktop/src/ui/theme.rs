@@ -60,6 +60,11 @@ pub struct Tokens {
     pub warning: Hsla,
     pub info: Hsla,
     pub plan: Hsla,
+    /// Plan mode as a fill (the composer's Plan tile), and the ink set on it.
+    pub plan_fill: Hsla,
+    pub plan_fg: Hsla,
+    /// Ink on a solid tone fill (the fit label cut into a quantization card).
+    pub on_tone: Hsla,
     pub pink: Hsla,
     pub agents: [Hsla; 6],
     /// The data palette: blue, violet, magenta, orange, green, teal, pink, amber.
@@ -120,6 +125,9 @@ impl Tokens {
             warning: c(0xd97706),
             info: c(0x2f6fe4),
             plan: c(0xd97706),
+            plan_fill: c(0xffd866),
+            plan_fg: c(0x2b2000),
+            on_tone: c(0xffffff),
             pink: c(0xdb2777),
             agents: [c(0x2f6fe4), c(0x8b5cf6), c(0xea6c0a), c(0x4f46e5), c(0xe11d48), c(0x0d9488)],
             data: [c(0x3b7bf6), c(0x8b5cf6), c(0xc026d3), c(0xf08c0b), c(0x10b981), c(0x14b8a6), c(0xec4899), c(0xeab308)],
@@ -164,6 +172,9 @@ impl Tokens {
             warning: c(0xfbbf24),
             info: c(0x60a5fa),
             plan: c(0xfbbf24),
+            plan_fill: c(0xfcd34d),
+            plan_fg: c(0x2b2000),
+            on_tone: c(0x111111),
             pink: c(0xf472b6),
             agents: [c(0x6ea8fe), c(0xc084fc), c(0xfb923c), c(0x8b8cff), c(0xfb7185), c(0x2dd4bf)],
             data: [c(0x6ea8fe), c(0xa78bfa), c(0xd946ef), c(0xf59e0b), c(0x10b981), c(0x2dd4bf), c(0xf472b6), c(0xfacc15)],
@@ -192,6 +203,25 @@ impl Tokens {
             Tone::Plan => self.plan,
             Tone::Pink => self.pink,
         }
+    }
+
+    /// The tokens for an appearance, wearing the chosen accent: its pastel as the selection fill,
+    /// a deeper shade of it for focus, links and live state in light (the pastel itself in dark).
+    pub fn with_accent(dark: bool, accent: Accent) -> Tokens {
+        let mut t = if dark { Tokens::dark() } else { Tokens::light() };
+        let (light, dk, deep, ink) = accent.hex();
+        let fill = c(if dark { dk } else { light });
+        t.brand = fill;
+        t.brand_fg = c(ink);
+        if dark {
+            t.primary = fill;
+            t.primary_fg = c(ink);
+            t.ring = fill;
+        } else {
+            t.primary = c(deep);
+            t.ring = c(deep);
+        }
+        t
     }
 
     pub fn data(&self, index: usize) -> Hsla {
@@ -225,6 +255,55 @@ pub enum Appearance {
     Dark,
 }
 
+/// niti's accent, chosen in Settings → Appearance: soft pastels, light blue by default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Accent {
+    #[default]
+    Sky,
+    Lilac,
+    Mint,
+    Peach,
+    Rose,
+    Butter,
+    Aqua,
+}
+
+impl Accent {
+    pub const ALL: [Accent; 7] = [Accent::Sky, Accent::Lilac, Accent::Mint, Accent::Peach, Accent::Rose, Accent::Butter, Accent::Aqua];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Accent::Sky => "Sky",
+            Accent::Lilac => "Lilac",
+            Accent::Mint => "Mint",
+            Accent::Peach => "Peach",
+            Accent::Rose => "Rose",
+            Accent::Butter => "Butter",
+            Accent::Aqua => "Aqua",
+        }
+    }
+
+    /// The fill in light, the fill in dark, the deep shade for light, and the ink set on the fill.
+    fn hex(self) -> (u32, u32, u32, u32) {
+        match self {
+            Accent::Sky => (0x9fd0ff, 0x8ec8ff, 0x1f6fd1, 0x0b1d33),
+            Accent::Lilac => (0xcdbdff, 0xc2b0ff, 0x6a4fd6, 0x1c1238),
+            Accent::Mint => (0xa9e8c6, 0x98e0b8, 0x18834f, 0x0a2818),
+            Accent::Peach => (0xffc7a1, 0xffbd92, 0xc0560f, 0x341703),
+            Accent::Rose => (0xffbcd2, 0xffadc7, 0xc22e67, 0x360a1b),
+            Accent::Butter => (0xffe28f, 0xffdc7d, 0x8f6400, 0x2b2000),
+            Accent::Aqua => (0xa3e6e8, 0x92dfe2, 0x0e7f87, 0x052628),
+        }
+    }
+
+    /// The swatch for this accent in the current appearance, and the ink on it.
+    pub fn swatch(self, dark: bool) -> (Hsla, Hsla) {
+        let (light, dk, _, ink) = self.hex();
+        (c(if dark { dk } else { light }), c(ink))
+    }
+}
+
 pub fn resolve_dark(pref: Appearance, window: Option<&Window>) -> bool {
     match pref {
         Appearance::Light => false,
@@ -235,7 +314,8 @@ pub fn resolve_dark(pref: Appearance, window: Option<&Window>) -> bool {
 
 /// Puts the tokens in place and dresses gpui-component's theme in them.
 pub fn apply(dark: bool, window: Option<&mut Window>, cx: &mut App) {
-    let t = if dark { Tokens::dark() } else { Tokens::light() };
+    let accent = cx.try_global::<super::app::PrefsGlobal>().map(|p| p.0.accent).unwrap_or_default();
+    let t = Tokens::with_accent(dark, accent);
     Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, window, cx);
     {
         let th = Theme::global_mut(cx);

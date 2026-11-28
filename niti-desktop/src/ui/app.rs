@@ -44,6 +44,7 @@ pub struct Recent {
 #[serde(default)]
 pub struct Prefs {
     pub appearance: Appearance,
+    pub accent: theme::Accent,
     pub recents: Vec<Recent>,
     pub sidebar_collapsed: bool,
     pub context_pane: bool,
@@ -69,7 +70,7 @@ impl Default for ModelsPrefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { appearance: Appearance::System, recents: Vec::new(), sidebar_collapsed: false, context_pane: true, models: ModelsPrefs::default() }
+        Prefs { appearance: Appearance::System, accent: theme::Accent::Sky, recents: Vec::new(), sidebar_collapsed: false, context_pane: true, models: ModelsPrefs::default() }
     }
 }
 
@@ -124,6 +125,13 @@ pub fn update_prefs(cx: &mut App, f: impl FnOnce(&mut Prefs)) {
 pub fn set_appearance(a: Appearance, window: Option<&mut Window>, cx: &mut App) {
     update_prefs(cx, |p| p.appearance = a);
     let dark = theme::resolve_dark(a, window.as_deref());
+    theme::apply(dark, window, cx);
+}
+
+/// Changes niti's accent everywhere and remembers it.
+pub fn set_accent(a: theme::Accent, window: Option<&mut Window>, cx: &mut App) {
+    update_prefs(cx, |p| p.accent = a);
+    let dark = tokens(cx).dark;
     theme::apply(dark, window, cx);
 }
 

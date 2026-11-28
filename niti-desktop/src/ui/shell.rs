@@ -9,7 +9,7 @@ use gpui_component::Sizable as _;
 
 use super::app::{OpenFolder, drag_area, open_window, prefs, theme_toggle};
 use super::kit::{self, ic, icon, motion, spring};
-use super::theme::{MONO, R_LG, R_MD, tint, tokens};
+use super::theme::{MONO, R_LG, R_MD, R_XL, tint, tokens};
 use super::workspace::*;
 use crate::core::types::AwakeState;
 use crate::state::format::{basename, fmt_cost, fmt_tokens, short_path};
@@ -104,19 +104,16 @@ impl Render for Workspace {
                             .min_w_0()
                             .child(self.titlebar(cx))
                             .child(
-                                // The page: a raised panel set into the rail (the navbar reference).
+                                // The page: a raised panel set into the rail (the navbar reference). A page
+                                // with panes of its own (the session's files, settings' sections) lays
+                                // them out as separate panels instead.
                                 div()
                                     .relative()
                                     .flex_1()
                                     .min_h_0()
                                     .mr(px(8.))
                                     .when(self.focus_mode, |d| d.ml(px(8.)))
-                                    .overflow_hidden()
-                                    .rounded(px(R_LG + 2.))
-                                    .border_1()
-                                    .border_color(t.sidebar_border)
-                                    .bg(t.panel)
-                                    .shadow(kit::soft_shadow(&t))
+                                    .when(!matches!(page, Page::Session | Page::Settings), |d| d.overflow_hidden().rounded(px(R_LG + 2.)).border_1().border_color(t.sidebar_border).bg(t.panel).shadow(kit::soft_shadow(&t)))
                                     .child(kit::fade_in(SharedString::from(format!("page-{page:?}")), div().absolute().inset_0().child(content), cx)),
                             )
                             .child(self.status_bar(cx)),
@@ -658,13 +655,15 @@ impl Workspace {
             div()
                 .id("out-sheet")
                 .absolute()
-                .top_0()
-                .bottom_0()
-                .right_0()
+                .top(px(8.))
+                .bottom(px(8.))
+                .right(px(8.))
                 .w(px(720.))
                 .max_w(relative(0.92))
                 .bg(t.background)
-                .border_l_1()
+                .rounded(px(R_XL))
+                .overflow_hidden()
+                .border_1()
                 .border_color(t.border)
                 .shadow_2xl()
                 .flex()

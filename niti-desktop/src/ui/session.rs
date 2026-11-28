@@ -94,15 +94,17 @@ pub fn render(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
         .children(comm_feed(ws, cx))
         .child(composer(ws, window, cx))
         .when(!show_context && !ws.focus_mode, |d| {
-            d.child(div().absolute().right(px(8.)).top(px(6.)).child(Button::new("show-files").ghost().xsmall().icon(ic("folder-tree")).tooltip("Show files").on_click(cx.listener(|w, _, _, cx| w.toggle_context_pane(Some(true), cx)))))
+            d.child(div().absolute().right(px(8.)).top(px(6.)).child(Button::new("show-files").ghost().icon(ic("folder-tree").size(px(18.))).tooltip("Show files").on_click(cx.listener(|w, _, _, cx| w.toggle_context_pane(Some(true), cx)))))
         });
 
     // No agents column: the rail lists the team and the tabs switch between them (the owner:
     // minimal, nothing said twice). An agent's menu lives on its tab.
-    let mut group = h_resizable(SharedString::from(format!("session-{show_context}")));
-    group = group.child(resizable_panel().child(main));
+    // The transcript and the files are two panes apart, each rounded; the gap is the divider.
+    let t = tokens(cx).clone();
+    let mut group = h_resizable(SharedString::from(format!("session-{show_context}"))).with_handle_appearance(kit::pane_handle());
+    group = group.child(resizable_panel().child(div().size_full().when(show_context, |d| d.pr(px(4.))).child(kit::pane(&t).size_full().child(main))));
     if show_context {
-        group = group.child(resizable_panel().size(px(280.)).size_range(px(240.)..px(560.)).child(context_pane(ws, cx)));
+        group = group.child(resizable_panel().size(px(284.)).size_range(px(244.)..px(564.)).child(div().size_full().pl(px(4.)).child(kit::pane(&t).size_full().child(context_pane(ws, cx)))));
     }
     div().size_full().child(group).into_any_element()
 }
@@ -1187,9 +1189,10 @@ fn composer(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>
     });
 
     let me = cx.entity().downgrade();
-    let mode_toggle = kit::segmented(
+    let mode_toggle = kit::segmented_with(
         "composer-mode",
         &[("Build", Some("hammer")), ("Plan", Some("list-checks"))],
+        &[None, Some((t.plan_fill, t.plan_fg))],
         if plan { 1 } else { 0 },
         150.,
         {
@@ -1475,7 +1478,6 @@ fn context_pane(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl IntoEle
         .flex()
         .flex_col()
         .min_h_0()
-        .bg(t.sidebar.opacity(0.4))
         .child(div().flex().flex_none().items_center().gap(px(8.)).h(px(44.)).px(px(12.)).border_b_1().border_color(t.border).child(icon("folder-tree", 16., t.muted_fg)).child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child("Files")).child(div().ml_auto().child(Button::new("hide-files").ghost().small().icon(ic("x")).on_click(cx.listener(|w, _, _, cx| w.toggle_context_pane(Some(false), cx))))))
         .child(
             div()

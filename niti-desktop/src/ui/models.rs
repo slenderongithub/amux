@@ -17,7 +17,7 @@ use std::time::Duration;
 use super::app::{ToastKind, prefs, update_prefs};
 use super::kit::{self, ic, icon};
 use super::model_parts::{capability_badges, download_bar, engine_install_bar, fit_badge, format_badge, is_active, model_name, model_mark, quant_label, readiness_badge};
-use super::theme::{MONO, R_LG, Tokens, tint, tokens};
+use super::theme::{MONO, R_LG, R_MD, R_XL, Tokens, tint, tokens};
 use super::workspace::{Answer, Confirm, Page, Workspace};
 use crate::core::api::Api;
 use crate::core::types::{CatalogModel, CatalogQuery, CatalogResult, DownloadProgress, Fit, FoundModel, InstalledModel, LocalDevice, ModelDetail, RuntimeStatus, now_ms};
@@ -610,7 +610,10 @@ impl ModelsView {
         if let Some(d) = d.filter(|d| is_active(Some(d))) {
             return div().flex().items_center().gap(px(8.)).min_w(px(180.)).child(div().flex_1().child(download_bar(key, d, false, cx))).child(Button::new(SharedString::from(format!("{key}-cancel"))).ghost().xsmall().icon(ic("x")).tooltip("Cancel").on_click(cx.listener(move |m, _, _, cx| cancel(m, cx)))).into_any_element();
         }
-        let mut b = Button::new(SharedString::from(format!("{key}-dl"))).outline().xsmall().label(if d.is_some_and(|d| d.state == "error") { "Retry" } else { "Download" }).disabled(disabled).on_click(cx.listener(move |m, _, _, cx| start(m, cx)));
+        // The page's one action: ink, with the download arrow, the size beside the word.
+        let retry = d.is_some_and(|d| d.state == "error");
+        let mut b = Button::new(SharedString::from(format!("{key}-dl"))).primary().icon(ic(if retry { "rotate-ccw" } else { "download" })).label(if retry { "Retry" } else { "Download" }).disabled(disabled).on_click(cx.listener(move |m, _, _, cx| start(m, cx)));
+        b = if size.is_some() { b.small() } else { b.xsmall() };
         if let Some(s) = size {
             b = b.child(div().ml(px(4.)).opacity(0.75).child(fmt_bytes(s)));
         }
@@ -950,20 +953,22 @@ impl ModelsView {
                     div()
                         .id("model-sheet")
                         .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .right_0()
+                        .top(px(8.))
+                        .bottom(px(8.))
+                        .right(px(8.))
                         .w(px(640.))
                         .max_w(relative(0.92))
                         .bg(t.background)
-                        .border_l_1()
+                        .rounded(px(R_XL))
+                    .overflow_hidden()
+                    .border_1()
                         .border_color(t.border)
                         .shadow_2xl()
                         .occlude()
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .child(content)
                         .child(div().absolute().right(px(12.)).top(px(12.)).child(close))
-                        .with_animation(SharedString::from(format!("sheet-{repo}")), Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()), |d, p| d.right(px(-(1. - p) * 60.)).opacity(p)),
+                        .with_animation(SharedString::from(format!("sheet-{repo}")), Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()), |d, p| d.right(px(8. - (1. - p) * 60.)).opacity(p)),
                 )
                 .into_any_element(),
         )
@@ -983,30 +988,35 @@ impl ModelsView {
         let mut grid = div().grid().grid_cols(4).gap(px(6.)).w_full();
         for x in &ordered {
             let f = detail.and_then(|d| d.fits.get(&x.quant));
-            let dot = match f.map(|f| f.tier.as_str()) {
-                Some("runs-well") => t.success,
-                Some("tight") => t.warning,
-                Some(_) => t.destructive,
-                None => t.muted_fg.opacity(0.4),
-            };
+            // How it fits, as a label cut into the card's lower-right corner.
+            let fit_tag = f.map(|f| match f.tier.as_str() {
+                "runs-well" => ("Runs well", t.success),
+                "tight" => ("Tight", t.warning),
+                _ => ("Won't fit", t.destructive),
+            });
             let on = x.quant == chosen;
             let qv = x.quant.clone();
             let p = t.primary;
             grid = grid.child(
                 div()
                     .id(SharedString::from(format!("qp-{}", x.quant)))
+                    .relative()
+                    .overflow_hidden()
                     .flex()
                     .flex_col()
                     .gap(px(2.))
                     .rounded(px(R_LG - 2.))
                     .border_1()
                     .px(px(10.))
-                    .py(px(8.))
+                    .pt(px(8.))
+                    .when(fit_tag.is_some(), |d| d.pb(px(28.)))
+                    .when(fit_tag.is_none(), |d| d.pb(px(8.)))
                     .cursor_pointer()
                     .when(on, |d| d.border_color(t.brand).bg(t.brand).text_color(t.brand_fg))
                     .when(!on, |d| d.border_color(t.border).hover(|s| s.bg(t.accent)))
-                    .child(div().flex().w_full().items_center().gap(px(6.)).font_family(MONO).text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).child(div().size(px(6.)).rounded_full().bg(dot)).child(quant_label(&x.quant, &m.repo)).when(m.pick.as_ref().is_some_and(|pk| pk.quant == x.quant), |d| d.child(div().ml_auto().px(px(6.)).rounded(px(5.)).bg(if on { t.brand_fg } else { p }).text_color(if on { t.brand } else { t.primary_fg }).font_family(super::theme::FONT).text_size(px(10.)).child("Pick"))))
+                    .child(div().flex().w_full().items_center().gap(px(6.)).font_family(MONO).text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).child(quant_label(&x.quant, &m.repo)).when(m.pick.as_ref().is_some_and(|pk| pk.quant == x.quant), |d| d.child(div().ml_auto().px(px(6.)).rounded(px(5.)).bg(if on { t.brand_fg } else { p }).text_color(if on { t.brand } else { t.primary_fg }).font_family(super::theme::FONT).text_size(px(10.)).child("Pick"))))
                     .child(div().text_size(px(11.)).text_color(if on { t.brand_fg.opacity(0.7) } else { t.muted_fg }).child(format!("{}{}", x.size.map(|s| format!("{}{}", if x.estimated == Some(true) { "~" } else { "" }, fmt_bytes(s))).unwrap_or("size unknown".into()), if m.installed.contains(&x.quant) { " · installed" } else { "" })))
+                    .when_some(fit_tag, |d, (label, fill)| d.child(div().absolute().right(px(-1.)).bottom(px(-1.)).pl(px(9.)).pr(px(10.)).py(px(3.)).rounded_tl(px(R_MD)).bg(fill).text_color(t.on_tone).text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).child(label)))
                     .on_click(cx.listener(move |mv, _, _, cx| {
                         mv.chosen = qv.clone();
                         cx.notify();

@@ -3623,6 +3623,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "futures",
+ "gpui-base",
  "gpui-component",
  "gpui-kit-assets",
  "gpui-pre",

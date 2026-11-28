@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use super::app::ToastKind;
 use super::kit::{self, ic, icon};
 use super::session::message_color;
-use super::theme::{MONO, R_LG, tint, tokens};
+use super::theme::{MONO, R_LG, R_XL, tint, tokens};
 use super::workspace::{Page, Workspace};
 use crate::core::types::{AgentMessage, TaskStatus, now_ms};
 use crate::state::format::{fmt_cost, fmt_tokens};
@@ -421,13 +421,15 @@ fn inspector(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>
                 div()
                     .id("inspector")
                     .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .right_0()
+                    .top(px(8.))
+                    .bottom(px(8.))
+                    .right(px(8.))
                     .w(px(640.))
                     .max_w(relative(0.94))
                     .bg(t.background)
-                    .border_l_1()
+                    .rounded(px(R_XL))
+                    .overflow_hidden()
+                    .border_1()
                     .border_color(t.border)
                     .shadow_2xl()
                     .flex()

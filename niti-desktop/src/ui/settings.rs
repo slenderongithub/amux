@@ -9,8 +9,8 @@ use gpui_component::switch::Switch;
 use gpui_component::{Disableable as _, Sizable as _};
 use std::time::Duration;
 
-use super::app::{ToastKind, prefs, set_appearance};
-use super::theme::Appearance;
+use super::app::{ToastKind, prefs, set_accent, set_appearance};
+use super::theme::{Accent, Appearance};
 use super::kit::{self, ic, icon};
 use super::theme::{MONO, R_LG, R_MD, R_XL, Tokens, tint, tokens};
 use super::workspace::{Answer, Confirm, Page, Workspace};
@@ -377,13 +377,15 @@ impl Render for SettingsView {
             Section::About => self.about(&t, cx),
         };
         let section_key = format!("{:?}", self.section);
+        // Two panes apart: the sections, and the section open.
         div()
             .relative()
             .size_full()
             .flex()
-            .child(div().w(px(224.)).flex_none().border_r_1().border_color(t.border).px(px(12.)).py(px(20.)).child(div().mb(px(12.)).h(px(32.)).flex().items_center().px(px(10.)).text_size(px(18.)).font_weight(FontWeight::MEDIUM).child("Settings")).child(div().relative().child(nav)))
+            .gap(px(8.))
+            .child(kit::pane(&t).w(px(224.)).flex_none().px(px(12.)).py(px(20.)).child(div().mb(px(12.)).h(px(32.)).flex().items_center().px(px(10.)).text_size(px(18.)).font_weight(FontWeight::MEDIUM).child("Settings")).child(div().relative().child(nav)))
             .child(
-                div().id("settings-scroll").flex_1().min_w_0().overflow_y_scroll().child(
+                kit::pane(&t).flex_1().min_w_0().child(div().id("settings-scroll").size_full().overflow_y_scroll().child(
                     div()
                         .mx_auto()
                         .w_full()
@@ -395,7 +397,7 @@ impl Render for SettingsView {
                         .py(px(24.))
                         .children(body)
                         .with_animation(SharedString::from(format!("set-{section_key}")), Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()), |d, p| d.opacity(p).mt(px((1. - p) * 6.))),
-                ),
+                )),
             )
             .children(self.key_dialog(&t, cx))
     }
@@ -408,11 +410,11 @@ impl SettingsView {
         for (a, label, ic_name) in [(Appearance::Light, "Light", "sun"), (Appearance::Dark, "Dark", "moon"), (Appearance::System, "System", "monitor")] {
             let on = current == a;
             let (bg, fg, card, accent) = match a {
-                Appearance::Light => (rgb(0xf3f3f3), rgb(0x171717), rgb(0xffffff), rgb(0x5a46d8)),
-                Appearance::Dark => (rgb(0x0a0a0a), rgb(0xededed), rgb(0x161616), rgb(0x9d8cff)),
-                Appearance::System => (rgb(0xf3f3f3), rgb(0x8f8f8f), rgb(0xffffff), rgb(0x9d8cff)),
+                Appearance::Light => (rgb(0xf3f3f3), rgb(0x171717), rgb(0xffffff), prefs(cx).accent.swatch(false).0),
+                Appearance::Dark => (rgb(0x0a0a0a), rgb(0xededed), rgb(0x161616), prefs(cx).accent.swatch(true).0),
+                Appearance::System => (rgb(0xf3f3f3), rgb(0x8f8f8f), rgb(0xffffff), prefs(cx).accent.swatch(true).0),
             };
-            let mock = |bg: Rgba, fg: Rgba, card: Rgba, accent: Rgba| {
+            let mock = |bg: Rgba, fg: Rgba, card: Rgba, accent: Hsla| {
                 div()
                     .absolute()
                     .inset(px(10.))
@@ -458,6 +460,38 @@ impl SettingsView {
                     })),
             );
         }
+        // The accent: niti's pastels, worn by every selection, the current page and the focus ring.
+        let chosen = prefs(cx).accent;
+        let mut swatches = div().flex().flex_wrap().items_center().gap(px(10.));
+        for a in Accent::ALL {
+            let on = chosen == a;
+            let (fill, ink) = a.swatch(t.dark);
+            swatches = swatches.child(
+                div()
+                    .id(SharedString::from(format!("accent-{}", a.label())))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(6.))
+                    .cursor_pointer()
+                    .tooltip(kit::tip(a.label()))
+                    .child(
+                        div()
+                            .size(px(40.))
+                            .rounded_full()
+                            .p(px(3.))
+                            .border_2()
+                            .border_color(if on { t.foreground } else { gpui::transparent_black() })
+                            .child(div().size_full().rounded_full().bg(fill).flex().items_center().justify_center().when(on, |d| d.child(icon("check", 16., ink)))),
+                    )
+                    .child(div().text_size(px(12.)).text_color(if on { t.foreground } else { t.muted_fg }).child(a.label()))
+                    .on_click(cx.listener(move |_, _, window, cx| {
+                        set_accent(a, Some(window), cx);
+                        cx.notify();
+                    })),
+            );
+        }
+        let accent_card = kit::card(t).px(px(16.)).py(px(14.)).flex().flex_col().gap(px(12.)).child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child("Accent")).child(swatches);
         let info = self.ws.upgrade().map(|w| w.read(cx).info.clone()).unwrap_or_default();
         let sw = |id: &'static str, on: bool, key: &'static str, me: WeakEntity<Workspace>| {
             Switch::new(id).checked(on).on_click(move |v: &bool, _, cx| {
@@ -469,6 +503,7 @@ impl SettingsView {
         vec![
             heading("Appearance", None, t).into_any_element(),
             grid.into_any_element(),
+            accent_card.into_any_element(),
             rows_card(
                 vec![
                     row("Reduce motion", desc("Still spinners, no transitions."), None, sw("s-reduce", info.prefs.reduce_motion, "reduceMotion", me.clone()), true, t),

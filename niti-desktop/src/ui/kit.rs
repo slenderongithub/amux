@@ -389,6 +389,27 @@ pub fn grow(id: impl Into<ElementId>, index: usize, frac: f32, el: Div, cx: &App
 }
 
 /// The soft shadow a raised surface casts (light only; dark surfaces use their border).
+/// A pane: a rounded, raised panel. Panes sit apart with a gap, never split by a hairline.
+pub fn pane(t: &Tokens) -> Div {
+    div().relative().overflow_hidden().rounded(px(R_LG + 2.)).border_1().border_color(t.sidebar_border).bg(t.panel).shadow(soft_shadow(t))
+}
+
+/// The divider between two resizable panes: nothing visible at rest (the gap shows the split), a pill
+/// while the pointer is on it.
+pub fn pane_handle() -> gpui_base::ResizeHandleRenderer {
+    std::rc::Rc::new(|h: &gpui_base::ResizeHandleContext, _: &mut Window, cx: &mut App| {
+        // Declining to draw would bring back base's hairline, so idle draws an empty line.
+        let len = match h.state() {
+            gpui_base::ResizeHandleState::Idle => return Some(div().flex_none().w(px(1.)).h_full().into_any_element()),
+            gpui_base::ResizeHandleState::Hovered => 24.,
+            gpui_base::ResizeHandleState::Pressed => 32.,
+            gpui_base::ResizeHandleState::Dragging => 44.,
+        };
+        let c = tokens(cx).muted_fg;
+        Some(div().flex_none().w(px(1.)).h_full().flex().items_center().child(div().flex_none().ml(px(-1.)).w(px(3.)).h(px(len)).rounded_full().bg(c).opacity(0.6)).into_any_element())
+    })
+}
+
 pub fn soft_shadow(t: &Tokens) -> Vec<BoxShadow> {
     if t.dark {
         vec![]
@@ -580,7 +601,16 @@ pub fn segmented<F>(id: &str, options: &[(&str, Option<&str>)], selected: usize,
 where
     F: Fn(usize, &mut Window, &mut App) + Clone + 'static,
 {
+    segmented_with(id, options, &[], selected, width, on_pick, cx)
+}
+
+/// [`segmented`], where a segment may wear its own fill and ink when chosen (Plan is yellow).
+pub fn segmented_with<F>(id: &str, options: &[(&str, Option<&str>)], fills: &[Option<(Hsla, Hsla)>], selected: usize, width: f32, on_pick: F, cx: &App) -> Stateful<Div>
+where
+    F: Fn(usize, &mut Window, &mut App) + Clone + 'static,
+{
     let t = tokens(cx).clone();
+    let (tile_bg, tile_fg) = fills.get(selected).copied().flatten().unwrap_or((t.brand, t.brand_fg));
     let n = options.len().max(1) as f32;
     // A width of 0 sizes each segment to its label; otherwise they share the width equally.
     let widths: Vec<f32> = if width > 0. {
@@ -601,14 +631,14 @@ where
                 div()
                     .h_full()
                     .rounded_full()
-                    .bg(t.brand)
+                    .bg(tile_bg)
                     .with_spring(SharedString::from(format!("{id}-tile-w")), spring(motion::SNAPPY, px(seg), cx), |d, w| d.w(w)),
             ),
     );
     for (i, (text, ic_name)) in options.iter().enumerate() {
         let on = i == selected;
         let f = on_pick.clone();
-        let color = if on { t.brand_fg } else { t.muted_fg };
+        let color = if on { tile_fg } else { t.muted_fg };
         track = track.child(
             div()
                 .id(SharedString::from(format!("{id}-{i}")))

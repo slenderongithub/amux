@@ -15,9 +15,13 @@ stream. How the whole repo fits together: `../project_context.md`.
 Its own design language (the owner's revamp, November 2026), not the Electron app's. A tinted
 rail runs the window's full height (Collapse ⌘B, Search ⌘K, the pages with live counts,
 the team, this session's spend) and collapses to an icon column with dark tooltips; each page
-sits in a raised panel set into it. The project is the first step of the title bar's breadcrumb
-(project › page), centred in the bar, and opens the project's menu. niti's accent is light blue:
-the current page, the chosen tab and the chosen quantization are a light-blue fill with dark ink. Corners are soft and large (10–20px). Pages are minimal: a title and no
+sits in a raised panel set into it, and a page with panes of its own (the session's files,
+settings' sections) shows them as separate rounded panels with a gap between, never a hairline. The project is the first step of the title bar's breadcrumb
+(project › page), centred in the bar, and opens the project's menu. niti's accent is light blue by
+default, with six other pastels to pick in Settings → Appearance (Lilac, Mint, Peach, Rose, Butter,
+Aqua): the current page, the chosen tab and the chosen quantization are the accent's fill with dark
+ink. Plan mode is yellow. A quantization's fit is a green, yellow or red label cut into its card's
+lower-right corner. Corners are soft and large (10–20px). Pages are minimal: a title and no
 subtitle, lists and tables over decorated cards, nothing shown twice, 14px Inter with JetBrains
 Mono for data. Labels are text on a solid tint (no icons, dots or outlines); primary buttons are
 ink (black or white). The welcome, trust and team-setup screens are a small window; opening a
@@ -27,7 +31,7 @@ stacked token bars, the context windows as dot grids, task progress. Tokens in
 Icons are [Solar](https://github.com/480-Design/Solar-Icon-Set) Bold (CC BY 4.0,
 `assets/icons/LICENSE.txt`), referred to by meaning (`icon("trash", …)`), so swapping a glyph is
 one file; each SVG's viewBox is cropped to its glyph (at most 2 units a side) so they read at
-full size. niti's logo is its web, light blue on ink and anchored in the tile's lower-left corner
+full size. niti's logo is its web, white on ink and anchored in the tile's lower-left corner
 (`assets/brand/logo.svg`, the repo's `assets/logo.svg`): beside the name on the welcome, starting and
 about screens, and on the Dock (`brand/dock.png`, set at launch since the app runs unbundled). Models
 wear their family's mark: two letters on a solid tint in the family's colour, never a maker's logo.
