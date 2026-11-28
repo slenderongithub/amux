@@ -107,43 +107,9 @@ pub fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> A
 
 // --- brand ---------------------------------------------------------------------------------
 
-/// niti's mark (a placeholder: lisn's bunny, until niti's own lands): one colour, the eyes cut
-/// out, blinking every few seconds (lisn's blink: a band of the mark's colour slides over each eye
-/// and back, now and then twice).
-pub fn logo(id: &str, size: f32, ink: Hsla, cx: &App) -> Div {
-    const VIEW: f32 = 550.5;
-    const EYES: [[f32; 4]; 2] = [[112.2, 389.9, 222.3, 441.3], [328.2, 389.9, 438.3, 441.3]];
-    let k = size / VIEW;
-    let mut out = div().relative().flex_none().size(px(size)).child(icon("logo", size, ink));
-    if reduced(cx) {
-        return out;
-    }
-    for (n, [l, tp, r, b]) in EYES.into_iter().enumerate() {
-        let (x, y, w, h) = (l * k - 1.0, tp * k - 1.0, (r - l) * k + 2.0, (b - tp) * k + 2.0);
-        out = out.child(div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(0.)).bg(ink).with_animation(
-            SharedString::from(format!("{id}-lid-{n}")),
-            Animation::new(Duration::from_millis(6400)).repeat(),
-            move |d, p| {
-                // Two blinks per cycle, 200ms each, the second right after the first.
-                let ms = p * 6400.0;
-                let one = |t: f32| if (0.0..200.0).contains(&t) { (std::f32::consts::PI * t / 200.0).sin() } else { 0.0 };
-                let lid = one(ms - 3800.0).max(one(ms - 4120.0));
-                d.h(px(h * lid * 0.84))
-            },
-        ));
-    }
-    out
-}
-
-/// The brand tile: the mark on an ink square, as the workspace switcher wears it.
-pub fn brand_tile(id: &str, size: f32, cx: &App) -> Div {
-    let t = tokens(cx);
-    div().flex_none().size(px(size)).rounded(px(size * 0.27)).bg(t.ink).flex().items_center().justify_center().child(logo(id, size * 0.66, t.ink_fg, cx))
-}
-
-/// The wordmark: the mark and "niti".
+/// The wordmark: the name, set in type. No mark (the owner: none until niti's own exists).
 pub fn wordmark(size: f32, t: &Tokens) -> Div {
-    div().flex().items_center().gap(px(size * 0.4)).child(icon("logo", size * 1.15, t.foreground)).child(div().text_size(px(size)).font_weight(FontWeight::SEMIBOLD).text_color(t.foreground).child("niti"))
+    div().text_size(px(size)).font_weight(FontWeight::SEMIBOLD).text_color(t.foreground).child("niti")
 }
 
 // --- avatars -------------------------------------------------------------------------------

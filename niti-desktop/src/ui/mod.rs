@@ -7,6 +7,7 @@ pub mod approvals;
 pub mod assets;
 pub mod command;
 pub mod dashboard;
+pub mod demo;
 pub mod editor;
 pub mod graph;
 pub mod harness;

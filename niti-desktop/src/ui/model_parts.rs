@@ -113,6 +113,57 @@ pub fn model_name(id: &str) -> String {
 }
 
 /// The author's monogram, tinted from the name so the same uploader always has the same colour.
+/// Whose model a repo is, by its maker's mark (assets/brands, from lobe-icons): matched on the
+/// family in the repo's name, so re-uploads (unsloth/Qwen3-8B-GGUF) wear the family's mark.
+pub fn brand_of(repo: &str) -> Option<&'static str> {
+    let r = repo.to_lowercase();
+    let has = |k: &str| r.contains(k);
+    Some(match () {
+        _ if has("qwen") || has("qwq") => "qwen",
+        _ if has("llama") || has("meta-") => "meta",
+        _ if has("gemma") => "gemma",
+        _ if has("mistral") || has("mixtral") || has("devstral") || has("magistral") || has("codestral") => "mistral",
+        _ if has("phi-") || has("phi3") || has("phi4") || has("microsoft") => "microsoft",
+        _ if has("deepseek") => "deepseek",
+        _ if has("granite") || has("ibm") => "ibm",
+        _ if has("nemotron") || has("nvidia") => "nvidia",
+        _ if has("lfm") || has("liquid") => "liquid",
+        _ if has("gpt-oss") || has("openai") => "openai",
+        _ if has("glm") || has("zai-org") || has("thudm") => "zhipu",
+        _ if has("kimi") || has("moonshot") => "moonshot",
+        _ if has("olmo") || has("allenai") => "ai2",
+        _ if has("smollm") || has("huggingface") => "huggingface",
+        _ if has("minimax") => "minimax",
+        _ if has("ernie") || has("baidu") => "baidu",
+        _ if has("hunyuan") || has("tencent") => "tencent",
+        _ if has("command-r") || has("cohere") || has("aya-") => "cohere",
+        _ if has("grok") => "xai",
+        _ if has("step-") || has("stepfun") => "stepfun",
+        _ if has("internlm") => "internlm",
+        _ if has("01-ai") || has("/yi-") => "yi",
+        _ if has("google") => "google",
+        _ => return None,
+    })
+}
+
+/// A model's mark: its maker's logo on a light tile, or, for makers without one, a monogram.
+pub fn model_mark(repo: &str, size: f32, t: &Tokens) -> Div {
+    match brand_of(repo) {
+        Some(b) => div()
+            .flex_none()
+            .size(px(size))
+            .rounded(px((size * 0.26).max(5.)))
+            .bg(gpui::white())
+            .border_1()
+            .border_color(t.border)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(img(SharedString::from(format!("brands/{b}.svg"))).size(px(size * 0.6))),
+        None => monogram(repo.split('/').next().unwrap_or(repo), size, t),
+    }
+}
+
 pub fn monogram(name: &str, size: f32, t: &Tokens) -> Div {
     let mut h: u32 = 0;
     for c in name.chars() {
@@ -184,4 +235,19 @@ pub fn engine_install_bar(status: &RuntimeStatus, cx: &App) -> Div {
         .w_full()
         .child(kit::spinner("mlx-install", t.pink, cx))
         .child(div().flex().flex_col().flex_1().gap(px(4.)).child(kit::bar("mlx-bar", pct as f32, 6., t.pink, cx)).child(div().text_size(px(11.)).text_color(t.muted_fg).child(text)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::brand_of;
+
+    #[test]
+    fn marks_follow_the_family_not_the_uploader() {
+        assert_eq!(brand_of("unsloth/Qwen3-8B-GGUF"), Some("qwen"));
+        assert_eq!(brand_of("bartowski/Llama-3.2-3B-Instruct-GGUF"), Some("meta"));
+        assert_eq!(brand_of("lmstudio-community/gemma-3-12b-it-GGUF"), Some("gemma"));
+        assert_eq!(brand_of("mistralai/Devstral-Small-2507"), Some("mistral"));
+        assert_eq!(brand_of("ggml-org/gpt-oss-20b-GGUF"), Some("openai"));
+        assert_eq!(brand_of("ornith-ai/Ornith-1.5-9B"), None);
+    }
 }

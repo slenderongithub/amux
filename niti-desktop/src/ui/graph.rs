@@ -307,6 +307,11 @@ impl GraphView {
         self.fitted = false;
         self.set_graph(Vec::new(), Vec::new());
         self.roster_key.clear();
+        // Back to the project: lay out the graph already fetched (the epoch hasn't moved, so
+        // sync won't fetch it again).
+        if m == Mode::Project && self.graph.is_some() {
+            self.apply_project(cx);
+        }
         self.search.update(cx, |_, _| {});
         cx.notify();
     }
@@ -982,12 +987,14 @@ impl Render for GraphView {
                     .on_mouse_up_out(MouseButton::Left, cx.listener(|g, e, window, cx| g.on_up(e, window, cx)))
                     .on_scroll(cx.listener(|g, e, window, cx| g.on_wheel(e, window, cx))),
             )
-            .child(toolbar)
-            .child(controls)
-            .children(forces)
-            .children(legend.map(|l| div().absolute().left(px(12.)).bottom(px(12.)).child(l)))
+            // The overlays occlude the canvas: a click in the search box must not also land on
+            // the canvas (which takes focus back), nor a scroll in a card pan the graph.
+            .child(toolbar.occlude())
+            .child(controls.occlude())
+            .children(forces.map(|f| f.occlude()))
+            .children(legend.map(|l| div().absolute().left(px(12.)).bottom(px(12.)).occlude().child(l)))
             .children(tip)
-            .children(selection)
+            .children(selection.map(|s| s.occlude()))
             .children(state)
     }
 }
@@ -1365,5 +1372,26 @@ pub fn set_mode_for_harness(ws: &mut Workspace, agents: bool, cx: &mut Context<W
     if let Some(v) = ws.pages.get(&Page::Graph)
         && let Ok(g) = v.clone().downcast::<GraphView>() {
             g.update(cx, |g, cx| g.set_mode(if agents { Mode::Agents } else { Mode::Project }, cx));
+        }
+}
+
+/// For the checks: the graph's mode, its node count and the current search's hits.
+pub fn probe_for_harness(ws: &Workspace, cx: &App) -> Option<(bool, usize, usize)> {
+    let g = ws.pages.get(&Page::Graph)?.clone().downcast::<GraphView>().ok()?;
+    let g = g.read(cx);
+    Some((g.mode == Mode::Agents, g.nodes.len(), g.search_hits.len()))
+}
+
+/// For the checks: type into the search box, as a person would.
+pub fn search_for_harness(ws: &mut Workspace, term: &str, window: &mut Window, cx: &mut Context<Workspace>) {
+    if let Some(v) = ws.pages.get(&Page::Graph)
+        && let Ok(g) = v.clone().downcast::<GraphView>() {
+            let term = term.to_string();
+            g.update(cx, |g, cx| {
+                g.search.update(cx, |s, cx| s.set_value(term.clone(), window, cx));
+                // set_value doesn't emit the change typing does; run the search it would.
+                g.set_search(&term);
+                cx.notify();
+            });
         }
 }

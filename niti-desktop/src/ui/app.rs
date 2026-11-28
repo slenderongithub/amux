@@ -377,7 +377,7 @@ pub fn open_window(root: Option<PathBuf>, cx: &mut App) {
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions { title: Some("niti".into()), appears_transparent: true, traffic_light_position: Some(point(px(16.), px(15.))) }),
         window_bounds: Some(WindowBounds::centered(None, size(px(1360.), px(880.)), cx)),
-        window_min_size: Some(size(px(960.), px(640.))),
+        window_min_size: Some(size(px(1280.), px(720.))),
         app_id: Some("app.niti.desktop".into()),
         ..Default::default()
     };
@@ -506,9 +506,28 @@ impl AppView {
 
         let open = {
             let e = entity.clone();
-            Button::new("open-folder").primary().large().icon(ic("folder-open")).label("Open a folder").child(kit::kbd("⌘O", &t).bg(tint(t.primary_fg, 15.)).text_color(t.primary_fg)).on_click(move |_, w, cx| {
-                let _ = e.update(cx, |this, cx| this.pick_folder(w, cx));
-            })
+            // An ink button that presses: it dims and sinks a pixel while held.
+            let (ink, ink_fg) = (t.ink, t.ink_fg);
+            div()
+                .id("open-folder")
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .h(px(38.))
+                .px(px(16.))
+                .rounded(px(10.))
+                .bg(ink)
+                .text_color(ink_fg)
+                .text_size(px(13.5))
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .hover(move |s| s.bg(ink.opacity(0.88)))
+                .active(move |s| s.bg(ink.opacity(0.74)).mt(px(1.)).mb(px(-1.)))
+                .child("Open a folder")
+                .child(div().font_family(MONO).text_size(px(11.)).text_color(ink_fg.opacity(0.55)).child("⌘O"))
+                .on_click(move |_, w, cx| {
+                    let _ = e.update(cx, |this, cx| this.pick_folder(w, cx));
+                })
         };
         let open_small = {
             let e = entity.clone();
@@ -519,14 +538,14 @@ impl AppView {
 
         let mut list = div().flex().flex_col().p(px(6.));
         if recents.is_empty() {
-            list = list.child(div().h(px(220.)).child(kit::empty_state("search", "No projects yet", Some("Open a folder and niti will help you pick a team for it.".into()), false, &t)));
+            list = list.child(div().py(px(16.)).text_size(px(13.)).text_color(t.muted_fg).child("No projects yet"));
         }
         for (i, r) in recents.iter().enumerate() {
             let root = PathBuf::from(&r.root);
             let (e1, e2, e3) = (entity.clone(), root.clone(), root.clone());
             let mut faces = div().flex().items_center();
             for j in 0..r.team.len().min(6) {
-                faces = faces.child(div().ml(px(if j == 0 { 0. } else { -4. })).size(px(24.)).rounded(px(6.)).border_2().border_color(t.card).bg(tint(t.agent(j), 18.)).flex().items_center().justify_center().child(img(SharedString::from(format!("avatars/niti{}.png", j % 6 + 1))).size(px(15.))));
+                faces = faces.child(div().ml(px(if j == 0 { 0. } else { -3. })).child(img(SharedString::from(format!("avatars/niti{}.png", j % 6 + 1))).size(px(18.))));
             }
             let team_tip: SharedString = r.team.iter().map(|m| format!("{} · {}", m.role, m.model)).collect::<Vec<_>>().join("\n").into();
             list = list.child(
@@ -539,12 +558,12 @@ impl AppView {
                     .gap(px(14.))
                     .pl(px(12.))
                     .pr(px(44.))
-                    .py(px(10.))
-                    .rounded(px(R_LG - 2.))
+                    .py(px(9.))
+                    .rounded(px(R_LG))
                     .cursor_pointer()
-                    .hover(|s| s.bg(t.accent))
-                    .child(div().flex_none().size(px(36.)).rounded(px(R_LG - 2.)).bg(t.muted).flex().items_center().justify_center().child(icon("folder", 16., t.muted_fg)))
-                    .child(div().flex().flex_col().flex_1().min_w_0().child(div().truncate().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(r.name.clone())).child(div().truncate().font_family(MONO).text_size(px(11.)).text_color(t.muted_fg).child(short_path(&r.root))))
+                    .hover(|s| s.bg(t.muted.opacity(0.6)))
+                    .active(|s| s.opacity(0.8))
+                    .child(div().flex().flex_col().flex_1().min_w_0().child(div().truncate().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).child(r.name.clone())).child(div().truncate().font_family(MONO).text_size(px(11.)).text_color(t.muted_fg).child(short_path(&r.root))))
                     .when(!r.team.is_empty(), |d| d.child(div().id(SharedString::from(format!("team-{i}"))).child(faces).tooltip(kit::tip(team_tip.clone()))))
                     .child(div().w(px(64.)).flex_none().text_right().text_size(px(12.)).text_color(t.muted_fg).child(fmt_ago(r.last_opened, now)))
                     .on_click(move |_, w, cx| {
@@ -569,11 +588,8 @@ impl AppView {
             );
         }
 
-        let recent_card = kit::card(&t)
-            .flex()
-            .flex_col()
-            .child(div().flex().items_center().min_h(px(56.)).px(px(20.)).py(px(12.)).border_b_1().border_color(t.border).child(div().flex_1().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child("Recent projects")).child(open_small))
-            .child(list);
+        let _ = open_small;
+        let recent_card = div().flex().flex_col().child(div().px(px(12.)).pb(px(6.)).text_size(px(12.)).text_color(t.muted_fg).child("Recent")).child(list.p_0());
 
         div()
             .relative()
@@ -587,16 +603,16 @@ impl AppView {
                     div()
                         .mx_auto()
                         .w_full()
-                        .max_w(px(768.))
+                        .max_w(px(560.))
                         .flex()
                         .flex_col()
                         .px(px(32.))
                         .pb(px(40.))
-                        .pt(px(64.))
-                        .child(kit::wordmark(60., &t))
-                        .child(div().mt(px(32.)).flex().flex_wrap().items_center().gap(px(12.)).child(open).child(kit::muted("or drop one here", 14., &t)))
-                        .child(div().mt(px(56.)).child(recent_card))
-                        .child(div().mt(px(40.)).text_center().text_size(px(11.)).text_color(t.muted_fg.opacity(0.7)).child(format!("niti desktop {} · {}", env!("CARGO_PKG_VERSION"), process::core_label()))),
+                        .pt(px(96.))
+                        .child(div().text_size(px(34.)).font_weight(FontWeight::MEDIUM).child("niti"))
+                        .child(div().mt(px(28.)).flex().items_center().gap(px(14.)).child(open).child(kit::muted("or drop a folder here", 13., &t)))
+                        .child(div().mt(px(48.)).ml(px(-12.)).mr(px(-12.)).child(recent_card))
+                        .child(div().mt(px(40.)).text_size(px(11.)).text_color(t.muted_fg.opacity(0.6)).child({ let _ = process::core_label; format!("niti desktop {}", env!("CARGO_PKG_VERSION")) })),
                 ),
             )
             .when(self.dragging, |d| {

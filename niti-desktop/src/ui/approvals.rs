@@ -379,7 +379,7 @@ pub fn render(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace
             .flex()
             .items_center()
             .justify_center()
-            .child(div().id("ap-scrim").absolute().inset_0().bg(t.scrim).on_click(cx.listener(move |w, _, _, cx| {
+            .child(div().id("ap-scrim").absolute().inset_0().occlude().bg(t.scrim).on_click(cx.listener(move |w, _, _, cx| {
                 w.appr.hidden_for = Some(hide_key.clone());
                 cx.notify();
             })))

@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use super::app::{ToastKind, prefs, update_prefs};
 use super::kit::{self, ic, icon};
-use super::model_parts::{capability_badges, download_bar, engine_install_bar, fit_badge, format_badge, is_active, model_name, monogram, quant_label, readiness_badge};
+use super::model_parts::{capability_badges, download_bar, engine_install_bar, fit_badge, format_badge, is_active, model_name, model_mark, quant_label, readiness_badge};
 use super::theme::{MONO, R_LG, Tokens, tint, tokens};
 use super::workspace::{Answer, Confirm, Page, Workspace};
 use crate::core::api::Api;
@@ -72,7 +72,7 @@ fn ended(d: &HashMap<String, DownloadProgress>) -> usize {
 
 impl ModelsView {
     pub fn new(ws: WeakEntity<Workspace>, api: Api, window: &mut Window, cx: &mut Context<Self>) -> ModelsView {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search Hugging Face — qwen coder, gemma, llama…"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search models"));
         let sub = cx.subscribe(&search, |m, s, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) {
                 let q = s.read(cx).value().trim().to_string();
@@ -386,7 +386,7 @@ impl Render for ModelsView {
         let inst_label = if self.installed.is_empty() { "Installed".to_string() } else { format!("Installed  {}", self.installed.len()) };
         let tabs = kit::segmented(
             "models-tab",
-            &[("Recommended", None), ("All models", None), (&inst_label, None)],
+            &[("Recommended", None), ("All", None), (&inst_label, None)],
             tab_idx,
             0.,
             {
@@ -417,9 +417,10 @@ impl Render for ModelsView {
             .gap(px(14.))
             .child(div().flex().items_baseline().gap(px(16.)).child(div().text_size(px(23.)).line_height(px(30.)).font_weight(FontWeight::MEDIUM).child("Models")).children(dev_line.map(|l| div().ml_auto().text_size(px(12.)).text_color(t.muted_fg).child(l))))
             .child(
+                // One line: the tabs, then the catalogue's filters (the window's minimum width is
+                // set so this row never wraps).
                 div()
                     .flex()
-                    .flex_wrap()
                     .items_center()
                     .gap(px(8.))
                     .child(tabs)
@@ -476,22 +477,24 @@ impl ModelsView {
         div()
             .flex()
             .flex_1()
-            .flex_wrap()
+            .min_w_0()
             .items_center()
             .gap(px(8.))
             .child(
-                div().min_w(px(224.)).flex_1().child(
-                    Input::new(&self.search).prefix(icon("search", 14., t.muted_fg)).when(has_q, |i| {
+                div().min_w(px(150.)).flex_1().child(
+                    Input::new(&self.search).prefix(icon("search", 14., t.muted_fg)).cleanable(false).when(has_q, |i| {
                         i.suffix(Button::new("models-clear").ghost().xsmall().icon(ic("x")).on_click(cx.listener(|m, _, window, cx| m.search.update(cx, |s, cx| s.set_value("", window, cx)))))
                     }),
                 ),
             )
-            .child(select("models-sort", 176., &self.sort, SORTS, me.clone(), |m, v| m.sort = v.into(), t))
-            .child(select("models-format", 128., &self.format, &[("any", "Any format"), ("gguf", "GGUF"), ("mlx", "MLX")], me.clone(), |m, v| m.format = v.into(), t))
-            .child(select("models-size", 144., &self.size, &[("any", "Any size"), ("small", "Small · under 8B"), ("medium", "Medium · 8–32B"), ("large", "Large · over 32B")], me.clone(), |m, v| m.size = v.into(), t))
+            .child(select("models-sort", 150., &self.sort, SORTS, me.clone(), |m, v| m.sort = v.into(), t))
+            .child(select("models-format", 116., &self.format, &[("any", "Any format"), ("gguf", "GGUF"), ("mlx", "MLX")], me.clone(), |m, v| m.format = v.into(), t))
+            .child(select("models-size", 112., &self.size, &[("any", "Any size"), ("small", "Small · under 8B"), ("medium", "Medium · 8–32B"), ("large", "Large · over 32B")], me.clone(), |m, v| m.size = v.into(), t))
             .child(
                 div()
                     .flex()
+                    .flex_none()
+                    .gap(px(6.))
                     .child(Button::new("f-tools").outline().label("Tools").selected(self.tools).tooltip("Only models that can use tools").on_click(cx.listener(|m, _, _, cx| {
                         m.tools = !m.tools;
                         m.save_prefs(cx);
@@ -651,6 +654,7 @@ impl ModelsView {
                     .min_w_0()
                     .items_center()
                     .gap(px(10.))
+                    .child(model_mark(&m.repo, 24., t))
                     .child(div().min_w_0().truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(m.name.clone()))
                     .child(div().flex_none().text_size(px(12.)).text_color(t.muted_fg).child(m.author.clone()))
                     .when(!m.tools, |d| d.child(div().flex_none().text_size(px(11.)).text_color(t.muted_fg).child("chat only"))),
@@ -682,7 +686,7 @@ impl ModelsView {
                         .flex()
                         .items_center()
                         .gap(px(12.))
-                        .child(monogram(d.repo.split('/').next().unwrap_or(""), 32., t))
+                        .child(model_mark(&d.repo, 32., t))
                         .child(div().flex_1().min_w_0().child(div().mb(px(4.)).flex().gap(px(6.)).items_baseline().child(div().truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(model_name(&d.id))).child(div().font_family(MONO).text_size(px(11.)).text_color(t.muted_fg).child(d.quant.clone()))).child(download_bar(&d.id, d, false, cx)))
                         .child(Button::new(SharedString::from(format!("dlc-{}", d.id))).ghost().xsmall().icon(ic("x")).tooltip("Cancel").on_click(cx.listener(move |m, _, _, cx| m.cancel(id.clone(), cx)))),
                 );
@@ -705,7 +709,7 @@ impl ModelsView {
                 .py(px(12.))
                 .when(i > 0, |d| d.border_t_1().border_color(t.border))
                 .hover(|s| s.bg(t.accent.opacity(0.4)))
-                .child(monogram(m.repo.split('/').next().unwrap_or(""), 36., t))
+                .child(model_mark(&m.repo, 36., t))
                 .child(
                     div()
                         .id(SharedString::from(format!("inst-open-{}", m.id)))
@@ -786,7 +790,7 @@ impl ModelsView {
                     .px(px(16.))
                     .py(px(10.))
                     .when(i > 0, |d| d.border_t_1().border_color(t.border))
-                    .child(monogram(f.repo.split('/').next().unwrap_or(""), 36., t))
+                    .child(model_mark(&f.repo, 36., t))
                     .child(div().flex_1().min_w_0().child(div().flex().items_center().gap(px(8.)).child(div().truncate().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).child(model_name(&f.id))).child(format_badge(SharedString::from(format!("ff-{}", f.id)), Some(&f.format), t))).child(div().mt(px(2.)).truncate().text_size(px(11.5)).text_color(t.muted_fg).child(format!("{} · {} params{} · {}", fmt_bytes(f.bytes), fmt_params(f.params), f.context_length.map(|c| format!(" · {}k ctx", (c / 1024.).round())).unwrap_or_default(), f.source))))
                     .child(Button::new(SharedString::from(format!("fa-{}", f.id))).outline().small().icon(if self.found_busy.as_deref() == Some(&f.id) { ic("loader") } else { ic("add") }).label("Add").disabled(self.found_busy.is_some()).on_click(cx.listener(move |m, _, _, cx| m.add_found(id.clone(), cx)))),
             );
@@ -848,7 +852,7 @@ impl ModelsView {
         let content: AnyElement = match &m {
             None => div().px(px(24.)).pt(px(24.)).child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("Loading…")).child(div().text_size(px(13.)).text_color(t.muted_fg).child(self.detail_err.clone().unwrap_or(repo.clone()))).into_any_element(),
             Some(m) => {
-                let fact = |ic_name: &str, label: &str, value: String, mono: bool| div().min_w_0().rounded(px(R_LG - 2.)).border_1().border_color(t.border).bg(t.background.opacity(0.6)).px(px(10.)).py(px(8.)).child(div().flex().items_center().gap(px(4.)).text_size(px(10.5)).text_color(t.muted_fg).child(icon(ic_name, 12., t.muted_fg)).child(label.to_uppercase())).child(div().mt(px(2.)).truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).when(mono, |d| d.font_family(MONO).text_size(px(12.))).child(value));
+                let fact = |ic_name: &str, label: &str, value: String, mono: bool| div().min_w_0().rounded(px(R_LG - 2.)).border_1().border_color(t.border).bg(t.background.opacity(0.6)).px(px(10.)).py(px(8.)).child(div().text_size(px(11.5)).text_color(t.muted_fg).child({ let _ = ic_name; label.to_string() })).child(div().mt(px(2.)).truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).when(mono, |d| d.font_family(MONO).text_size(px(12.))).child(value));
                 let header = div()
                     .flex()
                     .flex_col()
@@ -858,7 +862,7 @@ impl ModelsView {
                     .px(px(24.))
                     .pt(px(24.))
                     .pb(px(20.))
-                    .child(div().flex().items_start().gap(px(14.)).pr(px(32.)).child(monogram(&m.author, 44., t).rounded(px(R_LG))).child(div().min_w_0().child(div().truncate().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).child(m.name.clone())).child(div().truncate().font_family(MONO).text_size(px(12.)).text_color(t.muted_fg).child(m.repo.clone()))))
+                    .child(div().flex().items_start().gap(px(14.)).pr(px(32.)).child(model_mark(&m.repo, 44., t).rounded(px(R_LG))).child(div().min_w_0().child(div().truncate().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).child(m.name.clone())).child(div().truncate().font_family(MONO).text_size(px(12.)).text_color(t.muted_fg).child(m.repo.clone()))))
                     .child(
                         div()
                             .flex()
@@ -922,7 +926,7 @@ impl ModelsView {
             div()
                 .absolute()
                 .inset_0()
-                .child(div().id("sheet-scrim").absolute().inset_0().bg(t.scrim).on_click(cx.listener(|m, _, _, cx| {
+                .child(div().id("sheet-scrim").absolute().inset_0().occlude().bg(t.scrim).on_click(cx.listener(|m, _, _, cx| {
                     m.open = None;
                     cx.notify();
                 })))
@@ -939,6 +943,7 @@ impl ModelsView {
                         .border_l_1()
                         .border_color(t.border)
                         .shadow_2xl()
+                        .occlude()
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .child(content)
                         .child(div().absolute().right(px(12.)).top(px(12.)).child(close))
@@ -1094,4 +1099,51 @@ pub fn render(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
         }
     };
     view.into_any_element()
+}
+
+/// For the checks: the tab shown, the catalogue's size, an error if any, installed count,
+/// whether a sheet is open.
+pub fn probe_for_harness(ws: &Workspace, cx: &App) -> Option<(String, usize, Option<String>, usize, bool, bool)> {
+    let m = ws.pages.get(&Page::Models)?.clone().downcast::<ModelsView>().ok()?;
+    let m = m.read(cx);
+    Some((m.tab.clone(), m.result.as_ref().map(|r| r.models.len()).unwrap_or(0), m.error.clone(), m.installed.len(), m.open.is_some(), m.loading))
+}
+
+/// For the checks: switch tab, open the first model's sheet, close it.
+pub fn act_for_harness(ws: &mut Workspace, act: &str, cx: &mut Context<Workspace>) {
+    let Some(v) = ws.pages.get(&Page::Models) else { return };
+    let Ok(m) = v.clone().downcast::<ModelsView>() else { return };
+    let act = act.to_string();
+    m.update(cx, |m, cx| match act.as_str() {
+        "open-first" => {
+            if let Some(repo) = m.result.as_ref().and_then(|r| r.models.first()).map(|x| x.repo.clone()) {
+                m.open_sheet(&repo, cx);
+            }
+        }
+        "close" => {
+            m.open = None;
+            cx.notify();
+        }
+        tab => m.set_tab(tab, cx),
+    });
+}
+
+/// For the demo: show this catalogue as if Hugging Face had returned it, in every tab.
+pub fn demo_catalog(ws: &mut Workspace, result: CatalogResult, cx: &mut Context<Workspace>) {
+    let Some(v) = ws.pages.get(&Page::Models) else { return };
+    let Ok(m) = v.clone().downcast::<ModelsView>() else { return };
+    m.update(cx, |m, cx| {
+        for tab in ["recommended", "all"] {
+            let saved = m.tab.clone();
+            m.tab = tab.into();
+            let key = m.query();
+            m.cache.insert(key, result.clone());
+            m.tab = saved;
+        }
+        m.result = Some(result);
+        m.loading = false;
+        m.error = None;
+        m.shown_key = None;
+        cx.notify();
+    });
 }

@@ -413,7 +413,7 @@ fn inspector(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>
         div()
             .absolute()
             .inset_0()
-            .child(div().id("insp-scrim").absolute().inset_0().bg(t.scrim).on_click(cx.listener(|w, _, _, cx| {
+            .child(div().id("insp-scrim").absolute().inset_0().occlude().bg(t.scrim).on_click(cx.listener(|w, _, _, cx| {
                 w.dash.inspect = None;
                 cx.notify();
             })))

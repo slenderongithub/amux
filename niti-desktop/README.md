@@ -23,7 +23,8 @@ stacked token bars, the context windows as dot grids, task progress. Tokens in
 `src/ui/theme.rs` (light and dark), components in `src/ui/kit.rs`; no gradients, no glow.
 Icons are [Solar](https://github.com/480-Design/Solar-Icon-Set) Bold (CC BY 4.0,
 `assets/icons/LICENSE.txt`), referred to by meaning (`icon("trash", …)`), so swapping a glyph is
-one file. The mark is a placeholder (`assets/icons/logo.svg`) until niti's own lands; it blinks.
+one file. There is no logo in the app until niti's own exists; the name is set in type. Models wear their
+makers' marks (`assets/brands`, from [lobe-icons](https://github.com/lobehub/lobe-icons), MIT).
 
 Springs on everything spatial (GPUI's `with_spring`, keyed so velocity carries across changes):
 the rail's width and its fading labels, the active page tile, segmented controls, bars growing in.
@@ -83,10 +84,11 @@ The Metal shaders compile at runtime (`runtime_shaders`), since the Command Line
 ```sh
 cargo test --lib                    # reducer, humanize, diff, format, SSE, wire types
 cargo test --test live              # client + reducer vs a real niti-core and the scripted model
-cargo build && bun scripts/smoke.ts # the real app: a run with approvals, every page in both themes
+cargo build && bun scripts/smoke.ts # the real app checks itself: 61 named checks (see src/ui/harness.rs)
 cargo clippy --all-targets
 bun scripts/tour.ts /tmp/niti-tour  # the same walk, photographing every page, sheet and section
                                     # (brings the window forward per shot: covered windows don't redraw)
+bun scripts/demo.ts [out]           # promo pictures and recordings: six agents of placeholder work
 ```
 
 The live and smoke checks use the repo's scripted model (`scripts/e2e/fakellm.ts`) and the

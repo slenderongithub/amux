@@ -15,7 +15,7 @@ use std::time::Duration;
 use super::app::{AppView, ToastKind, theme_toggle, toast, window_chrome};
 use super::command::{CommandList, Item};
 use super::kit::{self, ic, icon};
-use super::model_parts::{fit_badge, format_badge, model_name, monogram, quant_label, readiness_badge};
+use super::model_parts::{fit_badge, format_badge, model_name, model_mark, quant_label, readiness_badge};
 use super::theme::{MONO, R_LG, R_XL, tint, tokens};
 use crate::core::api::Api;
 use crate::core::types::*;
@@ -635,25 +635,13 @@ impl Render for TeamSetup {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
         let step_index = self.step.index();
-        let mut steps = div().ml_auto().flex().items_center().gap(px(6.));
-        for (i, s) in ["Team", "Teammates", "Rules", "Launch"].iter().enumerate() {
-            let (bg, fg) = if i == step_index { (tint(t.primary, 12.), t.primary) } else if i < step_index { (transparent_black(), t.foreground) } else { (transparent_black(), t.muted_fg.opacity(0.6)) };
-            steps = steps.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .h(px(24.))
-                    .px(px(10.))
-                    .rounded_full()
-                    .bg(bg)
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(fg)
-                    .child(if i < step_index { icon("check", 12., fg).into_any_element() } else { div().child((i + 1).to_string()).into_any_element() })
-                    .child(*s),
-            );
+        // The steps as four thin segments, done ones filled, with the current step's name.
+        let names = ["Team", "Teammates", "Rules", "Launch"];
+        let mut segs = div().flex().gap(px(4.));
+        for i in 0..4 {
+            segs = segs.child(div().w(px(28.)).h(px(4.)).rounded_full().bg(if i <= step_index { t.foreground } else { t.muted }));
         }
+        let steps = div().ml_auto().flex().items_center().gap(px(10.)).child(div().text_size(px(12.)).text_color(t.muted_fg).child(format!("{} · {}", step_index.min(3) + 1, names[step_index.min(3)]))).child(segs);
 
         let body = self.render_step(window, cx);
         let key = SharedString::from(format!("step-{}", self.step.key()));
@@ -675,30 +663,24 @@ impl Render for TeamSetup {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(12.))
-                    .border_b_1()
-                    .border_color(t.border)
-                    .px(px(28.))
-                    .py(px(16.))
-                    .child(kit::wordmark(14., &t))
-                    .child(div().text_color(t.muted_fg.opacity(0.5)).child("/"))
-                    .child(div().truncate().text_size(px(14.)).text_color(t.muted_fg).child(basename(&self.root.display().to_string())))
+                    .gap(px(10.))
+                    .pb(px(20.))
+                    .child(div().truncate().text_size(px(13.)).text_color(t.muted_fg).child(basename(&self.root.display().to_string())))
                     .child(steps),
             )
-            .child(div().relative().flex_1().min_h_0().overflow_hidden().child(div().size_full().flex().flex_col().px(px(28.)).py(px(24.)).child(animated)))
+            .child(div().relative().flex_1().min_h_0().overflow_hidden().child(div().size_full().flex().flex_col().child(animated)))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .border_t_1()
-                    .border_color(t.border)
-                    .px(px(28.))
-                    .py(px(12.))
-                    .child(Button::new("setup-back").ghost().small().icon(ic("arrow-left")).label("Back").child(kit::kbd("esc", &t)).disabled(!can_back).on_click(cx.listener(|this, _, w, cx| this.back(w, cx))))
-                    .child(kit::muted("Enter to choose · arrows to move", 12., &t)),
+                    .pt(px(16.))
+                    .child(Button::new("setup-back").ghost().small().icon(ic("arrow-left")).label("Back").disabled(!can_back).on_click(cx.listener(|this, _, w, cx| this.back(w, cx))))
+                    .child(div().flex().items_center().gap(px(6.)).text_size(px(12.)).text_color(t.muted_fg).child(kit::kbd("↵", &t)).child("choose").child(kit::kbd("↑↓", &t)).child("move").child(kit::kbd("esc", &t)).child("back")),
             );
 
+        // No box around it (the owner: minimal): the steps on the left, the team on the right,
+        // straight on the window.
         div()
             .id("setup")
             .key_context("Setup")
@@ -711,15 +693,14 @@ impl Render for TeamSetup {
             .bg(t.background)
             .child(window_chrome(Some(theme_toggle("setup-theme", cx).into_any_element())))
             .child(
-                div().flex_1().min_h_0().flex().items_center().justify_center().px(px(24.)).pb(px(40.)).child(
-                    kit::card(&t)
+                div().flex_1().min_h_0().flex().justify_center().px(px(40.)).pt(px(24.)).pb(px(40.)).child(
+                    div()
                         .w_full()
-                        .max_w(px(1024.))
-                        .h(px(680.))
-                        .max_h(relative(0.95))
+                        .max_w(px(960.))
+                        .h_full()
+                        .max_h(px(680.))
                         .flex()
-                        .overflow_hidden()
-                        .shadow_2xl()
+                        .gap(px(48.))
                         .child(main)
                         .child(self.render_preview(cx)),
                 ),
@@ -728,7 +709,7 @@ impl Render for TeamSetup {
 }
 
 impl TeamSetup {
-    fn step_body(&self, ic_el: AnyElement, title: impl Into<SharedString>, eyebrow: Option<String>, description: impl Into<SharedString>, body: impl IntoElement, t: &super::theme::Tokens) -> Div {
+    fn step_body(&self, _ic_el: AnyElement, title: impl Into<SharedString>, eyebrow: Option<String>, _description: impl Into<SharedString>, body: impl IntoElement, t: &super::theme::Tokens) -> Div {
         div()
             .flex()
             .flex_col()
@@ -736,19 +717,12 @@ impl TeamSetup {
             .min_h_0()
             .child(
                 div()
-                    .mb(px(20.))
+                    .mb(px(16.))
                     .flex()
-                    .items_start()
-                    .gap(px(14.))
-                    .child(div().flex_none().size(px(40.)).rounded(px(R_LG)).bg(tint(t.primary, 12.)).flex().items_center().justify_center().child(ic_el))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .when_some(eyebrow, |d, e| d.child(div().mb(px(2.)).text_size(px(11.)).font_weight(FontWeight::MEDIUM).text_color(t.primary).child(e.to_uppercase())))
-                            .child(div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).child(title.into()))
-                            .child(div().mt(px(2.)).text_size(px(14.)).text_color(t.muted_fg).child(description.into())),
-                    ),
+                    .flex_col()
+                    .gap(px(4.))
+                    .when_some(eyebrow, |d, e| d.child(div().text_size(px(12.)).text_color(t.muted_fg).child(e)))
+                    .child(div().text_size(px(22.)).line_height(px(30.)).font_weight(FontWeight::MEDIUM).child(title.into())),
             )
             .child(div().flex().flex_col().flex_1().min_h_0().child(body))
     }
@@ -761,17 +735,19 @@ impl TeamSetup {
             .group("opt")
             .flex()
             .items_center()
-            .gap(px(14.))
+            .gap(px(12.))
             .w_full()
-            .p(px(16.))
-            .rounded(px(R_XL - 4.))
+            .px(px(14.))
+            .py(px(11.))
+            .rounded(px(R_LG))
             .border_1()
-            .border_color(if selected { tint(t.primary, 50.) } else { t.border })
-            .when(selected, |d| d.bg(tint(t.primary, 6.)))
+            .border_color(if selected { t.foreground.opacity(0.55) } else { t.border })
+            .when(selected, |d| d.bg(t.muted.opacity(0.6)))
             .cursor_pointer()
-            .hover(|s| s.bg(t.accent.opacity(0.5)))
-            .child(div().flex_none().size(px(36.)).rounded(px(R_LG - 2.)).bg(t.muted).flex().items_center().justify_center().child(ic_el))
-            .child(div().flex().flex_col().flex_1().min_w_0().child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(title.into())).child(div().mt(px(2.)).text_size(px(12.)).line_height(relative(1.5)).text_color(t.muted_fg).child(description.into())))
+            .hover(|s| s.bg(t.muted.opacity(0.6)))
+            .active(|s| s.opacity(0.85))
+            .when(false, |d| d.child(ic_el))
+            .child(div().flex().flex_col().flex_1().min_w_0().child(div().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).child(title.into())).child(div().mt(px(1.)).truncate().text_size(px(12.)).text_color(t.muted_fg).child(description.into())))
             .child(match kbd {
                 Some(k) => kit::kbd(k.to_string(), t).into_any_element(),
                 None => div().invisible().group_hover("opt", |s| s.visible()).child(icon("arrow-right", 16., primary)).into_any_element(),
@@ -1034,7 +1010,7 @@ impl TeamSetup {
                             .px(px(10.))
                             .py(px(8.))
                             .when(on, |d| d.bg(tint(t.primary, 8.)))
-                            .child(monogram(m.repo.split('/').next().unwrap_or("?"), 32., &t))
+                            .child(model_mark(&m.repo, 32., &t))
                             .child(
                                 div()
                                     .flex()
@@ -1064,7 +1040,7 @@ impl TeamSetup {
                         .gap(px(12.))
                         .px(px(10.))
                         .py(px(8.))
-                        .child(monogram(f.repo.split('/').next().unwrap_or("?"), 32., &t))
+                        .child(model_mark(&f.repo, 32., &t))
                         .child(div().flex().flex_col().flex_1().min_w_0().child(div().flex().items_center().gap(px(6.)).child(div().truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(model_name(&f.id))).child(format_badge(SharedString::from(format!("found-fmt-{k}")), Some(&f.format), &t))).child(div().truncate().font_family(MONO).text_size(px(11.)).text_color(t.muted_fg).child(format!("{} · {} · {}", fmt_bytes(f.bytes), fmt_params(f.params), f.source))))
                         .child(Button::new(SharedString::from(format!("add-{k}"))).outline().xsmall().icon(if adding.as_deref() == Some(&f.id) { ic("loader") } else { ic("add") }).label("Add and use").disabled(adding.is_some()).on_click(cx.listener(move |this, _, w, cx| {
                             this.local.adding = Some(id.clone());
@@ -1114,7 +1090,7 @@ impl TeamSetup {
                             .gap(px(12.))
                             .px(px(10.))
                             .py(px(8.))
-                            .child(monogram(&m.author, 32., &t))
+                            .child(model_mark(&m.repo, 32., &t))
                             .child(
                                 div()
                                     .flex()
@@ -1195,7 +1171,7 @@ impl TeamSetup {
 
     fn render_preview(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
-        let mut col = div().id("preview").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(8.)).px(px(16.)).pb(px(16.)).pt(px(4.));
+        let mut col = div().id("preview").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(2.));
         let existing = self.step == Step::Existing;
         let rows: Vec<Option<Draft>> = if existing {
             self.existing.iter().map(|a| Some(Draft { provider: a.provider.clone(), model: a.model.clone(), role: a.role.clone(), ..Draft::default() })).collect()
@@ -1226,28 +1202,22 @@ impl TeamSetup {
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .rounded(px(R_XL - 4.))
-                    .border_1()
-                    .when(d.is_none(), |e| e.border_dashed())
-                    .border_color(if active { t.primary } else { t.border })
-                    .when(d.is_some(), |e| e.bg(t.card))
-                    .px(px(12.))
-                    .py(px(10.))
+                    .rounded(px(R_LG))
+                    .when(active, |e| e.bg(t.muted.opacity(0.6)))
+                    .px(px(10.))
+                    .py(px(8.))
                     .child(div().when(d.is_none(), |e| e.opacity(0.5)).child(kit::avatar(i, 28., false, is_lead, None, cx)))
-                    .child(div().flex().flex_col().flex_1().min_w_0().child(div().truncate().text_size(px(14.)).font_weight(FontWeight::MEDIUM).when(d.as_ref().is_none_or(|x| x.role.is_empty()), |e| e.text_color(t.muted_fg)).child(title)).child(div().truncate().font_family(MONO).text_size(px(11.)).text_color(t.muted_fg).child(sub)))
-                    .when(keyed, |e| e.child(icon("key", 14., t.muted_fg))),
+                    .child(div().flex().flex_col().flex_1().min_w_0().child(div().truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).when(d.as_ref().is_none_or(|x| x.role.is_empty()), |e| e.text_color(t.muted_fg)).child(title)).child(div().truncate().font_family(MONO).text_size(px(11.)).text_color(t.muted_fg).child(sub)))
+                    .when(keyed, |e| e.child(kit::dot_chip("Key", t.success, &t))),
             );
         }
         div()
-            .w(px(340.))
+            .w(px(280.))
             .flex_none()
             .flex()
             .flex_col()
             .min_h_0()
-            .border_l_1()
-            .border_color(t.border)
-            .bg(t.muted.opacity(0.4))
-            .child(div().px(px(24.)).pb(px(12.)).pt(px(20.)).child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(t.muted_fg).child("YOUR TEAM")))
+            .child(div().h(px(28.)).mb(px(20.)).flex().items_center().px(px(10.)).text_size(px(12.)).text_color(t.muted_fg).child("Your team"))
             .child(col)
     }
 }

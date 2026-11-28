@@ -236,7 +236,7 @@ pub fn render(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace
     div()
         .absolute()
         .inset_0()
-        .child(div().id("pal-scrim").absolute().inset_0().bg(t.scrim).on_click(cx.listener(|w, _, window, cx| close(w, window, cx))))
+        .child(div().id("pal-scrim").absolute().inset_0().occlude().bg(t.scrim).on_click(cx.listener(|w, _, window, cx| close(w, window, cx))))
         .child(
             div().absolute().top(relative(0.16)).left_0().right_0().flex().justify_center().child(
                 div()
@@ -340,7 +340,7 @@ pub fn render_model_picker(w: &mut Workspace, window: &mut Window, cx: &mut Cont
     div()
         .absolute()
         .inset_0()
-        .child(div().id("mp-scrim").absolute().inset_0().bg(t.scrim).on_click(cx.listener(|w, _, window, cx| close(w, window, cx))))
+        .child(div().id("mp-scrim").absolute().inset_0().occlude().bg(t.scrim).on_click(cx.listener(|w, _, window, cx| close(w, window, cx))))
         .child(
             div().absolute().top(relative(0.16)).left_0().right_0().flex().justify_center().child(
                 div()

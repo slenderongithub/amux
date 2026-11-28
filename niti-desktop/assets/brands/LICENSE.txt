@@ -1,0 +1,4 @@
+The model makers' marks in this folder come from lobe-icons (@lobehub/icons-static-svg 1.100.0),
+https://github.com/lobehub/lobe-icons, MIT License, Copyright (c) LobeHub.
+The marks themselves are trademarks of their owners; niti uses them only to say whose model a
+file is.

@@ -390,7 +390,7 @@ fn task_sheet(w: &mut Workspace, _window: &mut Window, cx: &mut Context<Workspac
         div()
             .absolute()
             .inset_0()
-            .child(div().id("task-scrim").absolute().inset_0().bg(t.scrim).on_click(cx.listener(|w, _, _, cx| {
+            .child(div().id("task-scrim").absolute().inset_0().occlude().bg(t.scrim).on_click(cx.listener(|w, _, _, cx| {
                 w.tasks_ui.open = None;
                 cx.notify();
             })))

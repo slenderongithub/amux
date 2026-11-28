@@ -18,6 +18,11 @@ use crate::state::reducer::AgentStatus;
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.flush_toasts(window, cx);
+        // Focus outside the workspace (an overlay's input just closed, a page was swapped out):
+        // the workspace takes it back, so Esc, ⇧⇥ and the ⌘ keys keep working without a click.
+        if !self.focus_handle.contains_focused(window, cx) {
+            window.focus(&self.focus_handle, cx);
+        }
         let t = tokens(cx).clone();
         let page = self.page;
         let content: AnyElement = match page {
@@ -210,7 +215,7 @@ impl Workspace {
             .items_center()
             .gap(px(8.))
             .h(px(44.))
-            .pl(px(if self.focus_mode { 84. } else if self.sidebar_collapsed { 24. } else { 12. }))
+            .pl(px(if self.focus_mode { 84. } else if self.sidebar_collapsed { 20. } else { 8. }))
             .pr(px(10.))
             .child(drag_area())
             .child(
@@ -220,6 +225,25 @@ impl Workspace {
                     .items_center()
                     .gap(px(8.))
                     .text_size(px(13.))
+                    // The sidebar's toggle has one place, collapsed or not: first in the top bar.
+                    .when(!self.focus_mode, |d| {
+                        d.child(
+                            div()
+                                .id("collapse")
+                                .size(px(28.))
+                                .mr(px(2.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(R_SM))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(t.sidebar_accent))
+                                .active(|s| s.opacity(0.7))
+                                .child(icon(if self.sidebar_collapsed { "panel-left-open" } else { "panel-left-close" }, 16., t.muted_fg))
+                                .tooltip(kit::tip(if self.sidebar_collapsed { "Expand sidebar  ⌘B" } else { "Collapse sidebar  ⌘B" }))
+                                .on_click(cx.listener(|w, _, _, cx| w.toggle_sidebar(cx))),
+                        )
+                    })
                     .child(div().text_color(t.muted_fg).child(basename(&root)))
                     .child(icon("chevron-right", 12., t.muted_fg.opacity(0.6)))
                     .child(div().font_weight(FontWeight::MEDIUM).child(self.page.title())),
@@ -288,38 +312,23 @@ impl Workspace {
         let t = tokens(cx).clone();
         let collapsed = self.sidebar_collapsed;
         let root = self.s.root.clone();
-        if collapsed {
-            return div()
-                .id("switcher-mini")
-                .group("switcher")
-                .relative()
-                .w_full()
-                .h(px(44.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(R_MD))
-                .cursor_pointer()
-                .hover(|s| s.bg(t.sidebar_accent))
-                .child(div().group_hover("switcher", |s| s.invisible()).child(kit::brand_tile("rail-logo", 26., cx)))
-                .child(div().absolute().inset_0().flex().items_center().justify_center().invisible().group_hover("switcher", |s| s.visible()).child(icon("panel-left-open", 17., t.muted_fg)))
-                .tooltip(kit::tip("Expand sidebar  ⌘B"))
-                .on_click(cx.listener(|w, _, _, cx| w.toggle_sidebar(cx)))
-                .into_any_element();
-        }
         let recents: Vec<_> = prefs(cx).recents.iter().filter(|r| r.root != root).take(6).cloned().collect();
         let me = cx.entity().downgrade();
-        let trigger = div()
+        // Collapsed, the project is its first letter on a tile; the same menu opens from it.
+        let letter = basename(&root).chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+        let tile = div().flex_none().size(px(28.)).rounded(px(8.)).bg(t.muted).border_1().border_color(t.sidebar_border).flex().items_center().justify_center().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.foreground).child(letter);
+        let trigger = if collapsed { div().w_full().flex().justify_center().child(tile) } else { div() }
+            .when(!collapsed, |d| d
             .flex()
             .items_center()
             .gap(px(10.))
             .w_full()
-            .child(kit::brand_tile("rail-logo", 28., cx))
+            .pl(px(4.))
             .child(div().flex().flex_col().flex_1().min_w_0().items_start().child(div().w_full().truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(t.foreground).child(basename(&root))).child(div().w_full().truncate().text_size(px(11.5)).text_color(t.muted_fg).child(format!("{} agents · {}", self.s.order.len(), if self.s.online { "local core" } else { "offline" }))))
-            .child(icon("chevrons-up-down", 14., t.muted_fg));
+            .child(icon("chevrons-up-down", 14., t.muted_fg)));
         let project = {
             let (root2, me2) = (root.clone(), me.clone());
-            Button::new("project-menu").ghost().w_full().h(px(44.)).px(px(6.)).child(trigger).dropdown_menu(move |menu, _, _| {
+            Button::new("project-menu").ghost().w_full().h(px(44.)).px(px(if collapsed { 0. } else { 6. })).child(trigger).dropdown_menu(move |menu, _, _| {
                 let (r1, me3, me4) = (root2.clone(), me2.clone(), me2.clone());
                 let mut m = menu.label(short_path(&root2)).item(PopupMenuItem::new("Reveal in Finder").icon(ic("folder")).on_click(move |_, _, cx| cx.reveal_path(std::path::Path::new(&r1)))).separator().item(PopupMenuItem::new("Open folder…").icon(ic("folder-open")).on_click(move |_, w, cx| {
                     let _ = me3.update(cx, |ws, cx| {
@@ -449,7 +458,7 @@ impl Workspace {
             .pb(px(10.))
             .with_spring("nav-width", spring(motion::RAIL, px(width), cx), |d, w| d.w(w))
             .child(
-                // The traffic lights' row: the window drags from here; the collapse button sits right.
+                // The traffic lights. row: the window drags from here.
                 div()
                     .relative()
                     .flex()
@@ -458,23 +467,6 @@ impl Workspace {
                     .justify_end()
                     .h(px(44.))
                     .child(drag_area())
-                    .when(!collapsed, |d| {
-                        d.child(
-                            div()
-                                .id("collapse")
-                                .relative()
-                                .size(px(28.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(R_SM))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(t.sidebar_accent))
-                                .child(icon("panel-left-close", 16., t.muted_fg))
-                                .tooltip(kit::tip("Collapse sidebar  ⌘B"))
-                                .on_click(cx.listener(|w, _, _, cx| w.toggle_sidebar(cx))),
-                        )
-                    }),
             )
             .child(div().mb(px(8.)).child(self.switcher(cx)))
             .child(search)
@@ -655,7 +647,7 @@ impl Workspace {
 
     fn scrim(&self, id: &'static str, cx: &mut Context<Self>, on_click: impl Fn(&mut Workspace, &mut Context<Workspace>) + 'static) -> Stateful<Div> {
         let t = tokens(cx);
-        div().id(id).absolute().inset_0().bg(t.scrim).on_click(cx.listener(move |w, _, _, cx| {
+        div().id(id).absolute().inset_0().occlude().bg(t.scrim).on_click(cx.listener(move |w, _, _, cx| {
             on_click(w, cx);
             cx.notify();
         }))
@@ -804,7 +796,7 @@ impl Workspace {
         let Some(e) = &self.core_exit else { return div() };
         let log = if e.log_tail.is_empty() { "(empty)".to_string() } else { e.log_tail.clone() };
         let code = e.code.map(|c| format!(" with code {c}")).unwrap_or_default();
-        div().absolute().inset_0().bg(t.scrim).flex().items_center().justify_center().child(
+        div().absolute().inset_0().occlude().bg(t.scrim).flex().items_center().justify_center().child(
             self.dialog_frame("core-exit", 672., cx)
                 .child(div().flex().flex_col().gap(px(6.)).child(div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).child("niti-core stopped")).child(div().text_size(px(14.)).text_color(t.muted_fg).child(format!("The engine exited{code}. Running agents stopped with it. The end of .niti/core.log:"))))
                 .child(div().id("exit-log").h(px(224.)).overflow_y_scroll().rounded(px(R_LG - 2.)).border_1().border_color(t.border).bg(t.muted.opacity(0.4)).p(px(12.)).font_family(MONO).text_size(px(11.)).line_height(relative(1.6)).text_color(t.muted_fg).child(log))

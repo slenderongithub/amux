@@ -628,7 +628,7 @@ impl SettingsView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(div().id("key-scrim").absolute().inset_0().bg(t.scrim).on_click(cx.listener(|v, _, _, cx| {
+                .child(div().id("key-scrim").absolute().inset_0().occlude().bg(t.scrim).on_click(cx.listener(|v, _, _, cx| {
                     v.editing = None;
                     cx.notify();
                 })))
