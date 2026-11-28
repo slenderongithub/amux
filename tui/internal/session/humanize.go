@@ -2,8 +2,11 @@ package session
 
 import (
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/niti/tui/internal/api"
 )
 
 // The server publishes tool telemetry as machine text — `read_file {"path":"a.html"}` for a call,
@@ -20,6 +23,7 @@ var (
 	reCmd  = reStr("command")
 	reQ    = reStr("(?:query|pattern|symbol)")
 	reKey  = reStr("key")
+	reURL  = reStr("url")
 	// An error that reads like a rejected credential; its line then points at /api.
 	reKeyError = regexp.MustCompile(`(?i)api[ _-]?key|\b(401|403)\b|unauthori[sz]ed|forbidden|invalid (x-api-key|credential|token)|authentication|no API key`)
 	reTask     = regexp.MustCompile(`^(starting|queued) (\S+?)(?: → (\S+))?: (.*)$`)
@@ -29,6 +33,7 @@ var toolVerbs = map[string]string{
 	"read_file": "Read", "write_file": "Write", "edit": "Edit", "list_dir": "List", "list_files": "List",
 	"glob": "Find", "grep": "Search", "search": "Search", "shell": "Run", "bash": "Run",
 	"remember": "Remember", "recall": "Recall", "todo": "Plan", "hover": "Inspect", "diagnostics": "Check",
+	"web_fetch": "Fetch", "web_search": "Search the web", "lookup": "Look up",
 }
 
 // humanize returns the transcript line for an event, or "" to drop it.
@@ -77,6 +82,36 @@ func humanize(kind, payload string) string {
 	return "  " + payload
 }
 
+// checkLines renders an acceptance-check result: a summary line, then one line per failing check
+// (✖ must fix, ⚠ worth fixing) with the first line of what to do.
+func checkLines(checks []api.AcceptCheck) []string {
+	passed := 0
+	for _, c := range checks {
+		if c.Ok {
+			passed++
+		}
+	}
+	if passed == len(checks) {
+		return []string{fmt.Sprintf("▸ niti checked the work — all %d checks pass", len(checks))}
+	}
+	out := []string{fmt.Sprintf("⚠ niti checked the work — not done yet (%d/%d pass)", passed, len(checks))}
+	for _, c := range checks {
+		if c.Ok {
+			continue
+		}
+		mark := "⚠"
+		if c.Grade == "must" {
+			mark = "✖"
+		}
+		detail, _, _ := strings.Cut(c.Detail, "\n")
+		if detail == "" {
+			detail = c.Name
+		}
+		out = append(out, "  "+mark+" "+detail)
+	}
+	return out
+}
+
 func describeCall(name, args string) string {
 	verb, ok := toolVerbs[name]
 	if !ok {
@@ -94,7 +129,7 @@ func describeCall(name, args string) string {
 			return verb + " " + truncate(strings.TrimSpace(in.Command+" "+strings.Join(in.Args, " ")), 70)
 		}
 	}
-	for _, re := range []*regexp.Regexp{rePath, reCmd, reQ, reKey} {
+	for _, re := range []*regexp.Regexp{rePath, reCmd, reQ, reURL, reKey} {
 		if m := re.FindStringSubmatch(args); m != nil {
 			return verb + " " + m[1]
 		}

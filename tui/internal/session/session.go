@@ -111,6 +111,7 @@ type Model struct {
 	autoCompact, thinkingMode bool            // mirrors the core's live settings; toggled from the Config tab
 	verbose                   bool            // list every tool call separately instead of collapsing runs
 	ticking                   bool            // a spinner tick is scheduled
+	countdownTicking          bool            // the approval countdown's one-second tick is scheduled
 	client                    *api.Client
 	events                    <-chan api.Event
 	cancel                    context.CancelFunc
@@ -256,6 +257,13 @@ func (m Model) Init() tea.Cmd {
 // subcommand names. Unknown names leave the session untouched.
 // WithVerbose starts the session with tool-call collapsing off (`niti --verbose`); it is the same
 // switch as the Config tab's "Collapse tool calls" row.
+// WithWhatsNew opens the session on what changed since the last version this user ran
+// (whatsnew.Check); esc closes it like any command's output.
+func (m Model) WithWhatsNew(text string) Model {
+	m.show("What's new", text)
+	return m
+}
+
 func (m Model) WithVerbose(on bool) Model {
 	m.verbose = on
 	for _, st := range m.agents {
@@ -445,7 +453,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case eventMsg:
 		m.apply(api.Event(msg))
-		return m, tea.Batch(waitFor(m.events), m.glowCmd()) // keep listening
+		return m, tea.Batch(waitFor(m.events), m.glowCmd(), m.countdownCmd()) // keep listening
 	case eventsMsg:
 		before := m.transcriptLen()
 		for _, e := range msg {
@@ -473,12 +481,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.ticking = true
 			cmds = append(cmds, tick())
 		}
-		cmds = append(cmds, m.glowCmd())
+		cmds = append(cmds, m.glowCmd(), m.countdownCmd())
 		return m, tea.Batch(cmds...)
 	case glowTickMsg:
 		m.glowTicking = false
 		m.glowPhase++
 		return m, m.glowCmd()
+	case countdownTickMsg:
+		m.countdownTicking = false
+		return m, m.countdownCmd()
 	case tickMsg:
 		if m.ticking = m.anyRunning() && !m.prefs["reduceMotion"]; m.ticking {
 			return m, tick()
@@ -1040,6 +1051,15 @@ func (m *Model) applyAgentEvent(ae api.AgentEvent) {
 		return
 	}
 	if ae.Payload == "" {
+		return
+	}
+	// niti's acceptance checks on a local agent's work: the verdict, then each failing check with
+	// what to fix (the desktop app's checklist card).
+	if ae.Protocol == "checks" && len(ae.Checks) > 0 {
+		for _, l := range checkLines(ae.Checks) {
+			st.push(l)
+		}
+		st.activity = truncate(strings.TrimLeft(checkLines(ae.Checks)[0], "▸⚠ "), 46)
 		return
 	}
 	line := humanize(ae.Type, ae.Payload)

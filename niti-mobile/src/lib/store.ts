@@ -2,8 +2,8 @@ import { AppState } from "react-native";
 import Constants from "expo-constants";
 import * as Device from "expo-device";
 import { create } from "zustand";
-import { applyEvents, emptyState, fromSession, type SessionState } from "../../../niti-app/src/renderer/src/lib/reducer";
-import type { ServerEvent, SessionInfo } from "../../../niti-app/src/renderer/src/lib/types";
+import { applyEvents, emptyState, fromSession, type SessionState } from "@/shared/reducer";
+import type { ServerEvent, SessionInfo } from "@/shared/types";
 import { RemoteClient, type RemoteSnapshot, type Session } from "./remote";
 import { keychain } from "./secure";
 

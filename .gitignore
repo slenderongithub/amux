@@ -21,3 +21,5 @@ node_modules/
 /base.json
 .serena/
 __pycache__/
+# llama-server for a checkout's engine (bun scripts/llama.ts)
+/resources/*/llama/

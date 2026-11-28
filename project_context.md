@@ -14,7 +14,7 @@ details; the top-level `README.md` is the user-facing GitHub page.
 | `README.md` | The GitHub page: what niti is, install, use. User-facing; not a design doc. |
 | **`project_context.md`** (this) | The whole repo: architecture, engine, API, data, remote control, testing, history. |
 | `tui/README.md` | The CLI: the `niti` terminal app, `niti-core`, the web dashboard. |
-| `niti-app/README.md` | The desktop app (Electron). |
+| `niti-desktop/README.md` | The desktop app, native Rust on GPUI. |
 | `niti-mobile/README.md` | The iPhone app (Expo). |
 | `niti-relay/README.md` | The relay between a Mac and a phone. |
 | `CLAUDE.md` | The rules for changing any of it. |
@@ -26,7 +26,7 @@ details; the top-level `README.md` is the user-facing GitHub page.
 | Product | Lives in | What it is |
 |---|---|---|
 | **CLI** (the main product) | `src/` (engine), `tui/` (Go TUI), `web/` (dashboard), `scripts/`, `bin/` | `niti`, a Go + Bubbletea terminal app, spawns `niti-core`, the Bun/TypeScript engine, and drives it over local HTTP + SSE. `niti-core` also runs headless for scripts and CI, and serves the web dashboard. |
-| **Desktop app** | `niti-app/` | The same product as a native Electron + React window over the same engine (it bundles `niti-core`). Same config, keys and sessions as the CLI. |
+| **Desktop app** | `niti-desktop/` | The same product as a native window over the same engine, in Rust on GPUI with its own design language. Same config, keys and sessions as the CLI. It replaced the Electron + React app (`niti-app/`) in November 2026. |
 | **Relay** | `niti-relay/` | A Cloudflare Worker + Durable Object (or Bun, self-hosted): devices register under an email (only a name), forwards end-to-end encrypted frames between a Mac's core and a phone, sends pushes. Never sees content. |
 | **Mobile app** | `niti-mobile/` | An Expo iPhone app: a remote control for a core running on a Mac. Watch, steer, approve, pause, merge. All work still runs on the Mac. |
 
@@ -34,17 +34,18 @@ The CLI and the desktop app are **one product in two packagings**; the relay and
 **companions** that control it remotely. Shared code is imported, never copied:
 
 ```
-src/  (niti-core: the engine)  ◀── bundled by niti-app/scripts/bundle-core.ts
+src/  (niti-core: the engine)  ◀── run by niti-desktop/ as `niti-core serve`
 src/remote/protocol.ts         ◀── imported by niti-relay/ and niti-mobile/
-niti-app/src/renderer/src/lib/ (reducer, types, humanize, identity, diff, format)
-                               ◀── imported by niti-mobile/
-niti-app/src/renderer/src/assets/avatars/  ◀── loaded by niti-mobile/
 ```
+
+The phone keeps its own copy of the session reducer and its helpers (`niti-mobile/src/shared/`) and
+the avatars (`niti-mobile/assets/avatars/`), which it imported from the Electron app until that app was
+retired; `niti-desktop/src/state/` is the Rust port of the same reducer.
 
 ## Architecture
 
 ```
-  niti (Go TUI)     web dashboard     niti-app (Electron)        iPhone (niti-mobile)
+  niti (Go TUI)     web dashboard     niti-desktop               iPhone (niti-mobile)
         │                 │                  │                           │
         └──────── HTTP + SSE, bearer token, 127.0.0.1 ────────┐          │ wss, E2E encrypted
                                                               ▼          ▼
@@ -77,6 +78,86 @@ in one disappears from the others (the core answers by id; a second answer gets 
    context compaction near the ceiling (`agent/context.ts`), a todo list (`agent/todo.ts`),
    per-model-family steering (`agent/steering.ts`), a PageRank repo map in the system prompt
    (`agent/repomap.ts`), and forks (`spawn_fork`, same tools and permissions, depth-capped).
+   A reply that is nothing but one call with broken JSON (a file's quotes unescaped, its lines as
+   real newlines, as small models write HTML) is read by `lenientCall`, splitting on the tool's own
+   parameter names. A refused turn's text rides on its `rejected_turn` event (`body`, 40 lines) for
+   the logs; clients show only the note.
+   Malformed calls are answered, never run blind (`agent/toolcalls.ts`): arguments are repaired when
+   they are nearly JSON and otherwise refused with the parse error; a missing or mistyped required
+   argument is named; a tool that doesn't exist gets the nearest real one.
+   **Profiles** (`agent/profile.ts`): how the harness talks to a model. `standard` (cloud) is the
+   above unchanged. `local` (provider `local`, `ollama`, `lmstudio`, or `profile: local` on the agent)
+   is for 4–30B models on a laptop: a short `LOCAL_GUIDANCE` instead of `TOOL_GUIDANCE` (one call at a
+   time, no batching or forks), project instructions capped at 6k characters with a pointer to the
+   file, a 12-file map, no `list_dir`/`repo_map`/`hover`/`spawn_fork` and only named MCP tools,
+   warning at 65% and compacting at 75% of the real window, 16k-character results, a repeat guard
+   (the same call 3× is nudged, 5× ends the run), tool calls written as text (`<tool_call>`,
+   `<function=…>`, `<function>{…}</function>`, or a JSON call on its own line after a sentence) run as
+   real ones, and the planner, replanner, integrate and goal judge get JSON (grammar-constrained on
+   llama.cpp, sampled at 0.2 everywhere). A local task runs the **action protocol**
+   (`actionProtocol`, `Agent.localTurn`): every turn is one tool call and `finish({summary})` is the
+   only way to end the task. Protocol turns don't stream their text (a call written as text would
+   show in the chat as raw JSON); the call shows when it runs. A model its check found to call tools
+   only when made to is forced from the first turn (llama.cpp `tool_choice: "required"`; on MLX the reply is started with its call
+   opener, `probe.prefill`). For any other model, a reply without a call is handled in order:
+   - a fenced file labelled with its name is saved through `write_file` (`salvageFiles`);
+   - a bare "done" becomes `finish`;
+   - anything else is asked again with the call forced.
+   A turn that still isn't an action (or a `finish` before any work, or a second checklist instead of
+   work) is refused: a stub replaces it in the history, the chat never shows it, and three in a row
+   fail the task. Nothing of a refused reply stays in the history, not even a placeholder (models
+   copied it back). Silence after real work counts as `finish`, and so does "I'm done" (also after
+   a call opener the model abandoned). A local agent's shell gives a server command (`startsServer`:
+   npm start, node server.js, python -m http.server…) 15 s and then stops it, saying niti checks
+   servers at `finish`. A local agent's shell call with shell syntax as arguments (`&&`, `|`, `>`,
+   `$(…)`; `;` after find -exec excepted) is refused with how to do it: those reached the program
+   literally and made directories named `&&`. So is a shell assignment as the program
+   (`PORT=3999 node server.js`), and reading `.niti` (niti's own folder). Local tasks get 60 turns by default (`Profile.maxTurns`; cloud 30). Thinking is on for a task's first turn
+   and right after a refusal only. A chat-only model (`probe.verdict`) runs without the protocol.
+   A local lead plans in stages (`makeLocalPlan`), with plain-line asks recorded and sampled at 0.2:
+   - it says what the message is in one line (`work`, `question: …`, `chat: …`; `parseRoute`);
+   - it writes one line per ready teammate, `<id>: <task naming its files>` (`parsePlanLines`);
+   - niti builds the graph: the parts in parallel, each carrying the whole request and a
+     `Teammates' files:` line naming the files the others' lines name, then an integration task on
+     the lead that checks the seams (linked files, routes, run steps). A local agent's write to a
+     teammate's file is refused (`teammateFile`; a file named without a folder covers copies of it
+     elsewhere, like `public/index.html`), and so is removing or moving one through the shell; the
+     integration task may touch anything. The lines prompt puts a website's pages in the root. When the
+     request asks for deployment and no line has it, the README and start script go with the
+     server's line (else the lead's).
+   If the lines don't come, `rolePlan` splits the goal by role (UI, server and deployment, tests,
+   docs) from the goal's own words. A cloud lead's failed plan falls back to the same split. The
+   lead plans unless its model couldn't split work in its check and a teammate's could. Chat-only
+   teammates are offered to the planner as "answers and reviews only", and a file-changing task
+   given to one moves to the best-fitting ready teammate (`keepOffChatOnly`).
+   **Acceptance checks** (`agent/accept.ts`) replace a local model's word that it's done. When a
+   local task that wrote files calls `finish` (and always for the integration task), niti reads
+   what was written and runs it:
+   - pages: linked files exist, no placeholder copy, the business named in the request appears,
+     some styling; then a palette of its own, its own fonts, enough CSS, and for a polished or
+     responsive request media queries, a viewport and hover states; title, `lang`, one `<h1>`;
+   - the server: started in the sandbox (network off, localhost on) with `PORT`, it must answer
+     within 10 s, serve the site's `index.html` at `/` and answer the routes the task names;
+   - the seams: the page's `fetch` paths against the server's routes;
+   - when deployment was asked for: run steps in the README.
+   A split task's server and deploy checks follow its own part (`ownPart`); the look and the name
+   follow the whole request. Failures go back as the next turn, naming file and fix, three times.
+   After that, a must failure leaves the task `unverified`, and quality failures are shown with the
+   finished task. Each run of the checks is published as `protocol: "checks"` with the list. A local
+   agent that has written files and then goes 8 turns without changing one (verifying by hand, as a
+   real 9B model did for 50 turns) gets the checks run for it: passing, the task is done; failing,
+   the failures are its next turn. The same applies when it runs out of turns or a stall or repeat
+   guard would stop it.
+   **Briefs** (`agent/briefs.ts`): a local task's first message carries the quality briefs its own
+   part calls for. They are `web-page` (palette as variables, a Google Fonts pair, hero, spacing
+   scale, responsive grid, hover and focus states, real copy), `server-api` (built-in modules,
+   `PORT`, serve the site and `/api/` JSON, a start script), `deploy` (package.json, README run and
+   deploy steps), `tests` and `cli`. Each pairs with the checks above. A project replaces one with
+   `.niti/skills/<name>/SKILL.md`. An
+   engine that dies
+   under a request (the MLX server's generation thread) is restarted and the request retried once;
+   the MLX server's errors go to `mlx-server.log`, and agents batch on it only when two contexts fit.
+   `/model` rebuilds the prompt for the new model's profile.
 4. **Interrupting one agent.** Each agent has its own abort controller and step counter on top of the
    run's: `Engine.interruptAgent` stops the agent that owns an in-progress task mid-call, denies its
    pending approvals, and it carries on from your message. Cancel stops the whole run.
@@ -84,9 +165,16 @@ in one disappears from the others (the core answers by id; a second answer gets 
    exclusion; failed for good after 3 attempts.
 6. **Safety.** Writes and shell go through `approval.ts` (session grant → agent `permissions:` →
    project `permissions:` → ask; most specific pattern wins). Destructive shell patterns always ask,
-   even under `--auto`. Paths are jailed (`safePath`); shell spawns with array args; `sandbox.ts` puts
+   even under `--auto`. A request nobody answers is refused on its own after `approvalTimeout`
+   seconds (default 300, `0` waits forever); `approval_request` carries each one's `expiresAt` and
+   every client counts down to it. Paths are jailed (`safePath`); shell spawns with array args; `sandbox.ts` puts
    shell commands in an OS sandbox (Seatbelt on macOS, bubblewrap on Linux): writes confined to the
-   project, credential stores unreadable. `trust/` asks once per folder before reading its config,
+   project, credential stores unreadable; for a local-profile agent also no network but localhost,
+   unless a person approved that command (`shellNetwork`; `OFFLINE_NOTE` tells the model why).
+   Always asked, even under `--auto`: any recursive `rm`, `sudo`/`doas`/`su`, any `git push`,
+   `kill`/`pkill`/`killall`, `chmod|chown -R`, installing a named package (npm/pnpm/yarn/bun add,
+   pip/uv/poetry/pipx, brew, cargo, go install, gem, composer, npx/bunx), and writes to `.niti/`,
+   `.git/`, `.claude/`, `.cursor/`, `.mcp.json` or `.vscode/{mcp,settings,tasks}.json`. `trust/` asks once per folder before reading its config,
    recorded globally (never a repo marker a repo could commit) with a snapshot of `agents.yaml`.
    `store/audit-log.ts` keeps a hash-chained log of tool calls and approvals (`niti-core audit verify`).
    `secrets.ts` names credential files: an agent reads one only when you approve that exact call, and
@@ -110,25 +198,81 @@ in one disappears from the others (the core answers by id; a second answer gets 
     reboot or a dead watchdog: if it is still off, it asks for admin once and turns it back on.
 12. **LSP and MCP** side by side in the tool list; a missing server is a message, never a crash.
     `watch.ts` reports edits made outside niti.
+    **The web** (`tools/web.ts`, `web` in `allowedTools` grants all three): `web_fetch` reads a page
+    as markdown (main content only, 3 MB and 12k characters by default, public addresses only:
+    names are resolved and private, loopback and link-local answers refused on every redirect hop);
+    `lookup` answers from npm, PyPI, crates.io, the Go proxy, GitHub (repo, `owner/repo#n`, a file),
+    Stack Overflow and Wikipedia with no key; `web_search` (Tavily, basic depth, one credit) is offered
+    only once a key is saved under `tavily` (`POST /websearch`, `niti-core auth login tavily`, or
+    `TAVILY_API_KEY`). The free plan is 1,000 credits a month with no card, so it can't bill; past
+    that, searches fail until the month resets. Every web call asks, even under `--auto` (the auto
+    layer is skipped for them); a session or agent grant, or a `permissions:` rule, can allow them.
+13. **Local models** (`local/*`, provider `local`). niti downloads GGUF models from the Hugging Face
+    Hub and runs them itself with llama.cpp's `llama-server`, bundled beside `niti-core` (no Ollama or
+    LM Studio). `catalog.ts` reads the Hub live (one list request with `expand[]=gguf` carries
+    parameters, architecture, context and chat template; cached 15 min); a model can call tools when
+    its chat template renders `tools`. `fit.ts` says Runs well / Tight / Won't fit from the Mac's
+    memory and the GPU working-set cap (about ⅔ of memory up to 36 GB, ¾ above), and `bestQuant` picks
+    the download (Q4_K_M unless there's room to step up or a need to step down). `downloads.ts`
+    resumes with Range requests, verifies each file's sha256, and writes the manifest last, so only
+    whole models count as installed; it also saves the authors' `generation_config.json` sampling.
+    `runtime.ts` starts one server per model on first use (127.0.0.1, a free port, a random `--api-key` only this core knows, `--jinja`,
+    `--reasoning-format deepseek`, f16 KV cache because a quantized one hurts tool calls), one
+    full-context slot per agent using it (`-np N --no-kv-unified`) so each agent's prompt prefix stays
+    cached, learns the real per-slot context from `/props`, and unloads after 15 idle minutes or when
+    the core exits. **Memory:** a model loads only beside models it fits with (`admit`, by `fit.ts`
+    need against the GPU budget). Models that don't fit together take turns: ones idle for the swap
+    grace (30 s, `NITI_LOCAL_SWAP_GRACE_MS`) give way at once, busy ones are waited for (state
+    `waiting`, `waitingFor`). The swap is a `model_swap` note in the waiting agents' transcripts, and
+    the unloaded model is `stopped` with `reason: "swap"`. Admission runs one model at a time.
+    `teamFit` / `POST /local/team-fit` says whether a team's models fit together. `NITI_GPU_BUDGET`
+    fakes a smaller Mac in tests. `provider.ts` sends the model's sampling (never greedy), the agent's `id_slot`,
+    the thinking switch and an 8k output cap on every request. The model id is `<repo>:<quant>`.
+    **MLX** (`mlx.ts`, Apple Silicon): models published in MLX format (safetensors) run on Apple's
+    `mlx_lm.server` instead. Its engine is Python, so it isn't bundled: the first MLX model fetches a
+    standalone CPython (python-build-standalone, pinned by URL and sha256) and installs mlx-lm with
+    `pip --require-hashes` against `mlx-lock.ts` (34 packages, every Apple Silicon wheel's sha256;
+    regenerate with `bun scripts/mlx-lock.ts`) into `<models>/.engines/mlx-<version>/`: about 140 MB
+    down, 520 MB on disk, once per Mac. It runs under niti's wrapper (`WRAPPER`), which requires the
+    per-launch key (passed in the environment) on everything but `/health` and pins the started
+    model, since the stock server loads any model a request names. MLX ids are `<repo>:mlx`;
+    requests send `model: "default_model"` and ask for stream usage; the server batches agents and
+    caches prefixes itself. The catalogue lists both formats (MLX only where it runs), one upload
+    per model family in Recommended.
+    **The model check** (`probe.ts`): before a local model's first agent request (and with
+    `niti-core models check <id>`, `POST /local/models/check`), niti tests it once: whether it calls
+    tools through the API (`native`), only when forced (llama.cpp `tool_choice: "required"`, or on MLX
+    a reply started in its own call shape, `prefill`), only as text niti reads (`text`), or not at all;
+    whether it can split work one line per teammate (`planMode`); which template tokens it leaks
+    (`stops`, sent as stop sequences from then on). A started reply is put back together by
+    `joinPrefill`: the MLX server answers it afresh for some templates (the whole call again), so
+    whichever of `opener + reply` or the reply alone reads as a call is kept. The verdict (`ready`, `partial`, `chat-only`) and
+    the notes are on the manifest's `probe`; `models doctor` prints them with the engines' recent
+    errors. Local requests always stop at template tokens and strip any that slip through.
+    **Found on this Mac** (`discover.ts`): models in LM Studio's folders and the Hugging Face cache
+    (MLX folders, and GGUF files whose own header gives architecture, context and chat template).
+    Adding one writes a manifest with its `path`; the files stay where they are, are never copied,
+    and removing it from niti only drops the manifest.
 
 **Where things are**
 
 | Path | Responsibility |
 |---|---|
-| `cli.ts` | `niti-core`: one-shot runs, `serve`, `--web`, `init`, `resume`, `auth`, `login copilot`, `audit verify`, `trust` |
+| `cli.ts` | `niti-core`: one-shot runs, `serve`, `--web`, `init`, `resume`, `auth` (incl. `tavily`), `models` (local: recommended, search, get, list, rm), `login copilot`, `audit verify`, `trust` |
 | `engine.ts` | Wires agents, orchestrator, messaging, approvals, usage, locks, store, watcher, goal and remote into one `EventHub`: `submit`, `resume`, `cancel`, `interruptAgent`, `switchModel`, `rewind` |
 | `config/config.ts` | `.niti/agents.yaml`: agents, permissions, LSP, MCP, options (`loadOptions`); `saveAgents` rewrites only `agents:` |
 | `agent/*` | The agent loop and its parts (above) |
 | `orchestrator/*` | Planner, scheduler, runner, the task queue, file and shell locks, worktrees |
 | `messaging/message-bus.ts` | Agent ↔ agent messages |
 | `providers/*` | Model clients, the catalog, pricing |
-| `tools/*` | `read_file`, `write_file`, `edit`, `shell`, `grep`, `glob`, `list_dir`, LSP tools; output condensing |
+| `tools/*` | `read_file`, `write_file`, `edit`, `shell`, `grep`, `glob`, `list_dir`, LSP tools; output condensing; the web tools (`web.ts`) |
 | `approval.ts`, `permissions.ts`, `sandbox.ts`, `secrets.ts`, `trust/` | The safety layer |
 | `store/*` | SQLite sessions, checkpoints, the audit log; `.niti/.gitignore` |
 | `goal.ts`, `awake.ts` | `/goal` and `/awake` |
 | `commands/registry.ts` | Slash commands, shared by every front end; project commands from `.niti/commands/*.md` |
 | `server/*` | The HTTP + SSE API (`server.ts`), the event hub with replay (`events.ts`), the headless core and its handshake line (`main.ts`) |
 | `remote/*` | Remote control: the wire protocol, this Mac's identity, the bridge to the relay |
+| `local/*` | Local models (`scripts/llama.ts` fetches the pinned, checksum-verified `llama-server` both packagings ship: `bin/llama/` in the macOS npm packages, `Contents/Resources/llama` in the app): the Hub catalogue, fit, downloads, the installed store, the `llama-server` runtime, the `local` provider, `/local/*` routes |
 | `graph/filegraph.ts` | The project's import graph; its `IGNORE` set also bounds the project map every agent sees |
 
 ## Data on disk
@@ -136,7 +280,9 @@ in one disappears from the others (the core answers by id; a second answer gets 
 ```
 <project>/.niti/
   agents.yaml        the team and options (below); meant to be committed
-  niti.db            sessions, messages, parts, checkpoints, audit log (SQLite, WAL)
+  niti.db            sessions (task, fork, ask, respond, and "plan": every JSON ask of the lead —
+                     plan, replan, integrate, judge — with its raw reply), messages, parts,
+                     checkpoints, audit log (SQLite, WAL)
   session.json       the task board
   goal.json          the current /goal (atomic writes)
   worktrees/         per-run git worktrees
@@ -150,6 +296,14 @@ in one disappears from the others (the core answers by id; a second answer gets 
   auth.json          provider keys (0600; the OS keychain when available)
   remote.json        this Mac's remote identity: signing key, account, allowed phones (0600)
   trusted.json       folders you've trusted, with a snapshot of each agents.yaml
+  version.json       the last niti version the TUI ran, so an update can say what's new
+~/Library/Application Support/niti/models/      (NITI_LOCAL_MODELS_DIR; ~/.local/share/niti/models elsewhere)
+  <owner>__<repo>/   a downloaded model's .gguf files, or an MLX repo's files (.part while
+                     downloading), and one manifest.<quant>.json per installed quant; an added
+                     model's manifest points at its files elsewhere (`path`)
+  .engines/mlx-<v>/  the MLX engine: Python, mlx-lm and niti's server wrapper
+  runtime.pids       servers this core started, so the next one can stop orphans
+  llama-server.log   the local runtime's log
 ```
 
 `.niti/agents.yaml`:
@@ -164,12 +318,14 @@ agents:
     lead: boolean           # plans goals into tasks
     allowedTools, autoApprove: string[]
     baseURL: string         # custom OpenAI-compatible endpoint
+    profile: local|standard # how the harness talks to it; default from the provider
     permissions: {tool: {pattern: allow|ask|deny}}
 permissions: {tool: {pattern: allow|ask|deny}}   # project default
 lsp: {name: {command, args?, extensions}}
 mcpServers: [{name, command, args?}]
 # options, all optional
 theme · auto · watch · instructions: [files] · maxTurns · maxAgents · worktree · verify: [cmds]|false
+approvalTimeout: seconds   # unanswered approvals are refused after it; 0 = never; default 300
 autoCompact · thinkingMode · lightMode · reduceMotion · showTurnDuration · openAgentsView
 projectInstructions · repoMap · sandbox · remote   # remote: false keeps this project off phones
 ```
@@ -188,14 +344,23 @@ Local only (127.0.0.1), a fresh bearer token per launch, handed over in the core
   `GET /worktree`, `GET /worktree/hunks`, `POST /worktree/merge|discard`, `GET /checkpoints`.
 - **Setup**: `GET /providers`, `GET /models`, `GET/POST/DELETE /auth`, `POST /auto`,
   `POST /settings`, `POST /theme`, `GET /stats`, `GET /sessions`, `POST /complete`, `POST /embed`.
+- **Web search**: `GET /websearch` (`{configured, saved}`), `POST /websearch {key}` (tested with one
+  search, then saved; the key never comes back out), `DELETE /websearch`.
+- **Local models** (never on the phone bridge): `GET /local/device`, `GET /local/catalog?tab=recommended|all&q&sort&tools&fits&size`,
+  `GET /local/catalog/model?repo=`, `GET /local/models` (installed + active downloads),
+  `DELETE /local/models?id=`, `POST /local/download {repo, quant}`, `POST /local/download/cancel {id}`,
+  `POST /local/unload {model}`, `GET /local/discover` (found on this Mac), `POST /local/import {id}`,
+  `POST|DELETE /local/engine/mlx` (install ahead of time, remove), `POST /local/models/check {id}`
+  (run the model check again), `POST /local/team-fit {models: [id per agent]}`. `/local/catalog` also takes
+  `format=gguf|mlx|any`; `/local/device` reports the MLX engine. `GET /models?provider=local` lists installed model ids.
 
 Events (`server/events.ts`, kind): `agent_event`, `agent_message`, `orchestration`, `approval_request`,
 `usage`, `turn_summary`, `lock`, `session`, `session_reset`, `goal`, `awake`, `remote`, `theme`,
-`resync`. The Go TUI decodes all of them into one flat struct, so a field name shared with another
+`local_download` (progress live-only, the end replayed), `local_runtime`, `resync`. The Go TUI decodes all of them into one flat struct, so a field name shared with another
 event must keep that event's type: nest new data rather than adding top-level fields.
 
 Slash commands (`commands/registry.ts`): `/goal /cancel /awake /remote /auto /manual /rewind /branch
-/model /agents /tasks /status /cost /sessions /skills /mcp /lsp /permissions /debate /export /resume
+/model /agents /tasks /status /cost /sessions /skills /models /mcp /lsp /permissions /debate /export /resume
 /clear /init /help`, plus each client's own (`/theme`, `/quit`…) and project commands.
 
 ## Remote control (`src/remote/`, `niti-relay/`, `niti-mobile/`)
@@ -231,16 +396,52 @@ Slash commands (`commands/registry.ts`): `/goal /cancel /awake /remote /auto /ma
 
 Everything runs against the repo's scripted model (`scripts/e2e/fakellm.ts`): no network, no cost.
 Test cores never touch your real files: every harness sets the isolation env (`NITI_AUTH_FILE`,
-`NITI_TRUST_FILE`, `NITI_REMOTE_FILE`…) in `scripts/e2e/*` and `niti-app/scripts/fixture.ts`.
+`NITI_TRUST_FILE`, `NITI_REMOTE_FILE`, `NITI_LOCAL_MODELS_DIR`…) in `scripts/e2e/*` and
+`niti-desktop/scripts/fixture.ts` (the desktop app also takes `NITI_DESKTOP_PREFS` so a check never
+edits your recents). Local models are tested without a model or a GPU:
+`scripts/e2e/fakellama.ts` stands in for `llama-server` (`NITI_LLAMA_SERVER`), `fakemlx.ts` for the
+MLX engine (`NITI_MLX_SERVER`), the Hub is a fixture (`NITI_HF_URL`, or an injected fetch), and
+`NITI_DISCOVER_DIRS` replaces the folders "Found on this Mac" scans (empty in every harness).
+
+**The fake zoo** (`scripts/e2e/fakezoo.ts`): local models that each fail the way a real one did. A
+fake engine started for `zoo/<persona>-GGUF` or `zoo/<persona>-MLX-4bit` answers as that persona.
+The personas:
+- `native`: calls tools through the API (the good case);
+- `jsonline`: writes the call as a JSON line after a sentence;
+- `qwen3xml`: writes calls in Qwen3-Coder's XML;
+- `fence`: pastes labelled files into its reply;
+- `prosefirst`: opens each task with a plan in prose;
+- `empty`: goes silent instead of calling finish;
+- `leaker`: leaks template tokens;
+- `thinker`: puts its thinking in front of what it says;
+- `badplanner`: can't route or split work;
+- `todo`: rewrites its checklist instead of working;
+- `lazy`: ships Arial first and fixes it when the checks say so;
+- `chatty`: never calls a tool, even forced;
+- `needsforce`: describes the call in prose unless the engine makes it call (Qwen2.5-Coder on MLX);
+- `badjson`: writes calls as JSON with a file's quotes unescaped and real newlines;
+- `overreach`: writes every file of the request, its teammates' too;
+- `wanderer`: explores with shell syntax as arguments, then deletes its teammate's page.
+The fake MLX engine, like the real one, answers a started reply afresh instead of continuing it.
+Forced turns behave as on the real engines. `scripts/e2e/local-matrix.ts` runs a real core on the
+coffee-shop goal with a two-agent team of them. It checks:
+- a plan with work for every teammate that can build, before work starts;
+- every task done and the project passing the acceptance checks, or an all-chat-only team told so;
+- no prose, tokens or thinking in the chat;
+- chat-only models get no task;
+- never two models loaded that don't fit together (`NITI_GPU_BUDGET`, 10 GB).
+By default each persona leads once and works once per engine (in `run.sh`). `--full` runs every
+lead × worker on both engines (450 runs, about 4 minutes); `--only=<lead>,<worker>` runs one pair.
 
 | What | Command |
 |---|---|
 | Engine and dashboard unit tests | `bun test ./src ./web` · `bun run typecheck` |
-| The whole CLI, end to end (core API, remote path, CLI, TUI, a real terminal, relay) | `zsh scripts/e2e/run.sh` |
-| Desktop app (typecheck, tests, build, live, smoke, audit, perf) | `cd niti-app && npm run check` |
+| The whole CLI, end to end (core API, remote path, local-model matrix, CLI, TUI, a real terminal, relay) | `zsh scripts/e2e/run.sh` |
+| Every lead × worker of the fake local models, both engines | `bun scripts/e2e/local-matrix.ts --full` |
+| Desktop app (unit, live, the real app's smoke, lints) | `cd niti-desktop && cargo test --lib && cargo test --test live && cargo build && bun scripts/smoke.ts && cargo clippy --all-targets` |
 | Relay | `cd niti-relay && bun test && bunx tsc --noEmit` |
 | Mobile | `cd niti-mobile && npm run typecheck && bun test ./src && npx expo export --platform ios` |
-| Agent quality (before and after any agent-loop or tool change) | `bun run scripts/eval/run.ts --repeat 3` |
+| Agent quality (before and after any agent-loop or tool change) | `bun run scripts/eval/run.ts --repeat 3` (cloud) · `--provider local --model <repo>:<quant>` or `--base-url <url> --profile local` (a local model; adds the `suite: local` tasks) |
 
 ## Releasing
 
@@ -253,7 +454,8 @@ platform packages (`niti-darwin-arm64`, `niti-darwin-x64`, `niti-linux-x64`, `ni
 `niti-win32-x64`), each carrying both binaries and the dashboard.
 
 ```sh
-bun run bump 0.4.9                   # package.json, its platform pins, the TUI's Version, bun.lock
+bun run bump 0.4.9                   # package.json, its platform pins, the TUI's Version, bun.lock,
+                                     # and a drafted what's-new entry: edit tui/internal/whatsnew/changelog.json
 git commit -am "Bump version to 0.4.9"
 bun run build:release                # all five platforms into npm/
 npm login
@@ -272,18 +474,14 @@ exist, and every install breaks. `.github/workflows/release.yml` runs on a `v*` 
 versions agree, tests and builds; it publishes only if the repo has an `NPM_TOKEN` secret, which it
 doesn't today, so publishing is by hand as above. Add `--otp=<code>` to `npm publish` if npm asks.
 
-**Desktop app to GitHub.**
+**Desktop app.** Not packaged yet: the Rust app runs as a bare binary (`cd niti-desktop && cargo
+build --release`, `npm run build:app` at the root), with no `.app` bundle or DMG. The `app-v*` line
+continues when it has one; the last DMG, `app-v0.1.3`, was the retired Electron app's. Run the full
+checks (`zsh scripts/e2e/run.sh` and the desktop app's row above) before a CLI release.
 
-```sh
-(cd niti-app && npm version 0.1.3 --no-git-tag-version)
-git commit -am "niti-app: version 0.1.3"
-(cd niti-app && npm run dist)        # bundles the core, builds → niti-app/release/niti-0.1.3-arm64.dmg
-git tag app-v0.1.3 && git push origin app-v0.1.3
-gh release create app-v0.1.3 niti-app/release/niti-0.1.3-arm64.dmg --title "niti desktop v0.1.3" --notes "…" --latest
-```
-
-The DMG is Apple Silicon only and not notarized; its notes say so (right-click → Open the first
-time). Run the full checks (`zsh scripts/e2e/run.sh`, `cd niti-app && npm run check`) before either.
+**llama-server in a checkout.** A packaged core finds `llama-server` beside itself; one run from the
+repo (as the desktop app runs it) uses `resources/<arch>/llama/` at the root, which
+`bun scripts/llama.ts` fetches (gitignored), or one on PATH.
 
 ## Known ceilings
 
@@ -299,6 +497,11 @@ time). Run the full checks (`zsh scripts/e2e/run.sh`, `cd niti-app && npm run ch
 
 ## History worth knowing
 
+- **November 2026:** the desktop app was rewritten in Rust (`niti-desktop/`, GPUI and
+  gpui-component), with its own look: soft rounded panes, a pastel accent the user picks, springs.
+  It is a client of the same core like every other front end; the engine stays TypeScript. At the
+  end of the month it replaced the Electron + React app (`niti-app/`), which was removed from the
+  repo; the phone kept the reducer and avatars it had imported from it.
 - **October 2026:** `/goal`, interrupting one agent, remote control (relay + iPhone app), and the
   pairing by code: first a code compared on both screens behind an email sign-in (commit-then-reveal,
   after a first version whose code was a hash of public keys alone, which anyone could match by trying

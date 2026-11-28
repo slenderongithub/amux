@@ -61,6 +61,7 @@ export interface NitiOptions {
   watch?: boolean; // false → stop announcing edits made outside niti
   instructions?: string[]; // files (AGENTS.md, CLAUDE.md, …) appended to every agent's system prompt
   maxTurns?: number; // tool-loop cap per agent turn; the built-in default is 12
+  approvalTimeout?: number; // seconds an approval waits before it is refused on its own; 0 = wait forever; default 300
   maxAgents?: number; // ceiling on team size, enforced when agents.yaml is loaded
   worktree?: boolean; // isolate each run's file writes in a fresh git worktree (same as --worktree)
   // Commands an agent's changes must pass before it may report a task done, e.g.
@@ -89,6 +90,7 @@ export function loadOptions(path = CONFIG): NitiOptions {
     watch: raw.watch === undefined ? undefined : raw.watch !== false,
     instructions: Array.isArray(raw.instructions) ? raw.instructions.filter((i): i is string => typeof i === "string") : undefined,
     maxTurns: num(raw.maxTurns),
+    approvalTimeout: typeof raw.approvalTimeout === "number" && raw.approvalTimeout >= 0 ? raw.approvalTimeout : undefined,
     maxAgents: num(raw.maxAgents),
     worktree: raw.worktree === true,
     // `false` is meaningful here (turn detection off), so it can't collapse into undefined.
@@ -234,6 +236,7 @@ export function saveAgents(agents: AgentConfig[], path = CONFIG): void {
       ...(a.reasoning ? { reasoning: a.reasoning } : {}),
       ...(a.maxOutput ? { maxOutput: a.maxOutput } : {}),
       ...(a.editFormat ? { editFormat: a.editFormat } : {}),
+      ...(a.profile ? { profile: a.profile } : {}),
     })),
   };
   editConfig(path, (doc) => doc.set("agents", next.agents));
@@ -263,6 +266,13 @@ function parseEditFormat(v: unknown, where: string): "hashline" | undefined {
   if (v === undefined || v === null || v === "" || v === "str_replace") return undefined;
   if (v === "hashline") return "hashline";
   throw new Error(`${where}: editFormat must be "hashline" or "str_replace", got ${JSON.stringify(v)}`);
+}
+
+// Unset picks the profile from the provider (src/agent/profile.ts); a typo is an error.
+function parseProfile(v: unknown, where: string): "local" | "standard" | undefined {
+  if (v === undefined || v === null || v === "") return undefined;
+  if (v === "local" || v === "standard") return v;
+  throw new Error(`${where}: profile must be "local" or "standard", got ${JSON.stringify(v)}`);
 }
 
 function validate(a: unknown, i: number, path: string): AgentConfig {
@@ -298,5 +308,6 @@ function validate(a: unknown, i: number, path: string): AgentConfig {
     reasoning: parseReasoning(rec.reasoning),
     maxOutput: Number.isInteger(rec.maxOutput) && (rec.maxOutput as number) > 0 ? (rec.maxOutput as number) : undefined,
     editFormat: parseEditFormat(rec.editFormat, `${path} agent[${i}]`),
+    profile: parseProfile(rec.profile, `${path} agent[${i}]`),
   };
 }

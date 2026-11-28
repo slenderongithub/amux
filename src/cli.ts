@@ -12,6 +12,7 @@ import { AuditLog } from "./store/audit-log.ts";
 import { checkTrust, grantTrust } from "./trust/trust-store.ts";
 import { serveMain, buildEngine } from "./server/main.ts";
 import { setCredential, removeCredential, listCredentials } from "./auth/auth-store.ts";
+import { testTavilyKey } from "./tools/web.ts";
 import { CATALOG, providerKeys } from "./providers/catalog.ts";
 import type { AgentConfig } from "./agent/agent.ts";
 import type { AgentEvent } from "./events/bus.ts";
@@ -33,7 +34,9 @@ const USAGE = `niti-core — the headless engine + scripting CLI.
     niti-core init                setup wizard: add providers, assign models to roles
     niti-core serve [--port=N]    start the local core server (what the Go TUI connects to)
     niti-core --web ["<task>"]    start the server + open the live web dashboard
-    niti-core auth login|list|logout <provider>
+    niti-core auth login|list|logout <provider>   (auth login tavily: the web-search key)
+    niti-core models [search <q> | get <repo>[:<quant>] | list | found | add <id> | rm <id>]
+                                  models that run on this Mac (recommended by default)
     niti-core keys set <provider> store a BYOK key (legacy; 'auth login' is preferred)
     niti-core login copilot       sign in with a GitHub Copilot subscription
     niti-core audit verify        check the tamper-evident tool-call/approval log's hash chain
@@ -71,7 +74,8 @@ const KNOWN_FLAGS = new Set(["--auto", "--worktree", "--web", "--show-url", "--t
 const SUBCOMMANDS = new Set(["keys", "login", "auth", "serve", "init", "resume", "help", "audit", "trust"]);
 // Subcommands that never read/execute anything from the project directory — the trust gate below
 // (ensureTrusted) is skipped for these, and for "trust" itself (it IS the trust UI).
-const TRUST_EXEMPT = new Set(["keys", "login", "auth", "trust", "help"]);
+// `models` manages the models folder in Application Support and reads nothing in the project.
+const TRUST_EXEMPT = new Set(["keys", "login", "auth", "trust", "help", "models"]);
 for (const a of args) {
   if (a.startsWith("-") && !KNOWN_FLAGS.has(a) && !a.startsWith("--port=")) {
     die(`unknown flag '${a}'\n\n${USAGE}`);
@@ -154,6 +158,11 @@ if (args[0] === "login") {
   setCredential({ provider: "github-copilot", type: "oauth", access: token });
   console.log("Signed in to GitHub Copilot. Select it in /model (provider: GitHub Copilot).");
   process.exit(0);
+}
+
+if (args[0] === "models") {
+  const { modelsCommand } = await import("./local/cli.ts");
+  process.exit(await modelsCommand(args.slice(1)));
 }
 
 if (args[0] === "auth") {
@@ -379,6 +388,17 @@ function onShutdown(engine?: Engine, server?: { stop: () => void }): void {
 // One provider through the opencode-style flow: pick auth method by category, validate-on-first-use.
 async function authLogin(providerArg?: string): Promise<void> {
   const provider = (providerArg || prompt("Provider id (e.g. openai, anthropic, google, github-copilot):")?.trim() || "").trim();
+  // Not a model provider: the key for agents' web_search (src/tools/web.ts).
+  if (provider === "tavily") {
+    console.log("Web search uses Tavily. A free key (1,000 searches a month, no card) is at https://app.tavily.com");
+    const key = await promptSecret("Tavily API key:");
+    if (!key) die("no key entered");
+    const bad = await testTavilyKey(key!);
+    if (bad) die(bad);
+    setCredential({ provider: "tavily", type: "api", key: key! });
+    console.log("Saved. Agents with the web tools can now search.");
+    return;
+  }
   const entry = CATALOG[provider];
   if (!entry) die(`unknown provider '${provider}'. Try one of: ${providerKeys().slice(0, 16).join(", ")}, …`);
   if (entry!.client === "copilot") {

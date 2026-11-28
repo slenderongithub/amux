@@ -1,11 +1,11 @@
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { lstatSync, realpathSync } from "node:fs";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { spawn, spawnSync } from "node:child_process";
 import type { ToolSpec, ToolCall as ProviderCall } from "../providers/provider.ts";
 import { buildRepoMap } from "../agent/repomap.ts";
 import { IGNORE } from "../graph/filegraph.ts";
-import { wrap, blockedBySandbox, SANDBOX_NOTE } from "../sandbox.ts";
+import { wrap, blockedBySandbox, looksOffline, SANDBOX_NOTE, OFFLINE_NOTE } from "../sandbox.ts";
 import { isSecretPath } from "../secrets.ts";
 
 // Tool calls an agent may request. Executed locally, jailed to the project root.
@@ -86,6 +86,19 @@ export function leavesProject(root: string, p: string): boolean {
 // ponytail: fixed ceilings, not per-agent configurable — move to agents.yaml if a real project
 // needs a longer build than this.
 export const SHELL_TIMEOUT_MS = 120_000;
+
+// A command that starts a long-running server: npm start / run dev, a node, bun or python server
+// file, python -m http.server, flask run, uvicorn, npx serve and the like.
+export function startsServer(command: string, args: string[] = []): boolean {
+  // Past any `env` and NAME=value settings in front: "env PORT=3999 node server.js" starts a server.
+  const line = [command, ...args].join(" ").trim().replace(/^(env\s+)?([A-Za-z_][A-Za-z0-9_]*=\S*\s+)*/, "");
+  return (
+    /^(npm|pnpm|yarn|bun)\s+(start|run\s+(start|dev|serve|preview))\b/.test(line) ||
+    /^(node|bun|deno|nodemon)\s+(run\s+)?\S*(server|app|index|main)\.(m?js|cjs|ts)\s*$/.test(line) ||
+    /^python3?\s+(-m\s+(http\.server|flask\s+run|uvicorn)|\S*(app|server|main|manage)\.py(\s+runserver)?)\b/.test(line) ||
+    /^(flask\s+run|uvicorn|gunicorn|npx\s+(serve|http-server|vite|live-server)|serve|http-server)\b/.test(line)
+  );
+}
 const SHELL_MAX_OUTPUT = 100_000;
 
 // What a spawned command is allowed to inherit. An allowlist, not a denylist, because the thing
@@ -138,7 +151,7 @@ export function shell(
   root: string,
   command: string,
   args: string[],
-  limits: { timeoutMs?: number; maxOutput?: number; onOutput?: (chunk: string) => void; sandbox?: boolean; signal?: AbortSignal } = {}, // timeouts: tests; onOutput: live view; sandbox: OS containment (sandbox.ts); signal: the user's cancel
+  limits: { timeoutMs?: number; maxOutput?: number; onOutput?: (chunk: string) => void; sandbox?: boolean; network?: boolean; signal?: AbortSignal } = {}, // timeouts: tests; onOutput: live view; sandbox: OS containment (sandbox.ts); network: false cuts the sandboxed command off; signal: the user's cancel
 ): Promise<{ stdout: string; stderr: string; code: number }> {
   const timeoutMs = limits.timeoutMs ?? SHELL_TIMEOUT_MS;
   const maxOutput = limits.maxOutput ?? SHELL_MAX_OUTPUT;
@@ -161,7 +174,8 @@ export function shell(
     // child's whole *tree* (see killTree) — killing only the direct child left `npm run dev`'s
     // grandchildren holding the stdout pipe open, so "close" never fired and the agent hung on the
     // call forever, long after the timeout "fired".
-    const argv = limits.sandbox ? wrap(root, command, args) : { command, args };
+    const offline = limits.sandbox === true && limits.network === false;
+    const argv = limits.sandbox ? wrap(root, command, args, !offline) : { command, args };
     const child = spawn(argv.command, argv.args, { cwd: root, stdio: ["ignore", "pipe", "pipe"], env: childEnv() });
     const stdout = new HeadTail(maxOutput);
     const stderr = new HeadTail(maxOutput);
@@ -175,7 +189,8 @@ export function shell(
       const err = stderr.text() + extraErr;
       // Told plainly, so the model's next step is a different approach rather than the same command
       // again or a claim that it worked.
-      const note = limits.sandbox && code !== 0 && blockedBySandbox(stdout.text() + err) ? SANDBOX_NOTE : "";
+      const out = stdout.text() + err;
+      const note = !limits.sandbox || code === 0 ? "" : offline && looksOffline(out) ? OFFLINE_NOTE : blockedBySandbox(out) ? SANDBOX_NOTE : "";
       // -1 for a timeout on every platform: on Windows the taskkill'd process exits 1, which read as an
       // ordinary failure of the command itself.
       res({ stdout: stdout.text(), stderr: err + (timedOut ? `\n[timed out after ${timeoutMs / 1000}s]` : "") + note, code: timedOut ? -1 : code });
@@ -402,8 +417,12 @@ async function grepFiles(
     return `error: invalid regular expression ${JSON.stringify(pattern)}: ${(err as Error).message}`;
   }
   const base = safePath(root, opts.path || ".", opts.allowLink);
+  // A path names a folder to search or the one file to search: grep x index.html is how every model
+  // asks, and walking a file as a folder found nothing ("no files to search") on a real run, 8 times.
+  const st = await stat(base).catch(() => undefined);
+  if (!st) return `error: ${opts.path} doesn't exist — leave path out to search the whole project`;
   // Credential files are never scanned: a match line is file content, and it would go to the model.
-  let candidates = (await listFiles(root, base)).filter((p) => !isSecretPath(p, root));
+  let candidates = (st.isFile() ? [relative(root, base).split(sep).join("/")] : await listFiles(root, base)).filter((p) => !isSecretPath(p, root));
   if (opts.glob) {
     const g = new Bun.Glob(opts.glob);
     // Match the basename too, so `*.ts` means what everyone means by it rather than only matching
@@ -483,7 +502,7 @@ export async function runTool(
   call: ToolCall,
   allowed: string[],
   root: string = process.cwd(),
-  hooks: { onOutput?: (chunk: string) => void; allowOutside?: boolean; sandbox?: boolean; hashline?: boolean; signal?: AbortSignal } = {}, // shell output as it arrives; a human-approved path outside the project; the user's cancel
+  hooks: { onOutput?: (chunk: string) => void; allowOutside?: boolean; sandbox?: boolean; network?: boolean; hashline?: boolean; signal?: AbortSignal; serverMs?: number } = {}, // shell output as it arrives; a human-approved path outside the project; the user's cancel
 ): Promise<string> {
   if (!allowed.includes(call.tool)) {
     throw new Error(`tool '${call.tool}' not allowed for this agent`);
@@ -530,7 +549,11 @@ export async function runTool(
       if (!call.command.trim()) {
         return "error: shell was called with an empty command. Give the program to run in `command` (for example command: \"npm\", args: [\"run\", \"typecheck\"]).";
       }
-      const r = await shell(root, call.command, call.args, { onOutput: hooks.onOutput, sandbox: hooks.sandbox, signal: hooks.signal });
+      // A server never exits: run in the foreground it held the agent's turn until the shell timed out.
+      // With `serverMs` (local agents), one gets that long to start and show its first output.
+      const server = hooks.serverMs !== undefined && startsServer(call.command, call.args);
+      const r = await shell(root, call.command, call.args, { onOutput: hooks.onOutput, sandbox: hooks.sandbox, network: hooks.network, signal: hooks.signal, ...(server ? { timeoutMs: hooks.serverMs } : {}) });
+      if (server && r.code === -1) return `${r.stdout}${r.stderr.replace(/\n\[timed out after [\d.]+s\]/, "")}\n[niti: this starts a server, which keeps running, so niti stopped it after ${hooks.serverMs! / 1000} s. Don't start servers yourself: when you call finish, niti starts yours, checks it answers, and tells you what's wrong.]`;
       return `exit ${r.code}\n${r.stdout}${r.stderr}`;
     }
   }
@@ -939,7 +962,12 @@ const SPECS: Record<string, ToolSpec> = {
   },
 };
 
-// Appended to every agent's system prompt. Git awareness is guidance, not a tool: `shell` already
+// Every sandbox tool's name, offered or not: the agent tells a tool it wasn't given apart from one
+// that doesn't exist.
+export const BUILTIN_TOOLS: ReadonlySet<string> = new Set(Object.keys(SPECS));
+
+// Appended to the system prompt of every agent on the standard profile (cloud models; a model on this
+// Mac gets the shorter LOCAL_GUIDANCE, see agent/profile.ts). Git awareness is guidance, not a tool: `shell` already
 // runs git, and a project can make it silent with `permissions: { shell: { "git diff*": allow } }`
 // in .niti/agents.yaml — a dedicated git_diff tool would be a second path to the same place.
 export const TOOL_GUIDANCE = `
@@ -963,9 +991,14 @@ Working habits:
 const SEARCH_TOOLS = ["list_dir", "glob", "grep", "repo_map"];
 
 export function expandTools(allowed: string[]): string[] {
-  if (!allowed.includes("read_file")) return allowed;
-  const missing = SEARCH_TOOLS.filter((t) => !allowed.includes(t));
-  return missing.length > 0 ? [...allowed, ...missing] : allowed;
+  let out = allowed;
+  if (out.includes("read_file")) {
+    const missing = SEARCH_TOOLS.filter((t) => !out.includes(t));
+    if (missing.length) out = [...out, ...missing];
+  }
+  // `web` is shorthand for the three web tools (src/tools/web.ts).
+  if (out.includes("web")) out = [...out.filter((t) => t !== "web"), ...["web_fetch", "lookup", "web_search"].filter((t) => !out.includes(t))];
+  return out;
 }
 
 // Appended after TOOL_GUIDANCE for a hashline agent: TOOL_GUIDANCE's "copy oldString exactly" line

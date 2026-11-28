@@ -5,7 +5,6 @@
     "allowImportingTsExtensions": true,
     "paths": {
       "@/*": ["./src/*"],
-      "@niti/lib/*": ["../niti-app/src/renderer/src/lib/*"],
       "@niti/remote/*": ["../src/remote/*"]
     }
   },

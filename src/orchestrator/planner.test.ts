@@ -131,3 +131,120 @@ test("a follow-up is planned against the unfinished board, so it adjusts the pla
   expect(seen).toContain("t2 (backend, pending): add the API");
   expect(seen).toContain("keep the tasks the user still wants");
 });
+
+const team = [
+  { id: "frontend", role: "Frontend", description: "Owns the UI" },
+  { id: "backend", role: "Backend", description: "Owns the server and API" },
+];
+const localLead = (replies: string[], seen: string[] = []) => {
+  let i = 0;
+  return { config: { id: "backend", provider: "local" }, ask: async (p: string) => (seen.push(p), replies[Math.min(i++, replies.length - 1)]!) };
+};
+
+test("a local lead plans in lines: one per teammate, built into parallel parts and an integration task", async () => {
+  const seen: string[] = [];
+  const goal = "make me a stunning coffee shop landing page for Bean There, end-to-end deployment ready";
+  const plan = await makePlan(localLead(["work", "**frontend**: create index.html and styles.css\n- backend: create server.js and package.json with a start script"], seen) as never, goal, team);
+  expect(plan.fallback).toBeUndefined();
+  expect(plan.tasks.map((t) => [t.id, t.assignedTo, t.dependsOn])).toEqual([["t1", "frontend", []], ["t2", "backend", []], ["t3", "backend", ["t1", "t2"]]]);
+  expect(plan.tasks[0]!.description).toContain("Bean There"); // each part carries the whole request
+  expect(seen[1]).toContain("<id>: <the step>");
+});
+
+test("a local lead routes chat and questions in one line", async () => {
+  expect((await makePlan(localLead(["chat: Hey! What are we building?"]) as never, "hi", team)).reply).toBe("Hey! What are we building?");
+  expect((await makePlan(localLead(["question: where is the menu data?"]) as never, "where's the menu data", team)).question).toBe("where is the menu data?");
+  // An answer in no known form is read by the message's shape.
+  expect((await makePlan(localLead(["Sure thing!"]) as never, "hello", team)).reply).toBeDefined();
+});
+
+test("a local lead that can't split the work: the goal is split by role, never all on the lead", async () => {
+  const goal = "make me a stunning coffee shop landing page, end-to-end deployment ready";
+  const plan = await makePlan(localLead(["work", "I will start by designing the layout. Then the server."]) as never, goal, team);
+  expect(plan.fallback).toContain("split by role");
+  expect(plan.tasks.map((t) => t.assignedTo)).toEqual(["frontend", "backend", "backend"]);
+  expect(plan.tasks[0]!.description).toContain("the pages and their look");
+  expect(plan.tasks[1]!.description).toContain("package.json with a start script");
+  // A page with no server or deployment asked for doesn't get one invented.
+  expect((await makePlan(localLead(["work", "?"]) as never, "make a landing page", team)).tasks.map((t) => t.assignedTo)).toEqual(["frontend"]);
+});
+
+test("chat-only teammates never get work that changes files", async () => {
+  const roles = [...team, { id: "reviewer", role: "Frontend helper", ready: false }];
+  const seen: string[] = [];
+  await makePlan(localLead(["work", "frontend: index.html\nbackend: server.js"], seen) as never, "build a site with an api", roles);
+  expect(seen[1]).not.toContain("reviewer"); // not offered work at all
+  const { keepOffChatOnly } = await import("./planner.ts");
+  const t = (role: string, description: string) => ({ id: "t1", description, status: "pending" as const, role, assignedTo: role, dependsOn: [], handoffTo: [] });
+  const plan = keepOffChatOnly({ goal: "g", tasks: [t("reviewer", "Create the stylesheet for the page"), t("reviewer", "Review the server code")] }, roles);
+  expect(plan.tasks.map((x) => x.assignedTo)).toEqual(["frontend", "reviewer"]);
+});
+
+test("a plan that falls back says why", async () => {
+  const lead = { config: { id: "lead" }, ask: async () => "Sure! Here is my plan: first I will…" };
+  // (a cloud lead: its fallback is the same role split, which for a one-person team is the goal)
+  const plan = await makePlan(lead as never, "build it", [{ id: "lead", role: "Lead" }]);
+  expect(plan.tasks.length).toBe(1);
+  expect(plan.fallback).toContain("expected");
+});
+
+test("a team with no model that can change files is told so, instead of getting tasks", async () => {
+  const roles = team.map((r) => ({ ...r, ready: false }));
+  const plan = await makePlan(localLead(["work"]) as never, "build the site", roles);
+  expect(plan.tasks).toEqual([]);
+  expect(plan.reply).toContain("None of this team's models can change files");
+});
+
+test("a split plan names each teammate's files, and deployment lands with the server when nobody planned it", async () => {
+  const goal = "a coffee shop landing page for Bean There, end-to-end deployment ready";
+  const plan = await makePlan(localLead(["work", "frontend: create index.html, styles.css and script.js\nbackend: create server.js with the menu API"]) as never, goal, team);
+  const [front, back] = plan.tasks;
+  expect(front!.description).toContain("Teammates' files: backend owns server.js");
+  expect(back!.description).toContain("Teammates' files: frontend owns index.html, styles.css, script.js");
+  expect(back!.description).toContain("README.md with how to run and deploy it");
+  const { teammateFile } = await import("../agent/agent.ts");
+  expect(teammateFile(back!.description, "./index.html")).toEqual({ owner: "frontend", path: "index.html" });
+  expect(teammateFile(back!.description, "server.js")).toBeUndefined();
+  expect(teammateFile(back!.description, "public/index.html")).toEqual({ owner: "frontend", path: "public/index.html" }); // a copy is theirs too
+  expect(teammateFile(plan.tasks[2]!.description, "index.html")).toBeUndefined(); // integration may fix anything
+  expect(teammateFile(back!.description, "index.html", "frontend")).toBeUndefined(); // failed over to its owner: its own file
+  const { ownPart } = await import("../agent/accept.ts");
+  expect(ownPart(front!.description)).toBe("create index.html, styles.css and script.js");
+});
+
+test("a big request gets steps: a teammate's run in order, teammates side by side", async () => {
+  const goal = "a coffee shop site with every feature a coffee shop needs";
+  const plan = await makePlan(localLead(["work", "frontend: create index.html and styles.css\nbackend: create server.js\nfrontend: create order.html and script.js that sends orders"]) as never, goal, team);
+  expect(plan.tasks.map((t) => [t.id, t.assignedTo, t.dependsOn])).toEqual([["t1", "frontend", []], ["t2", "backend", []], ["t3", "frontend", ["t1"]], ["t4", "backend", ["t1", "t2", "t3"]]]);
+  // Every step of the frontend's is its files; the backend's lane covers all of them.
+  expect(plan.tasks[1]!.description).toContain("frontend owns index.html, styles.css, order.html, script.js");
+});
+
+test("the server's and the pages' builders get the API the lead wrote, and so does the integration task", async () => {
+  const seen: string[] = [];
+  const goal = "a coffee shop landing page for Bean There with an ordering API";
+  const plan = await makePlan(localLead(["work", "frontend: create index.html and styles.css\nbackend: create server.js with the menu and order APIs", "Here you go:\n- GET /api/menu — [{name, price}]\n- **POST /api/orders** — {items} → {id}\nGET /api/menu — again"], seen) as never, goal, team);
+  expect(seen[2]).toContain("METHOD /api/path");
+  const [front, back, check] = plan.tasks;
+  for (const t of [front!, back!, check!]) expect(t.description).toContain("GET /api/menu — [{name, price}]\nPOST /api/orders — {items} → {id}");
+  expect(back!.description.match(/GET \/api\/menu/g)?.length).toBe(1); // a route said twice is one route
+  const { ownPart } = await import("../agent/accept.ts");
+  expect(ownPart(front!.description)).toBe("create index.html and styles.css"); // the pages aren't checked for a server
+  // One teammate doing both sides needs no API between them.
+  const solo: string[] = [];
+  await makePlan(localLead(["work", "backend: create server.js and index.html\nfrontend: -"], solo) as never, goal, team);
+  expect(solo.length).toBe(2);
+});
+
+test("a team whose models take turns runs the steps in the order the lead wrote them", async () => {
+  const plan = await makePlan(localLead(["work", "backend: create server.js with the menu API\nfrontend: create index.html and styles.css"]) as never, "a coffee shop site with a menu API", team, [], [], true);
+  expect(plan.tasks.map((t) => [t.assignedTo, t.dependsOn])).toEqual([["backend", []], ["frontend", ["t1"]], ["backend", ["t1", "t2"]]]);
+});
+
+test("two teammates on the same files work one after the other, in the lines and in the role split", async () => {
+  const six = [...team, { id: "designer", role: "Designer", description: "the look" }];
+  const plan = await makePlan(localLead(["work", "frontend: create index.html and styles.css\nbackend: create server.js\ndesigner: refine styles.css with the palette"]) as never, "a coffee shop site with a menu API", six);
+  expect(plan.tasks.slice(0, 3).map((t) => [t.assignedTo, t.dependsOn])).toEqual([["frontend", []], ["backend", []], ["designer", ["t1"]]]);
+  const { rolePlan } = await import("./planner.ts");
+  expect(rolePlan("a stunning landing page with an api", six, "backend").map((t) => t.assignedTo)).toEqual(["frontend", "backend", "backend"]);
+});

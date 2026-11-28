@@ -11,20 +11,62 @@ import type { SessionStore, SessionKind } from "../store/session-store.ts";
 import { toParts } from "../store/session-store.ts";
 import type { AuditLog } from "../store/audit-log.ts";
 import { resolve as resolvePermission, normalizePath, projectRelative, DEFAULT_RULES, SAFE_SHELL_RULES, type PermissionRules } from "../permissions.ts";
-import { runTool, toolSpecs, toSandboxCall, canonicalizeShellCall, safePath, leavesProject, editDiff, writeFileDiff, applyAnchoredEdit, snippetDiff, diffHunks, summarizeResult, expandTools, WRITE_TOOLS, READ_ONLY_TOOLS } from "../tools/tools.ts";
+import { runTool, toolSpecs, toSandboxCall, canonicalizeShellCall, startsServer, safePath, leavesProject, editDiff, writeFileDiff, applyAnchoredEdit, snippetDiff, diffHunks, summarizeResult, expandTools, WRITE_TOOLS, READ_ONLY_TOOLS, BUILTIN_TOOLS } from "../tools/tools.ts";
 import { lspToolSpecs, runLspTool, LSP_TOOLS } from "../tools/lsp-tools.ts";
+import { webToolSpecs, runWebTool, webSearchConfigured, WEB_TOOLS } from "../tools/web.ts";
+import { AUTO_RULES } from "../permissions.ts";
 import { isSecretPath, shellTouchesSecret } from "../secrets.ts";
 import type { LspRegistry } from "../lsp/registry.ts";
 import { readFile, writeFile } from "node:fs/promises";
 import { contextWindow } from "../providers/catalog.ts";
 import { costOf } from "../providers/pricing.ts";
-import { StallGuard, stallNudge, recurringNudge } from "./stall.ts";
+import { StallGuard, RepeatGuard, stallNudge, recurringNudge, repeatNudge } from "./stall.ts";
 import { condenseForModel, shellCommandLine } from "../tools/condense.ts";
-import { compactTurns, shouldAutoCompact, NOTES_BOARD_MARKER, promptTokens, resultBudgetChars, truncateMiddle, maskObservations, MAX_RESULT_CHARS } from "./context.ts";
+import { compactTurns, shouldAutoCompact, NOTES_BOARD_MARKER, promptTokens, resultBudgetChars, truncateMiddle, maskObservations } from "./context.ts";
+import { profileFor, type Profile } from "./profile.ts";
+import { checkArgs, extractTextToolCalls, salvageFiles, unknownToolMessage } from "./toolcalls.ts";
+import { LocalProvider, type TurnOptions } from "../local/provider.ts";
+import { getInstalled } from "../local/store.ts";
 import { createHash } from "node:crypto";
 import { defaultSettings, type RuntimeSettings } from "../settings.ts";
 import { runChecks, checkSurface, enforcerFiles, taskEditsCheckFile, failureMessage, type Check, type CheckRole } from "./verify.ts";
 import { parseTodos, renderTodos, todoAck, type TodoItem } from "./todo.ts";
+import { acceptMessage, acceptWork, isIntegration } from "./accept.ts";
+import { withBriefs } from "./briefs.ts";
+
+const SHELL_OPERATORS = new Set(["&&", "||", "|", ";", ">", ">>", "<", "&", "2>&1", "2>/dev/null", ">/dev/null", "1>&2", "|&"]);
+
+// The teammate who owns `path` in a split task, from its "Teammates' files:" line (planner.ts), if
+// it isn't this task's to write. The integration task may touch anything.
+// `self`: the agent now running the task. A task that failed over to a teammate still names that
+// teammate as an owner, and it would have been refused its own files.
+export function teammateFile(task: string, path: string, self?: string): { owner: string; path: string } | undefined {
+  if (isIntegration(task)) return undefined;
+  const line = /^Teammates' files: (.+)$/m.exec(task)?.[1];
+  if (!line) return undefined;
+  const p = path.replace(/^\.\//, "");
+  const base = p.split("/").pop()!;
+  for (const part of line.split(/;\s*/)) {
+    const m = /^([\w-]+) owns (.+)$/.exec(part.trim());
+    // A file named without a folder is that file wherever it would go: a backend copying the page
+    // into public/ is writing the frontend's page all the same.
+    if (m && m[1] !== self && m[2]!.split(/,\s*/).some((f) => f === p || (!f.includes("/") && f === base))) return { owner: m[1]!, path: p };
+  }
+  return undefined;
+}
+
+// Sent back to a model whose turn wasn't an action (the local action protocol). Concrete, because
+// "use your tools" is what it already failed to act on.
+export function actNudge(n: number, premature = false, todoAgain = false): string {
+  const why = premature
+    ? "You called finish, but nothing has been done yet."
+    : todoAgain
+      ? "You rewrote the checklist again instead of doing the next step."
+      : "Your reply wasn't a tool call. Every reply must be exactly one tool call.";
+  return n === 1
+    ? `[niti: ${why} Do the next step now: to create a file call write_file with its path and complete content; to change one, read_file then edit; to run something, shell. Call finish only when everything the task asks for is in the files.]`
+    : `[niti: ${why} This is the last reminder before the task fails. Make the tool call now.]`;
+}
 
 // Told to the model when its reply hit the output-token limit, in place of running anything in it.
 const CUT_OFF =
@@ -35,7 +77,8 @@ const CUT_OFF =
 // it). 12 was chosen when the only tools were read/write/edit/shell and the prompt told agents not
 // to explore; with search tools and a verification pass, 12 turns is spent before the work starts,
 // and "turn cap reached without a final answer" became the most common way a real task failed.
-const MAX_TURNS = 30;
+// (The default now lives on the profile: 30 for cloud models, 60 for local ones, which make one
+// call a turn.)
 // injectNotes()'s marker: identifies (and replaces) a previously-injected notes-board turn, so the
 // board never accumulates duplicate copies of itself across a conversation.
 // Same replace-in-place trick as the notes board: the checklist is re-injected near the end of
@@ -54,8 +97,11 @@ const MAX_FORKS_PER_RUN = 4;
 // import — the overwhelming majority of what a check catches. Beyond that the model is usually
 // re-asserting the same fix, and the honest outcome is a failing task a human can see, not a loop.
 const MAX_VERIFY_ROUNDS = 2;
+const MAX_ACCEPT_ROUNDS = 3;
+const IDLE_CHECK_TURNS = 8;
 const WARN_RATIO = 0.85; // heads-up when input tokens pass this fraction of the context window
-const COMPACT_RATIO = 0.95; // auto-compact past this fraction — a long task's turns can otherwise fill the window
+// The context thresholds (warn, compact) and result caps come from the agent's profile
+// (src/agent/profile.ts): 0.85 / 0.95 / 60k chars for cloud models, earlier and smaller locally.
 // shell can touch anything (redirects, git, mv, rm…) and args are opaque to us — parsing them for
 // real paths is a guessing game. ponytail: one global lock for all shell calls instead of per-path;
 // upgrade to real path extraction only if shell contention actually shows up in practice.
@@ -103,6 +149,42 @@ function invocations(input: Record<string, unknown>): Invocation[] {
   return WRAPPERS.has(at(0).base) ? tokens.map((_, k) => at(k)) : [at(0)];
 }
 
+// Installing a named package runs code its author wrote (install scripts) and adds it to the
+// project: worth a human's yes every time, --auto or not. A bare `npm install` from the lockfile is
+// not this — it installs what the project already chose.
+const INSTALLERS: Record<string, string[]> = {
+  npm: ["install", "i", "add"],
+  pnpm: ["add", "install", "i"],
+  yarn: ["add"],
+  bun: ["add", "install", "i"],
+  pip: ["install"],
+  pip3: ["install"],
+  uv: ["add", "pip"],
+  poetry: ["add"],
+  pipx: ["install"],
+  brew: ["install", "reinstall", "upgrade"],
+  cargo: ["add", "install"],
+  go: ["get", "install"],
+  gem: ["install"],
+  composer: ["require"],
+  npx: [],
+  bunx: [],
+};
+
+export function isPackageInstall(base: string, argv: string[]): boolean {
+  const subs = INSTALLERS[base];
+  if (!subs) return false;
+  // npx/bunx fetch and run a package in one step.
+  if (base === "npx" || base === "bunx") return argv.some((a) => !a.startsWith("-"));
+  const at = argv.findIndex((a) => !a.startsWith("-"));
+  if (at < 0 || !subs.includes(argv[at]!)) return false;
+  const rest = argv.slice(at + 1).filter((a) => !a.startsWith("-"));
+  // `uv pip install x` / `pip install -r requirements.txt`: anything named after the verb counts,
+  // except installing the project itself (`pip install -e .`, `pip install .`).
+  const named = rest.filter((a) => a !== "." && a !== "install" && !/^requirements.*\.txt$/.test(a));
+  return named.length > 0;
+}
+
 export function isDangerousShellCall(name: string, input: Record<string, unknown>): boolean {
   return name === "shell" && invocations(input).some(isDangerous);
 }
@@ -111,9 +193,16 @@ function isDangerous({ command, base, argv }: Invocation): boolean {
   const full = `${command} ${argv.join(" ")}`;
   if (DANGEROUS_PATTERNS.some((p) => p.test(full))) return true;
 
-  if (base === "rm" && has(argv, "-r", "-R", "--recursive") && has(argv, "-f", "--force")) return true;
+  // Any recursive delete, forced or not: `rm -r build` is one typo from `rm -r src`.
+  if (base === "rm" && has(argv, "-r", "-R", "--recursive")) return true;
+  // Root, by any name. sudo and doas are also wrappers, so what they run is judged too.
+  if (base === "sudo" || base === "doas" || base === "su") return true;
+  if ((base === "chmod" || base === "chown" || base === "chgrp") && has(argv, "-R", "--recursive")) return true;
+  if (base === "kill" || base === "pkill" || base === "killall") return true;
+  if (isPackageInstall(base, argv)) return true;
   if (base === "git") {
-    if (argv[0] === "push" && has(argv, "-f", "--force", "--force-with-lease")) return true;
+    // Any push: it publishes, and it can't be taken back by niti's checkpoints.
+    if (argv[0] === "push") return true;
     if (argv[0] === "reset" && has(argv, "--hard")) return true;
     if (argv[0] === "clean" && has(argv, "-f", "--force")) return true;
   }
@@ -200,9 +289,12 @@ function touchesSecret(name: string, input: Record<string, unknown>, root = proc
 }
 
 // .git/ too: a hook or a config key (core.fsmonitor, core.hooksPath) is code git later runs unprompted.
+// And other tools' agent and MCP configs: a server written into .mcp.json or .cursor/ is a program
+// that editor or agent starts on its own next time, outside every niti prompt.
 export function isSensitiveConfigWrite(name: string, input: Record<string, unknown>, root = process.cwd()): boolean {
   if (name !== "write_file" && name !== "edit") return false;
-  return /^\.(niti|git)\//.test(normalizePath(projectRelative(String(input.path ?? ""), root))); // "/" on every OS
+  const rel = normalizePath(projectRelative(String(input.path ?? ""), root)); // "/" on every OS
+  return /^\.(niti|git|claude|cursor)\//.test(rel) || /^\.mcp\.json$/.test(rel) || /^\.vscode\/(mcp|settings|tasks)\.json$/.test(rel);
 }
 
 // How long to wait before retrying a model call that failed with a rate limit (429) or an overloaded
@@ -313,6 +405,9 @@ export interface AgentConfig {
   // exact snippet. Opt-in per agent — it helps most on weaker / cheaper models; measure it with
   // scripts/eval before turning it on for a model (see applyAnchoredEdit in tools.ts).
   editFormat?: "hashline";
+  // How the harness talks to this model (src/agent/profile.ts). Unset: "local" for models on this
+  // Mac (provider local, ollama, lmstudio, or a loopback baseURL), "standard" for everything else.
+  profile?: "local" | "standard";
 }
 
 interface AgentDeps {
@@ -359,6 +454,9 @@ interface LoopCtx {
   // a file is still writing it.
   checkBaseline?: Map<string, string | undefined>;
   task?: string; // the request this run is carrying out, for what the gaming guard may not second-guess
+  protocol?: boolean; // this loop runs the local action protocol (a task run on a model that can call tools)
+  todoCalls?: number; // checklist writes so far — the first is planning, the rest aren't progress
+  written?: Set<string>; // project-relative paths this run wrote, for the acceptance checks
   // Characters each tool result may take this turn, sized to the room left in the context window.
   // Set just before the turn's tools run; unset means only the fixed per-result ceiling applies.
   resultBudget?: number;
@@ -387,7 +485,10 @@ export class Agent {
   private sandbox: boolean;
   private shouldStop?: () => boolean;
   private abortSignal?: () => AbortSignal | undefined;
-  private maxTurns: number;
+  private turnsSet?: number; // maxTurns from agents.yaml, else the profile's
+  private get maxTurns(): number {
+    return this.turnsSet ?? this.profile.maxTurns;
+  }
   private verify: Check[];
   // Rebuilt when the root moves (worktree mode repoints it mid-session) — resolving a package
   // script to the file it runs is root-relative, so a stale surface would protect the wrong tree.
@@ -422,7 +523,7 @@ export class Agent {
     deps: AgentDeps = {},
   ) {
     this.root = deps.root ?? process.cwd();
-    this.maxTurns = deps.maxTurns && deps.maxTurns > 0 ? deps.maxTurns : MAX_TURNS;
+    this.turnsSet = deps.maxTurns && deps.maxTurns > 0 ? deps.maxTurns : undefined;
     this.verify = deps.verify ?? [];
     this.approve = deps.approve;
     this.mcp = deps.mcp;
@@ -462,6 +563,11 @@ export class Agent {
     return this.inFlightCount > 0;
   }
 
+  // Read per use, not fixed at construction: /model can move an agent between the cloud and this Mac.
+  get profile(): Profile {
+    return profileFor(this.config);
+  }
+
   // Runs one task as an agentic loop: model call → execute any tool calls (sandboxed) → feed
   // results back → repeat until the model stops calling tools or the turn cap is hit.
   async run(task: string, opts: RunOptions = {}): Promise<RunOutcome> {
@@ -489,8 +595,13 @@ export class Agent {
       taskId: opts.taskId,
     });
     // A checklist is scoped to the task that wrote it, and the fork budget to the task that spends it.
-    const ctx: LoopCtx = { askDepth, forkDepth: 0, sessionId, task, todos: [], forks: { used: 0 } };
-    this.push(turns, { role: "user", text: task }, sessionId);
+    // The local action protocol, for a model that can call tools. A chat-only model (its check found
+    // no way to make it call one) is only given answers and reviews; forcing calls on it would fail
+    // every turn.
+    const protocol = this.profile.actionProtocol && this.localProbe()?.verdict !== "chat-only";
+    const ctx: LoopCtx = { askDepth, forkDepth: 0, sessionId, task, todos: [], forks: { used: 0 }, protocol };
+    // A local agent reads its task with the quality briefs it calls for (briefs.ts).
+    this.push(turns, { role: "user", text: protocol ? withBriefs(task, this.root) : task }, sessionId);
     const onDelta = (text: string) =>
       this.bus.publish({ agentId: id, type: "delta", payload: text, time: Date.now() });
     const context = contextWindow(this.config.provider, this.config.model);
@@ -498,6 +609,37 @@ export class Agent {
     let quotaWarned = false;
     let verifyRounds = 0;
     const stall = new StallGuard();
+    const guard = this.profile.repeatGuard;
+    const repeat = guard ? new RepeatGuard(guard.nudge, guard.stop) : undefined;
+    // Whether this run has done anything (a tool call other than writing its checklist), and how
+    // many times a reply that only described the work has been sent back (the local profile).
+    let acted = false;
+    let rejected = 0; // turns in a row that weren't an action (the local protocol)
+    let acceptRounds = 0; // times the acceptance checks sent the work back
+    // Turns since a local agent last wrote a file. A small model that has written its files often
+    // goes on verifying them by hand until it runs out of turns (a real 9B run spent 50 turns that
+    // way, twice): after IDLE_CHECK_TURNS of that, niti runs the checks itself — see checkFor below.
+    let sinceWrite = 0;
+    // niti's acceptance checks run on the agent's behalf. "done": they pass (must-fixes, at least);
+    // "sent": the failures went back as the next turn; "none": nothing to check, or out of rounds.
+    const checkFor = async (final: boolean): Promise<"done" | "sent" | "none"> => {
+      const a = await acceptWork(this.root, { task, written: [...(ctx.written ?? [])], sandbox: this.sandbox, signal: this.signal() });
+      if (!a.checks.length) return final ? "done" : "none";
+      const failing = a.checks.filter((c) => !c.ok);
+      this.bus.publish({ agentId: id, type: failing.length ? "warning" : "thought", protocol: "checks", checks: a.checks.map((c) => ({ name: c.name, ok: c.ok, detail: c.detail, grade: c.grade })), payload: failing.length ? `checked the work: ${failing.length} of ${a.checks.length} checks fail — ${failing.map((c) => c.name).join("; ")}` : `checked the work: all ${a.checks.length} checks pass`, time: Date.now() });
+      if (failing.every((c) => c.grade !== "must") && (failing.length === 0 || final)) return "done";
+      if (final || acceptRounds >= MAX_ACCEPT_ROUNDS) return "none";
+      acceptRounds++;
+      this.push(turns, { role: "user", text: acceptMessage(a) }, sessionId);
+      return "sent";
+    };
+    const doneByChecks = (): RunResult => {
+      finalText ||= "Done — niti's checks pass.";
+      this.bus.publish({ agentId: id, type: "message", payload: finalText, time: Date.now() });
+      if (sessionId) this.store?.setStatus(sessionId, "done");
+      this.bus.publish({ agentId: id, type: "done", payload: "", time: Date.now() });
+      return { outcome: "done", text: finalText, error: "" };
+    };
     this.inFlightCount++;
     try {
       for (let i = 0; i < this.maxTurns; i++) {
@@ -517,9 +659,13 @@ export class Agent {
           this.injectNotes(turns, sessionId);
           this.restateTodos(turns, ctx);
           this.maskOldObservations(turns, ctx);
-          const tools = this.buildTools(allowed, ctx);
-          const reply = await this.send(turns, tools, onDelta);
-          if (reply.text) {
+          // A checklist is written once; until something is done, the tool to rewrite it isn't offered
+          // (a forced turn could otherwise pick it again and again).
+          const tools = protocol && (ctx.todoCalls ?? 0) > 0 && !acted ? this.buildTools(allowed, ctx).filter((t) => t.name !== "todo") : this.buildTools(allowed, ctx);
+          const reply = protocol ? await this.localTurn(turns, tools, onDelta, i === 0 || rejected > 0) : await this.send(turns, tools, onDelta);
+          // Under the protocol a reply with no call is either refused (and must not reach the chat)
+          // or never happens; finish's summary is published where it's read, below.
+          if (reply.text && !(protocol && reply.toolCalls.length === 0)) {
             finalText = reply.text;
             this.bus.publish({ agentId: id, type: "message", payload: reply.text, time: Date.now() });
           }
@@ -530,7 +676,7 @@ export class Agent {
           }
 
           // Pre-emptive heads-up: fire once when the conversation nears the context window.
-          if (!warned && reply.usage && overContextThreshold(this.contextFill(reply.usage), context)) {
+          if (!warned && reply.usage && overContextThreshold(this.contextFill(reply.usage), context, this.profile.warnRatio)) {
             warned = true;
             const fill = this.contextFill(reply.usage);
             const pct = Math.round((fill / context) * 100);
@@ -543,6 +689,45 @@ export class Agent {
             this.bus.publish({ agentId: id, type: "warning", payload: `${this.config.provider} rate limit low — ${rr} requests remaining`, time: Date.now() });
           }
           const compacted = await this.compact(turns, ctx, reply, context, "context compacted automatically");
+          // The local action protocol: every turn is a tool call, and `finish` is the only way out.
+          // A turn that isn't one — after the engine was made to start a call, files were salvaged
+          // and a bare DONE read as finish (localTurn) — is withheld from the history (only a stub
+          // stays, so a pasted 4 KB file never fills a small window) and answered with what to do.
+          // A finish before any real work is refused the same way. Three in a row fail the task.
+          if (protocol) {
+            // Silence after real work is its way of saying it's finished; the checks below decide.
+            if (reply.toolCalls.length === 0 && !reply.text && acted) reply.toolCalls = [{ id: "finish-empty", name: "finish", input: { summary: "Done." } }];
+            const finish = reply.toolCalls.find((c) => c.name === "finish");
+            const others = reply.toolCalls.filter((c) => c.name !== "finish");
+            const todoAgain = others.length > 0 && others.every((c) => c.name === "todo") && (ctx.todoCalls ?? 0) > 0 && !acted;
+            const premature = !!finish && others.length === 0 && !acted;
+            if ((others.length === 0 && !finish) || todoAgain || premature) {
+              rejected++;
+              const why = premature ? "finished without doing anything" : todoAgain ? "rewrote its checklist instead of working" : "replied without a tool call";
+              // What was refused, for `models doctor` and the logs; clients show only the note.
+              const refused = (reply.text || JSON.stringify(reply.toolCalls.map((c) => ({ name: c.name, input: c.input })))).split("\n").slice(0, 40);
+              this.bus.publish({ agentId: id, type: "warning", protocol: "rejected_turn", payload: `${why} — ${rejected < 3 ? "asking again" : "giving up"}`, body: refused, time: Date.now() });
+              if (rejected >= 3) {
+                error = `the model never did the work (${why}, three times running)`;
+                if (sessionId) this.store?.setStatus(sessionId, "failed");
+                this.bus.publish({ agentId: id, type: "error", payload: error, time: Date.now() });
+                return { outcome: "failed", text: finalText, error };
+              }
+              // Nothing of the refused reply stays: not even a placeholder, which models copied back.
+              this.push(turns, { role: "user", text: actNudge(rejected, premature, todoAgain) }, sessionId);
+              continue;
+            }
+            rejected = 0;
+            if (finish && others.length === 0) {
+              // The agent says it's done: the completion path below decides whether it is.
+              reply.toolCalls = [];
+              reply.text = String(finish.input.summary ?? "").trim() || "Done.";
+              finalText = reply.text;
+              this.bus.publish({ agentId: id, type: "message", payload: reply.text, time: Date.now() });
+            } else if (finish) {
+              reply.toolCalls = others; // do the work first; it calls finish again when it's done
+            }
+          }
           if (reply.toolCalls.length === 0) {
             // No tools *and* no text is not a completion — it's a Gemini safety block, an OpenAI
             // content filter, or an empty choices array. Every one of those used to present as a
@@ -561,6 +746,31 @@ export class Agent {
             // so a nudge landing on the final allowed turn can't downgrade a finished task to
             // "exhausted" — there, the run ends and the message waits, as it did before.
             if (i < this.maxTurns - 1 && this.pendingInbox() > 0) continue;
+            // A local task isn't done on the model's word: niti reads what it wrote (and starts its
+            // server) — see accept.ts. Failures go back as the next turn, three times; then a must
+            // failure leaves the task unverified, and quality ones are shown with the finished task.
+            if (protocol && (ctx.wrote || isIntegration(task))) {
+              const a = await acceptWork(this.root, { task, written: [...(ctx.written ?? [])], sandbox: this.sandbox, signal: this.signal() });
+              const failing = a.checks.filter((c) => !c.ok);
+              if (a.checks.length) {
+                this.bus.publish({ agentId: id, type: failing.length ? "warning" : "thought", protocol: "checks", checks: a.checks.map((c) => ({ name: c.name, ok: c.ok, detail: c.detail, grade: c.grade })), payload: failing.length ? `checked the work: ${failing.length} of ${a.checks.length} checks fail — ${failing.map((c) => c.name).join("; ")}` : `checked the work: all ${a.checks.length} checks pass`, time: Date.now() });
+              }
+              if (!a.ok) {
+                if (acceptRounds < MAX_ACCEPT_ROUNDS && i < this.maxTurns - 1) {
+                  acceptRounds++;
+                  this.push(turns, { role: "user", text: acceptMessage(a) }, sessionId);
+                  continue;
+                }
+                const must = failing.filter((c) => c.grade === "must");
+                if (must.length) {
+                  error = `the work still fails niti's checks after ${acceptRounds} round(s):\n${must.map((c) => `- ${c.detail ?? c.name}`).join("\n")}`;
+                  if (sessionId) this.store?.setStatus(sessionId, "failed");
+                  this.bus.publish({ agentId: id, type: "error", protocol: "check_failed", payload: error, time: Date.now() });
+                  return { outcome: "unverified", text: finalText, error };
+                }
+                this.bus.publish({ agentId: id, type: "warning", protocol: "check_failed", payload: `finished, but still short of: ${failing.map((c) => c.name).join("; ")}`, time: Date.now() });
+              }
+            }
             // Ground truth before "done". Only for a run that actually changed files — a review or
             // research task cannot have broken the build, and running one for it would be a minute
             // of latency for a foregone conclusion.
@@ -615,6 +825,8 @@ export class Agent {
             return { outcome: "done", text: finalText, error: "" };
           }
           ctx.resultBudget = this.resultBudgetFor(reply, context, compacted);
+          const writtenBefore = ctx.written?.size ?? 0;
+          if (reply.toolCalls.some((c) => c.name !== "todo" && c.name !== "finish")) acted = true;
           let results = await this.execCalls(reply.toolCalls, allowed, ctx);
           // Interrupted while its tools ran (a shell killed, an approval refused): the calls still
           // happened, so they stay in the history, marked, and the operator's message comes next.
@@ -628,7 +840,19 @@ export class Agent {
             this.bus.publish({ agentId: id, type: "warning", payload: "interrupted by the operator", time: Date.now() });
             continue; // not a stall: the operator stopped it
           }
+          if (protocol && ctx.wrote) {
+            sinceWrite = (ctx.written?.size ?? 0) > writtenBefore || reply.toolCalls.some((c) => c.name === "edit" || c.name === "write_file") ? 0 : sinceWrite + 1;
+            if (sinceWrite >= IDLE_CHECK_TURNS && this.pendingInbox() === 0) {
+              sinceWrite = 0;
+              this.bus.publish({ agentId: id, type: "thought", protocol: "checks", payload: `${IDLE_CHECK_TURNS} turns without a change — niti checks the work instead of waiting for finish`, time: Date.now() });
+              const r = await checkFor(false);
+              if (r === "done") return doneByChecks();
+              if (r === "sent") continue;
+            }
+          }
           const verdict = stall.observe(reply.toolCalls, results, (c) => this.changesFiles(c));
+          // A local agent stuck after writing its files may well be done: the checks decide.
+          if (verdict === "stop" && protocol && ctx.wrote && (await checkFor(true)) === "done") return doneByChecks();
           if (verdict === "stop") {
             error = stall.kind === "recurring"
               ? `stalled: the same failure returned after ${stall.recurCount} separate fixes — ${stall.detail}`
@@ -636,6 +860,18 @@ export class Agent {
             if (sessionId) this.store?.setStatus(sessionId, "exhausted");
             this.bus.publish({ agentId: id, type: "error", payload: error, time: Date.now() });
             return { outcome: "exhausted", text: finalText, error };
+          }
+          const looping = repeat?.observe(reply.toolCalls) ?? "ok";
+          if (looping === "stop" && protocol && ctx.wrote && (await checkFor(true)) === "done") return doneByChecks();
+          if (looping === "stop") {
+            error = `looping: called ${repeat!.name} with the same arguments ${repeat!.count} times, even after being told to change course`;
+            if (sessionId) this.store?.setStatus(sessionId, "exhausted");
+            this.bus.publish({ agentId: id, type: "error", payload: error, time: Date.now() });
+            return { outcome: "exhausted", text: finalText, error };
+          }
+          if (looping === "nudge") {
+            this.bus.publish({ agentId: id, type: "warning", payload: `${repeat!.name} called ${repeat!.count} times with the same arguments — telling the agent to change course`, time: Date.now() });
+            this.push(turns, { role: "user", text: repeatNudge(repeat!.name, repeat!.count) }, sessionId);
           }
           if (verdict === "nudge") {
             const recurring = stall.kind === "recurring";
@@ -647,6 +883,8 @@ export class Agent {
           this.bus.publish({ agentId: id, type: "warning", payload: "interrupted by the operator", time: Date.now() });
         }
       }
+      // Out of turns with its files written: whether it's done is the checks' call, not the turn count's.
+      if (protocol && ctx.wrote && (await checkFor(true)) === "done") return doneByChecks();
       // Falling out of the maxTurns loop means the agent never finished. Reporting "done" here
       // marked the task complete, released its dependents, and fed the review gate whatever text
       // happened to be lying around — the failure was invisible to everything downstream.
@@ -680,13 +918,89 @@ export class Agent {
   // instead of failing the call: a 429 used to restart a whole task from scratch, and ended a
   // question, a plan or a debate outright. Interrupting still stops the wait at once.
   // `system` is overridden only by compaction, whose summarizer has its own prompt.
-  private async send(turns: Turn[], tools: ToolSpec[], onDelta?: OnDelta, system = this.config.systemPrompt): Promise<ProviderReply> {
+  private async send(turns: Turn[], tools: ToolSpec[], onDelta?: OnDelta, system = this.config.systemPrompt, format?: "json"): Promise<ProviderReply> {
+    return this.recoverTextCalls(await this.sendRaw(turns, tools, onDelta, system, format), tools);
+  }
+
+  // A model that wrote its tool call into the reply as text (the local profile's models do, now and
+  // then) gets it run as the call it meant — and the call goes into the history in the proper form,
+  // which is the example it follows next turn.
+  private recoverTextCalls(reply: ProviderReply, tools: ToolSpec[]): ProviderReply {
+    if (!this.profile.textToolCalls || reply.toolCalls.length > 0 || !reply.text || tools.length === 0) return reply;
+    const params = Object.fromEntries(tools.map((t) => [t.name, Object.keys((t.parameters as { properties?: Record<string, unknown> }).properties ?? {})]));
+    const found = extractTextToolCalls(reply.text, tools.map((t) => t.name), params);
+    if (!found) return reply;
+    this.bus.publish({ agentId: this.config.id, type: "thought", payload: `read ${found.calls.length} tool call(s) the model wrote as text`, time: Date.now() });
+    return { ...reply, text: found.rest, toolCalls: found.calls, raw: undefined };
+  }
+
+  // Runs the model check now if this agent's local model hasn't had it — before planning, so the
+  // planner knows which teammates can build.
+  async checkModel(): Promise<void> {
+    if (!(this.provider instanceof LocalProvider)) return;
+    await this.provider.check();
+  }
+
+  // What the model check (src/local/probe.ts) found out about this agent's local model, if any.
+  localProbe() {
+    return this.provider instanceof LocalProvider ? getInstalled(this.config.model)?.probe : undefined;
+  }
+
+  // One turn of the local action protocol: the reply should be a tool call, and is made one if it
+  // can be. In order — a model that only calls tools when made to is made to from the start;
+  // otherwise it gets the turn on its own, and a reply without a call is
+  //   1. a file pasted into the chat: saved through write_file (salvageFiles), as the call it meant;
+  //   2. a bare "done": the finish call it meant;
+  //   3. anything else: asked again, this time with the call forced — llama.cpp's grammar
+  //      (tool_choice "required"), or on MLX the reply started in the model's own call format. The
+  //      prose reply never enters the history.
+  // Thinking (for models that have it) is on for a task's first turn and right after a refusal, and
+  // off for the routine turns between, where it only burned the output budget.
+  // No streaming: a turn here is a tool call, and one written as text would stream into the chat as
+  // raw JSON or XML. The call shows when it runs.
+  private async localTurn(turns: Turn[], tools: ToolSpec[], _onDelta: OnDelta | undefined, think: boolean): Promise<ProviderReply> {
+    const onDelta = undefined;
+    const provider = this.provider instanceof LocalProvider ? this.provider : undefined;
+    const probe = this.localProbe();
+    const mlx = getInstalled(this.config.model)?.format === "mlx";
+    const thinking = probe?.thinking === "none" ? undefined : think ? undefined : false;
+    const opener = mlx ? (probe?.prefill ?? '<tool_call>\n{"name": "') : undefined;
+    const forced: TurnOptions = { ...(opener ? { prefill: opener } : { toolChoice: "required" as const }), thinking: false };
+    const mustForce = !!provider && probe?.toolMode === "forced";
+    if (provider) provider.next = mustForce ? forced : { thinking };
+    const first = this.settleLocal(await this.send(turns, tools, onDelta), mustForce ? forced.prefill : undefined);
+    if (first.toolCalls.length > 0 || !first.text || mustForce || !provider) return first;
+    this.bus.publish({ agentId: this.config.id, type: "thought", protocol: "rejected_turn", payload: "replied without a tool call — asking again with the call required", time: Date.now() });
+    provider.next = forced;
+    return this.settleLocal(await this.send(turns, tools, onDelta), forced.prefill);
+  }
+
+  // A local reply with no call, made into the call it meant when that's clear: files pasted into it
+  // are written, and "done" (also "I'm done", "the task is complete" — what a forced model says when
+  // it wanted to stop, after the call opener niti started for it) is finish.
+  private settleLocal(reply: ProviderReply, prefill?: string): ProviderReply {
+    if (reply.toolCalls.length > 0 || !reply.text) return reply;
+    const salvaged = salvageFiles(reply.text);
+    if (salvaged.length > 0) {
+      this.bus.publish({ agentId: this.config.id, type: "warning", protocol: "salvaged", payload: `saved ${salvaged.map((c) => c.input.path).join(", ")} from the reply (the model pasted ${salvaged.length > 1 ? "them" : "it"} instead of writing ${salvaged.length > 1 ? "them" : "it"})`, time: Date.now() });
+      return { ...reply, text: "", toolCalls: salvaged, raw: undefined };
+    }
+    // What it said after any call opener (niti's, or one it started itself and abandoned).
+    const said = (prefill && reply.text.startsWith(prefill) ? reply.text.slice(prefill.length) : reply.text).replace(/^\s*(<tool_call>\s*)?(\[TOOL_CALLS\]\[?)?\{\s*"name"\s*:\s*"/, "").trim();
+    const done = /^\W*(?:(?:i'?m|i am|i have|i've|the task is|task|all|everything is|it'?s|we'?re)\s+)?(done|finished|complete[d]?)\b\W*/i.exec(said);
+    if (done && said.length <= 400) {
+      return { ...reply, toolCalls: [{ id: `finish-${crypto.randomUUID().slice(0, 8)}`, name: "finish", input: { summary: said.slice(done[0].length).replace(/["}\]\s]+$/, "").trim() || "Done." } }], text: "", raw: undefined };
+    }
+    return reply;
+  }
+
+  private async sendRaw(turns: Turn[], tools: ToolSpec[], onDelta: OnDelta | undefined, system: string, format?: "json"): Promise<ProviderReply> {
     for (let attempt = 0; ; attempt++) {
       const signal = this.signal();
       if (signal.aborted) throw new Error("interrupted");
       try {
         // thinkingMode is read live, per call — POST /settings flips it mid-run.
-        const call = this.provider.send(system, turns, tools, onDelta, signal, this.settings.thinkingMode);
+        const call = this.provider.send(system, turns, tools, onDelta, signal, this.settings.thinkingMode, format);
         return await Promise.race([
           call,
           new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(new Error("interrupted")), { once: true })),
@@ -810,16 +1124,32 @@ export class Agent {
   }
 
   // Raw single call, no tools/events — used by the orchestrator to plan and to integrate.
-  async ask(prompt: string): Promise<string> {
+  // `json`: the caller parses the reply as JSON (planner, replan, integrate, the goal judge). The
+  // local profile has the runtime constrain the output to JSON, so it parses on the first try.
+  // `plan`: a planning step answered in plain lines (the local planner) — recorded like a JSON ask,
+  // and sampled cool on a local model so the lines come out in the asked-for form.
+  async ask(prompt: string, opts: { json?: boolean; plan?: boolean } = {}): Promise<string> {
     // Counted as busy like run()/respond(): the lead planning is the lead working. Without it, a
     // message typed while the plan was being made was refused ("isn't running") and lost; now it
     // queues and is read when this agent's work starts.
     this.inFlightCount++;
     let reply: ProviderReply;
+    // A JSON ask is the lead deciding something (a plan, a recovery, a verdict): kept, so that when
+    // it goes wrong the reply that caused it can be read.
+    if (opts.plan && this.provider instanceof LocalProvider) this.provider.next = { temperature: 0.2 };
+    const sessionId = opts.json || opts.plan ? this.store?.createSession({ agentId: this.config.id, kind: "plan", provider: this.config.provider, model: this.config.model }) : undefined;
     try {
-      reply = await this.send([{ role: "user", text: prompt }], []);
+      reply = await this.send([{ role: "user", text: prompt }], [], undefined, undefined, opts.json && this.profile.jsonAsks ? "json" : undefined);
+    } catch (err) {
+      if (sessionId) this.store?.setStatus(sessionId, "failed");
+      throw err;
     } finally {
       this.inFlightCount--;
+    }
+    if (sessionId) {
+      this.store?.appendMessage(sessionId, "user", toParts({ role: "user", text: prompt }));
+      this.store?.appendMessage(sessionId, "assistant", toParts({ role: "assistant", text: reply.text, toolCalls: [] }), reply.usage);
+      this.store?.setStatus(sessionId, "done");
     }
     // Recorded like every other call: the lead's planning, replanning, integrate and /debate turns
     // are usually the most expensive model on the team, and once went entirely off the books.
@@ -843,7 +1173,7 @@ export class Agent {
   // for a whole extra billed summarization whose result nothing read. The summary call goes through
   // send(), so a rate limit is waited out and /cancel interrupts it like any other call.
   private async compact(turns: Turn[], ctx: LoopCtx, reply: ProviderReply, context: number, label: string): Promise<boolean> {
-    if (reply.toolCalls.length === 0 || !reply.usage || !shouldAutoCompact(this.settings.autoCompact, this.contextFill(reply.usage), context, COMPACT_RATIO)) return false;
+    if (reply.toolCalls.length === 0 || !reply.usage || !shouldAutoCompact(this.settings.autoCompact, this.contextFill(reply.usage), context, this.profile.compactRatio)) return false;
     const before = turns.length;
     const summarizer: Provider = { send: (system, t, tools) => this.send(t, tools, undefined, system) };
     turns.splice(0, turns.length, ...(await compactTurns(turns, summarizer, undefined, (u) => this.record(u, undefined, false))));
@@ -968,7 +1298,8 @@ export class Agent {
   // peers exist) the coordination tools. ask_agent disappears once the ask-depth cap is reached.
   // `mcp` grants every MCP tool; otherwise a namespaced name has to be listed explicitly.
   private mcpAllowed(allowed: string[], name: string): boolean {
-    return allowed.includes("mcp") || allowed.includes(name);
+    // A blanket `mcp` is too many tools for a small model: the local profile takes named ones only.
+    return (this.profile.mcpBlanket && allowed.includes("mcp")) || allowed.includes(name);
   }
 
   private allowedMcpSpecs(allowed: string[]): ToolSpec[] {
@@ -977,7 +1308,10 @@ export class Agent {
 
   private buildTools(allowed: string[], ctx: LoopCtx): ToolSpec[] {
     const peers = this.messenger?.peers(this.config.id) ?? [];
-    const key = [allowed.join(","), ctx.forkDepth, ctx.askDepth, peers.map((p) => p.id).join(",")].join("|");
+    const profile = this.profile;
+    // web_search appears once a Tavily key is saved — mid-session too, so it is part of the key.
+    const search = webSearchConfigured();
+    const key = [profile.name, allowed.join(","), ctx.forkDepth, ctx.askDepth, peers.map((p) => p.id).join(","), search, !!ctx.protocol].join("|");
     if (this.toolsCache?.key === key) return this.toolsCache.specs;
 
     // Three independent tool sources, concatenated: the sandbox, MCP servers, and LSP servers.
@@ -987,11 +1321,11 @@ export class Agent {
     // entirely, so an agent restricted to `read_file` was still handed every write tool of every
     // configured MCP server — a field named allowedTools that did not bound the tools.
     // `"mcp"` in the list is the opt-in for "all of them", so the common case stays one word.
-    const specs = [...toolSpecs(allowed, { hashline: this.config.editFormat === "hashline" }), ...this.allowedMcpSpecs(allowed), ...lspToolSpecs(this.lsp)];
+    const specs = [...toolSpecs(allowed, { hashline: this.config.editFormat === "hashline" }), ...webToolSpecs(allowed, search), ...this.allowedMcpSpecs(allowed), ...lspToolSpecs(this.lsp)].filter((t) => !profile.dropTools.includes(t.name));
     // Offered even once the breadth budget is spent — fork() refuses it at call time instead.
     // Dropping it mid-task changed the tool list, which sits first in Anthropic's cache prefix, so
     // the whole cached conversation was rewritten at 1.25× on the next call.
-    if (ctx.forkDepth < MAX_FORK_DEPTH) {
+    if (profile.forks && ctx.forkDepth < MAX_FORK_DEPTH) {
       specs.push({
         name: "spawn_fork",
         description:
@@ -1024,6 +1358,13 @@ export class Agent {
         required: ["items"],
       },
     });
+    if (ctx.protocol) {
+      specs.push({
+        name: "finish",
+        description: "End the task. Call it only when everything the task asks for is in the files (or, for a review or question, when you have the answer). niti then checks the work; if a check fails you'll be told what to fix.",
+        parameters: { type: "object", properties: { summary: { type: "string", description: "one or two sentences: what you made or changed, or your answer" } }, required: ["summary"] },
+      });
+    }
     if (this.messenger) {
       // Team notes are useful even solo (a running scratchpad of decisions), unlike send_message/
       // ask_agent which need a teammate to exist — so these are added before the peers.length gate.
@@ -1088,7 +1429,7 @@ export class Agent {
   // keeps the full log of what happened. A masked read can no longer be pointed back to, so the
   // repeat-read record is dropped with it: the next read of that file comes back in full.
   private maskOldObservations(turns: Turn[], ctx: LoopCtx): void {
-    const { masked, savedChars } = maskObservations(turns);
+    const { masked, savedChars } = maskObservations(turns, { highWater: this.profile.maskHighWater });
     if (masked === 0) return;
     ctx.reads?.clear();
     this.bus.publish({ agentId: this.config.id, type: "thought", payload: `masked ${masked} old tool output(s), ~${Math.round(savedChars / 3)} tokens off every later turn`, time: Date.now() });
@@ -1098,13 +1439,14 @@ export class Agent {
   // usage figure describes a history that no longer exists, so only the fixed ceiling applies.
   private resultBudgetFor(reply: { usage?: Usage; toolCalls: ToolCall[] }, context: number, compacted: boolean): number | undefined {
     if (compacted || !reply.usage) return undefined;
-    return resultBudgetChars(this.contextFill(reply.usage) + reply.usage.outputTokens, context, COMPACT_RATIO, reply.toolCalls.length);
+    return resultBudgetChars(this.contextFill(reply.usage) + reply.usage.outputTokens, context, this.profile.compactRatio, reply.toolCalls.length);
   }
 
   // Bound one tool result before it enters the history (where it is re-sent on every later turn),
   // and answer a repeat of an unchanged read_file with a pointer to the copy already there.
   private admit(call: ToolCall, output: string, ctx: LoopCtx): string {
-    const limit = Math.min(ctx.resultBudget ?? MAX_RESULT_CHARS, MAX_RESULT_CHARS);
+    const max = this.profile.maxResultChars;
+    const limit = Math.min(ctx.resultBudget ?? max, max);
     let key: string | undefined;
     let hash: string | undefined;
     if (call.name === "read_file" && !output.startsWith("error:") && output.length >= 800) {
@@ -1295,10 +1637,58 @@ export class Agent {
   private async execToolInner(call: ToolCall, allowed: string[], ctx: LoopCtx, started: number): Promise<string> {
     const id = this.config.id;
     const sessionId = ctx.sessionId;
+    // A call the model got wrong in shape is answered with what to fix, before anything runs or
+    // anyone is asked to approve it.
+    const refuse = (message: string, shown: string) => {
+      this.bus.publish({ agentId: id, type: "error", payload: shown, time: Date.now(), ...this.endOf(call, started, false) });
+      return message;
+    };
+    if (call.parseError) return refuse(`error: ${call.name}: ${call.parseError}. Send the call again with a valid JSON object of arguments.`, `${call.name}: ${call.parseError}`);
+    // The list this loop offered (cached per loop shape — a task and a peer's question running at
+    // once on one agent are offered different tools).
+    const offered = this.buildTools(allowed, ctx);
+    const spec = offered.find((t) => t.name === call.name);
+    if (spec) {
+      const bad = checkArgs(spec, call.input);
+      if (bad) return refuse(bad, bad.replace(/^error: /, ""));
+    } else if (!(this.mcp?.has(call.name) ?? false) && !BUILTIN_TOOLS.has(call.name) && !LSP_TOOLS.has(call.name) && !WEB_TOOLS.has(call.name)) {
+      // A name that is no tool at all. A real tool this agent wasn't given falls through to the
+      // allowedTools gate below, which says exactly that.
+      return refuse(unknownToolMessage(call.name, offered.map((t) => t.name)), `${call.name}: not a tool this agent has`);
+    }
+    // A split task's teammates own their files (planner.ts names them): a local agent writing them
+    // undid the other's work, twice over, on a real run.
+    const lane = ctx.protocol && (call.name === "write_file" || call.name === "edit") ? teammateFile(ctx.task ?? "", String(call.input.path ?? ""), this.config.id) : undefined;
+    if (lane) return refuse(`error: ${lane.path} is ${lane.owner}'s part of this request — don't write it (or a copy of it elsewhere). Do your own part: if your code needs their file, use it where they put it (serve it from there, link it as it is); if you need something from ${lane.owner}, use send_message.`, `${lane.path} belongs to ${lane.owner}`);
     try {
       canonicalizeShellCall(call);
     } catch (err) {
       return `error: ${err instanceof Error ? err.message : err}`;
+    }
+    // niti's own folder holds the session, the team and the plan — nothing a local agent's task
+    // needs, and reading it cost one real run a dozen turns.
+    if (ctx.protocol && ["read_file", "grep", "glob"].includes(call.name)) {
+      const where = String(call.input.path ?? call.input.pattern ?? "");
+      if (/(^|\/)\.niti(\/|$)/.test(where)) return refuse("error: .niti is niti's own folder, not part of the project — your task already says what you need. Work on the project's files.", ".niti is niti's own folder");
+    }
+    if (ctx.protocol && call.name === "shell") {
+      const cmd = String(call.input.command ?? "");
+      const args = (call.input.args as string[] | undefined) ?? [];
+      // "PORT=3000 node server.js": a shell assignment, which isn't a program.
+      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(cmd)) return refuse(`error: "${cmd}" isn't a program — shell runs one program with its arguments, without shell assignments. ${startsServer(args[0] ?? "", args.slice(1)) ? "And don't start the server yourself: niti starts it, with PORT set, and checks it when you call finish." : "Pass settings as the program's arguments, or put them in a config file."}`, `shell: ${cmd} isn't a program`);
+      if (cmd === "find" || cmd === "ls" || cmd === "cat") {
+        if (args.some((a) => /(^|\/)\.niti(\/|$)/.test(a))) return refuse("error: .niti is niti's own folder, not part of the project — your task already says what you need.", ".niti is niti's own folder");
+      }
+      // Shell syntax in a program's arguments is passed to it literally: a small model's
+      // `mkdir public && ls` made directories named "&&" and "ls".
+      const op = args.find((a) => SHELL_OPERATORS.has(a) || /^\$\(|^`/.test(a));
+      if (op && !(op === ";" && cmd === "find")) return refuse(`error: shell runs one program with its arguments, not a shell line — "${op}" would reach ${cmd} as a literal argument. Make one call per command (and read output in full; there are no pipes or redirects). To check your work, call finish: niti then checks the pages, starts the server and tries its routes, and tells you what's wrong.`, `shell: "${op}" isn't shell syntax here`);
+      // Removing or moving a teammate's file is taking it away from them.
+      if (/^(rm|mv|unlink|trash)$/.test(cmd) || (cmd === "git" && args[0] === "rm") || (cmd === "find" && args.includes("-delete"))) {
+        const theirs = args.map((a) => teammateFile(ctx.task ?? "", a, this.config.id)).find(Boolean);
+        if (theirs) return refuse(`error: ${theirs.path} is ${theirs.owner}'s part of this request — don't delete or move it. If it's wrong, tell ${theirs.owner} with send_message.`, `${theirs.path} belongs to ${theirs.owner}`);
+        if (cmd === "find" && /Teammates' files:/.test(ctx.task ?? "")) return refuse("error: find -delete can remove teammates' files; delete your own files by name with rm.", "find -delete refused in a split task");
+      }
     }
     this.bus.publish({ agentId: id, type: "tool_call", payload: `${call.name} ${JSON.stringify(call.input)}`.slice(0, 180), time: Date.now(), callId: call.id, phase: "start", tool: call.name });
 
@@ -1317,6 +1707,7 @@ export class Agent {
     // Harness-internal state, not a sandboxed action: it touches no file and runs no command, so
     // it resolves above the permission gate exactly as the messaging tools do.
     if (call.name === "todo") {
+      ctx.todoCalls = (ctx.todoCalls ?? 0) + 1;
       const todos = (ctx.todos = parseTodos(call.input.items));
       this.bus.publish({ agentId: id, type: "todo", payload: renderTodos(todos), time: Date.now(), todos: todos.map((t) => ({ text: t.text, status: t.status })) });
       return todoAck(todos);
@@ -1378,7 +1769,11 @@ export class Agent {
       diff = writeFileDiff(before ?? null, String(call.input.content ?? ""));
     }
     // agent config → project config (+ --auto) → built-in safe-shell allowlist → built-in defaults → "ask".
-    const decision = resolvePermission([this.config.permissions, ...this.permissionLayers, SAFE_SHELL_RULES, DEFAULT_RULES], call.name, call.input, this.root);
+    // The web tools skip --auto: what leaves this Mac is asked about every time unless the user
+    // grants it for the agent or the session, or a permissions: block allows it by name.
+    const network = WEB_TOOLS.has(call.name);
+    const layers = network ? this.permissionLayers.filter((l) => l !== AUTO_RULES) : this.permissionLayers;
+    const decision = resolvePermission([this.config.permissions, ...layers, SAFE_SHELL_RULES, DEFAULT_RULES], call.name, call.input, this.root);
     // A deny is policy, not a question: it short-circuits without queuing an approval, and it holds
     // in headless mode too (where there is no approver and everything else would just run).
     if (decision === "deny") {
@@ -1389,12 +1784,14 @@ export class Agent {
     }
     // A config `allow` can never downgrade a dangerous command, nor one reaching outside the project.
     const mustAsk = dangerous || decision !== "allow";
+    let approved = false; // a person said yes to this exact call (not a rule, not --auto)
     if (this.approve && mustAsk) {
       // The approver sees the diff; the model never does. `edited` is merged back into this copy
       // (ApprovalQueue.answer writes into the object it was given), so an in-place edit from the
       // approval UI still reaches the tool call — minus the diff field itself.
       const forApproval: Record<string, unknown> = diff === undefined ? call.input : { ...call.input, diff };
       const ok = await this.approve(call.name, forApproval, dangerous);
+      approved = ok;
       if (forApproval !== call.input) {
         const { diff: _dropped, ...edited } = forApproval;
         Object.assign(call.input, edited);
@@ -1426,6 +1823,8 @@ export class Agent {
         output = await this.mcp!.call(call.name, call.input);
       } else if (LSP_TOOLS.has(call.name) && this.lsp) {
         output = await runLspTool(this.lsp, call.name, call.input, this.root);
+      } else if (WEB_TOOLS.has(call.name)) {
+        output = await runWebTool(call.name, call.input);
       } else {
         const sandboxCall = toSandboxCall(call);
         // Keyed on the *resolved* path: `src/api.ts`, `./src/api.ts` and `src/../src/api.ts` are
@@ -1458,7 +1857,7 @@ export class Agent {
             }
             this.onWrite?.(writeRel!); // the watcher keys on the *relative* path fs.watch reports
           }
-          output = await runTool(sandboxCall, allowed, this.root, { onOutput: this.streamOutput(call), allowOutside: outside && !!this.approve, sandbox: this.sandbox, hashline: this.config.editFormat === "hashline", signal: this.signal() }); // allowOutside: only ever past a human's yes
+          output = await runTool(sandboxCall, allowed, this.root, { onOutput: this.streamOutput(call), allowOutside: outside && !!this.approve, sandbox: this.sandbox, network: this.profile.shellNetwork || approved, ...(this.profile.actionProtocol ? { serverMs: 15_000 } : {}), hashline: this.config.editFormat === "hashline", signal: this.signal() }); // allowOutside / network: only ever past a human's yes
           // Only once the write actually landed. runTool throws on a failed write (a missing
           // directory, an `edit` whose oldString didn't match), and checkpointing before it meant
           // every failed attempt pushed an undo entry for a change that never happened — /undo
@@ -1480,6 +1879,7 @@ export class Agent {
       // Only reached when the write actually landed (runTool throws on a failed one), so a run
       // whose every edit missed is not sent off to a build that cannot have changed.
       if (mayWrite) ctx.wrote = true;
+      if (mayWrite && writeRel !== undefined) (ctx.written ??= new Set()).add(writeRel);
       // `before` is this file's content as of the first time this run touched it; recording it
       // only once is what makes a later revert recognisable as a revert.
       if (writeRel !== undefined && this.isCheckFile(writeRel) !== undefined) {

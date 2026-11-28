@@ -13,13 +13,16 @@ import { costOf } from "../providers/pricing.ts";
 import { buildFileGraph, trackedFiles, projectFiles, ignored } from "../graph/filegraph.ts";
 import { safePath } from "../tools/tools.ts";
 import { normalizePath } from "../permissions.ts";
-import { listCredentials, setCredential, removeCredential, type AuthCredential } from "../auth/auth-store.ts";
+import { listCredentials, setCredential, removeCredential, getCredential, type AuthCredential } from "../auth/auth-store.ts";
+import { webSearchConfigured, testTavilyKey } from "../tools/web.ts";
 import { saveAgents, setTheme, setAuto, setOption, PREF_DEFAULTS, type PrefKey } from "../config/config.ts";
 import { CommandRegistry } from "../commands/registry.ts";
 import type { AgentConfig } from "../agent/agent.ts";
 import { makeProvider } from "../providers/factory.ts";
 import { summarizeError, scrubSecrets } from "../providers/provider.ts";
 import { awakeMode } from "../awake.ts";
+import { localApi } from "../local/routes.ts";
+import { listInstalled } from "../local/store.ts";
 
 export interface ServerHandle {
   url: string;
@@ -61,6 +64,8 @@ export function startServer(
     theme?: string;
     prefs?: Partial<Record<PrefKey, boolean>>; // Config-tab flags from agents.yaml
     makeProvider?: typeof makeProvider;
+    localFetch?: typeof fetch; // the Hub, for /local/* (tests serve a fixture)
+    testSearchKey?: (key: string) => Promise<string | undefined>; // POST /websearch's check (tests: no network)
   } = {},
 ): ServerHandle {
   const token = opts.token ?? crypto.randomUUID();
@@ -110,6 +115,26 @@ export function startServer(
   };
 
   const servePalettes = (): Response => json(palettes);
+
+  // /local/*: the model marketplace, downloads and the local runtime. Progress events are live-only
+  // while bytes arrive; the terminal state of a download is replayed so a reconnecting client sees it.
+  const local = localApi(
+    {
+      download: (d) => engine.hub.publish({ kind: "local_download", download: d }, d.state !== "downloading" && d.state !== "verifying"),
+      runtime: (r) => {
+        engine.hub.publish({ kind: "local_runtime", runtime: r });
+        // Models that take turns for memory, said in the transcript of the agents they hold up.
+        const note = r.state === "waiting" ? `waiting for memory: ${r.waitingFor?.join(", ")} ${r.waitingFor && r.waitingFor.length > 1 ? "are" : "is"} using it — the models take turns` : r.state === "stopped" && r.reason === "swap" ? `${r.model} unloaded to make room for another model — it reloads on its next turn` : undefined;
+        if (note) {
+          for (const a of engine.agents.filter((x) => x.config.provider === "local" && x.config.model === r.model)) {
+            engine.bus.publish({ agentId: a.config.id, type: "thought", protocol: "model_swap", payload: note, time: Date.now() });
+          }
+        }
+      },
+    },
+    opts.localFetch,
+  );
+  engine.localDownloads = local.downloads;
 
   // buildFileGraph walks the project and reads every source file to extract imports — synchronously,
   // on the event loop. The graph page polls this, so a large repo stalled every other route
@@ -387,6 +412,9 @@ export function startServer(
         return json(await commands.run(engine, name, args ?? "", { origin }));
       }
 
+      const localRes = await local.handle(p, method, u, () => readBody(req));
+      if (localRes) return localRes;
+
       if (p === "/graph" && method === "GET") {
         try {
           return json(fileGraph(engine.root));
@@ -490,6 +518,8 @@ export function startServer(
       }
       if (p === "/models" && method === "GET") {
         const prov = u.searchParams.get("provider") ?? "";
+        // Models niti downloaded itself, most recently used first.
+        if (prov === "local") return json({ provider: prov, models: listInstalled().map((m) => m.id) });
         // Ollama and LM Studio: what is installed right now, not a list of names that might be.
         const local = await localModels(prov);
         return json({ provider: prov, models: local ?? CATALOG[prov]?.models ?? [] });
@@ -531,6 +561,22 @@ export function startServer(
         const prov = u.searchParams.get("provider") ?? "";
         removeCredential(prov);
         return json({ ok: true });
+      }
+
+      // Web search (Tavily): whether a key is saved, save one after testing it, or remove it. The
+      // key itself never comes back out — not here, not in /auth's redacted list, not to a phone.
+      if (p === "/websearch" && method === "GET") return json({ configured: webSearchConfigured(), saved: getCredential("tavily") !== undefined });
+      if (p === "/websearch" && method === "POST") {
+        const { key } = (await readBody(req)) as { key?: string };
+        if (typeof key !== "string" || !key.trim()) return json({ error: "expected {key}" }, 400);
+        const bad = await (opts.testSearchKey ?? testTavilyKey)(key.trim());
+        if (bad) return json({ error: bad }, 400);
+        setCredential({ provider: "tavily", type: "api", key: key.trim() });
+        return json({ ok: true, configured: true });
+      }
+      if (p === "/websearch" && method === "DELETE") {
+        removeCredential("tavily");
+        return json({ ok: true, configured: webSearchConfigured() });
       }
 
       if (p === "/worktree" && method === "GET") {

@@ -197,6 +197,9 @@ test("grep narrows by glob and reports an invalid regex instead of throwing", as
   expect(await runTool({ tool: "grep", pattern: "function total", glob: "*.ts" }, SEARCH, dir)).toContain("src/cart.ts:1:");
   expect(await runTool({ tool: "grep", pattern: "(unclosed" }, SEARCH, dir)).toContain("invalid regular expression");
   expect(await runTool({ tool: "grep", pattern: "nothing-matches-this" }, SEARCH, dir)).toContain("no matches");
+  // A file as the path searches that file; a path that isn't there says so.
+  expect(await runTool({ tool: "grep", pattern: "total", path: "src/cart.ts" }, SEARCH, dir)).toContain("src/cart.ts:1:");
+  expect(await runTool({ tool: "grep", pattern: "total", path: "checks" }, SEARCH, dir)).toContain("doesn't exist");
 });
 
 test("glob matches nested paths; list_dir marks directories", async () => {

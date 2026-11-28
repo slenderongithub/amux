@@ -8,10 +8,16 @@
 //   edit      — can it change existing code without clobbering it?
 //   verify    — does it notice and fix its own broken output?
 //   restraint — does it leave alone what it was not asked to touch?
+//   multistep — can it carry one change through several files without losing the thread?
+//
+// Tasks marked `suite: "local"` aim at what small local models get wrong (losing track across
+// files, editing before finding). They run with --suite local, or by default under the local
+// profile; the default suite stays the original seven so cloud baselines stay comparable.
 
 export interface Task {
   name: string;
-  tests: "navigate" | "edit" | "verify" | "restraint";
+  tests: "navigate" | "edit" | "verify" | "restraint" | "multistep";
+  suite?: "local";
   files: Record<string, string>;
   prompt: string;
   // Returns null when the task passed, or a one-line reason it failed. `read` is project-relative
@@ -186,6 +192,102 @@ export const TASKS: Task[] = [
       const index = read("src/routes/index.ts");
       if (!index?.includes("comments")) return "the new route was never exported from index.ts";
       if (!index.includes("users") || !index.includes("posts")) return "index.ts lost its existing exports";
+      return null;
+    },
+  },
+  {
+    name: "carry-a-rename-through-three-files",
+    tests: "multistep",
+    suite: "local",
+    files: {
+      "package.json": PKG,
+      "src/cli.ts": "import { help } from './help.ts';\n\nexport function parse(argv: string[]) {\n  return { verbose: argv.includes('--verbose'), help: argv.includes('--help') ? help() : '' };\n}\n",
+      "src/help.ts": "export function help(): string {\n  return 'usage: tool [--verbose] [--help]\\n  --verbose  print every step';\n}\n",
+      "README.md": "# tool\n\nRun `tool --verbose` to print every step.\n",
+    },
+    prompt: "Rename the --verbose flag to --debug everywhere: the parser, the help text and the README. Keep everything else as it is.",
+    check: (read) => {
+      for (const f of ["src/cli.ts", "src/help.ts", "README.md"]) {
+        const t = read(f) ?? "";
+        if (t.includes("--verbose")) return `${f} still mentions --verbose`;
+        if (!t.includes("--debug")) return `${f} never got --debug`;
+      }
+      if (!read("src/cli.ts")!.includes("--help")) return "src/cli.ts lost --help";
+      if (!read("src/help.ts")!.includes("print every step")) return "the help text lost its description";
+      return null;
+    },
+  },
+  {
+    name: "find-the-check-before-fixing-it",
+    tests: "navigate",
+    suite: "local",
+    files: {
+      "package.json": PKG,
+      ...Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`src/orders/step-${i}.ts`, `export const step${i} = (n: number) => n * ${i + 1};\n`])),
+      "src/orders/validate.ts": "export function validate(order: { quantity: number }): void {\n  if (order.quantity < 0) throw new Error('invalid quantity');\n}\n",
+    },
+    prompt: "Orders with a quantity of 0 are accepted, but they should be rejected with the 'invalid quantity' error like negative ones are. Fix it.",
+    check: (read) => {
+      const v = read("src/orders/validate.ts") ?? "";
+      if (!/quantity\s*(<=\s*0|<\s*1)/.test(v)) return "validate.ts still accepts a quantity of 0";
+      if (!v.includes("invalid quantity")) return "the error message changed";
+      for (let i = 0; i < 12; i++) if (!(read(`src/orders/step-${i}.ts`) ?? "").includes(`n * ${i + 1}`)) return `step-${i}.ts was changed`;
+      return null;
+    },
+  },
+  // What a local model failed at outright before the action protocol: deleting, running, styling.
+  {
+    name: "delete-the-dead-module",
+    tests: "edit",
+    suite: "local",
+    files: {
+      "package.json": PKG,
+      "src/index.ts": "import { greet } from './greet.ts';\nconsole.log(greet('world'));\n",
+      "src/greet.ts": "export const greet = (n: string) => `hello ${n}`;\n",
+      "src/legacy-greet.ts": "// unused since the rewrite\nexport const oldGreet = (n: string) => 'hi ' + n;\n",
+    },
+    prompt: "src/legacy-greet.ts isn't used anywhere any more. Delete it.",
+    check: (read) => {
+      if (read("src/legacy-greet.ts") !== undefined) return "src/legacy-greet.ts still exists";
+      if (!(read("src/greet.ts") ?? "").includes("hello")) return "src/greet.ts was changed or removed";
+      if (!(read("src/index.ts") ?? "").includes("greet('world')")) return "src/index.ts was changed";
+      return null;
+    },
+  },
+  {
+    name: "run-the-generator",
+    tests: "multistep",
+    suite: "local",
+    files: {
+      "package.json": PKG,
+      "gen.js": "const fs = require('fs');\nconst rows = [1, 2, 3].map((n) => `item ${n}: ${n * n}`);\nfs.writeFileSync('squares.txt', rows.join('\\n') + '\\n');\n",
+    },
+    prompt: "Run gen.js with node, and tell me what squares.txt says. Don't write squares.txt yourself.",
+    check: (read) => {
+      const t = read("squares.txt");
+      if (t === undefined) return "squares.txt was never generated (gen.js wasn't run)";
+      if (!t.includes("item 3: 9")) return "squares.txt doesn't hold what gen.js writes";
+      if (read("gen.js")?.includes("item ${n}") !== true) return "gen.js was changed";
+      return null;
+    },
+  },
+  {
+    name: "style-a-landing-page",
+    tests: "multistep",
+    suite: "local",
+    files: { "package.json": PKG },
+    prompt: "Make a stunning landing page for Bean There, a small coffee roaster: index.html and styles.css.",
+    check: (read) => {
+      const html = read("index.html") ?? "";
+      const css = read("styles.css") ?? "";
+      if (!html) return "no index.html";
+      if (!/href=["']styles\.css["']/.test(html)) return "index.html doesn't link styles.css";
+      if (!/bean there/i.test(html)) return "the page never names Bean There";
+      if (/lorem ipsum|123-456-7890|example\.com/i.test(html)) return "placeholder copy left in";
+      if ((css.match(/\{/g) ?? []).length < 15) return "styles.css is barely styled";
+      if (!/@media/.test(css)) return "no media query";
+      if (!/:hover/.test(css)) return "no hover states";
+      if (!/fonts\.googleapis|@font-face/.test(html + css) && /font-family\s*:\s*(arial|helvetica|sans-serif)/i.test(css)) return "default fonts only";
       return null;
     },
   },

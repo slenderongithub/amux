@@ -29,22 +29,23 @@ How it fits with the rest of the repo: `../project_context.md`.
 Notifications (approval waiting, goal ended, errors, a Mac going offline) open the right session, or
 the approval sheet straight away. They say what happened, never code or commands.
 
-## Shared code, not copies
+## Shared code
 
-- `../src/remote/protocol.ts`: the wire protocol, pairing and encryption (with the core and relay).
-- `../niti-app/src/renderer/src/lib/`: the desktop app's session reducer, types, humanize, identity,
-  diff and format. The phone folds a project's events with the same reducer as the desktop.
-- `../niti-app/src/renderer/src/assets/avatars/`: the agents' pixel avatars.
-
-Metro watches those folders (`metro.config.js`). A change to any of them is checked against this
-app too.
+- `../src/remote/protocol.ts`: the wire protocol, pairing and encryption (with the core and relay),
+  imported, not copied. Metro watches that folder (`metro.config.js`); a change to it is checked
+  against this app too.
+- `src/shared/`: the session reducer, types, humanize, identity, diff and format, with their tests.
+  They came from the Electron desktop app, which was retired in November 2026 for the Rust app
+  (`niti-desktop/`); the phone now owns them.
+- `assets/avatars/`: the agents' pixel avatars, from the same app.
 
 ## Design
 
-It wears the desktop app's design language, redrawn for a phone, and must keep doing so:
+It wears the Electron desktop app's design language, redrawn for a phone. That app was retired in
+November 2026; the phone moves to the Rust app's look (`niti-desktop/src/ui/theme.rs`) in a later
+pass. Until then:
 
-- **Colours**: the same tokens (`src/lib/colors.ts`). `colors.test.ts` reads
-  `niti-app/src/renderer/src/styles/globals.css` and fails if any value drifts.
+- **Colours**: the phone's own tokens (`src/lib/colors.ts`), the Electron app's palette as it was.
 - **Type**: Inter for words, JetBrains Mono for anything code-shaped (models, paths, commands,
   numbers in columns), two points above the desktop's scale (`src/lib/theme.ts`).
 - **Components** (`src/components/ui.tsx`): the desktop's shadcn variants as React Native
@@ -53,7 +54,9 @@ It wears the desktop app's design language, redrawn for a phone, and must keep d
   braille Spinner and the `niti.` wordmark.
 - **Patterns** (`src/components/items.tsx`, `avatar.tsx`): the agents rail (avatars that blink and
   bob, model in mono, context bars, the lead's ★), transcript rows (tool one-liners with a check or a
-  spinner, shell and diff blocks, notes by tone, your messages as bubbles), lowercase status words.
+  spinner, shell and diff blocks, notes by tone, your messages as bubbles, the card niti's acceptance
+  checks on a local agent's work make: failures with what to fix, what passed folded), lowercase
+  status words.
 - **Phone rules**: every control reaches 44pt; motion stops under Reduce Motion (one shared clock,
   `src/lib/ticker.ts`); haptics and Face ID are native. Nothing else is: iOS draws its own title bar,
   alerts, action sheets, part-height sheets and switches in Liquid Glass, which ignores niti's colours,

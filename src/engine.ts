@@ -9,7 +9,7 @@ import { Bus } from "./events/bus.ts";
 import { MessageBus, USER, type Messenger } from "./messaging/message-bus.ts";
 import { Orchestrator } from "./orchestrator/orchestrator.ts";
 import { LockRegistry } from "./orchestrator/locks.ts";
-import { ApprovalQueue } from "./approval.ts";
+import { ApprovalQueue, DEFAULT_APPROVAL_TIMEOUT_MS } from "./approval.ts";
 import { UsageTracker } from "./usage.ts";
 import { defaultSettings, type RuntimeSettings } from "./settings.ts";
 import { runProject, resumeProject, type RunnerDeps, type RunResult } from "./orchestrator/runner.ts";
@@ -26,7 +26,8 @@ import type { SessionStore } from "./store/session-store.ts";
 import type { AuditLog } from "./store/audit-log.ts";
 import { AUTO_RULES, type PermissionRules } from "./permissions.ts";
 import { watchProject, type ProjectWatcher } from "./watch.ts";
-import { TOOL_GUIDANCE, HASHLINE_GUIDANCE } from "./tools/tools.ts";
+import { HASHLINE_GUIDANCE } from "./tools/tools.ts";
+import { profileFor, capInstructions, type Profile } from "./agent/profile.ts";
 import { saveTasks, resumeConversation } from "./session.ts";
 import { release as releaseAwake } from "./awake.ts";
 import { GoalLoop, type GoalHost, type RoundResult } from "./goal.ts";
@@ -48,6 +49,7 @@ interface EngineOptions {
   lsp?: LspRegistry; // present → diagnostics/hover available to every agent, alongside MCP
   watch?: boolean; // true → emit external_change events for edits made outside niti
   maxTurns?: number; // `maxTurns:` from agents.yaml — tool-loop cap per agent turn
+  approvalTimeoutMs?: number; // `approvalTimeout:` from agents.yaml; unanswered approvals are refused after it (0 = never)
   worktree?: boolean; // isolate each run's file writes in a fresh git worktree instead of the real root
   // `verify:` from agents.yaml. Command lines an agent's changes must pass before it may report
   // done; omitted → detected from the project (a typecheck/build script, go build, cargo check);
@@ -92,6 +94,9 @@ export class Engine {
   readonly bootId = crypto.randomUUID().slice(0, 8);
   // Remote control (src/remote/bridge.ts), when the server started it.
   remote?: RemoteBridge;
+  // The server's local-model downloads (src/local/routes.ts), so /models get reports through the
+  // same progress events the app's Models page shows. Absent in headless runs.
+  localDownloads?: { start(repo: string, quant: string): Promise<{ id: string; total: number }> };
   // Headless only: tool calls refused because there was no one to approve them. A model can still
   // report its task "done" after every write was refused, so the CLI's exit code reads this rather
   // than trusting the task statuses alone.
@@ -102,6 +107,9 @@ export class Engine {
   private byId = new Map<string, Agent>();
   // agent id → the systemPrompt as written in agents.yaml, before any suffix was appended.
   private declaredPrompts = new Map<string, string>();
+  // The finished system prompt for a config: its own prompt, the project's instructions, the map and
+  // the guidance for its profile and model family. Kept so /model can rebuild it for the new model.
+  private composePrompt: (c: AgentConfig) => string = (c) => c.systemPrompt;
   private readonly permissionLayers: PermissionRules[];
   private busy = false;
   private cancelled = false;
@@ -115,7 +123,7 @@ export class Engine {
     this.persist = opts.persist;
     this.store = opts.store;
     this.audit = opts.audit;
-    this.approvals = new ApprovalQueue(opts.audit);
+    this.approvals = new ApprovalQueue(opts.audit, opts.approvalTimeoutMs ?? DEFAULT_APPROVAL_TIMEOUT_MS);
     this.root = opts.root ?? process.cwd();
     this.lsp = opts.lsp;
     this.mcp = opts.mcp;
@@ -189,13 +197,27 @@ export class Engine {
     // Built once, not per agent: it walks the tree and shells out to git, and every agent gets the
     // same map. Placed in the system prompt (ahead of the conversation) so a provider's cache
     // prefix still matches call to call — see anthropic.ts's cache_control placement.
-    const mapSection = opts.repoMap === false || broadRoot ? "" : repoMapSection(this.root);
+    // One map per profile (a local model gets a shorter one), built on first need.
+    const maps = new Map<string, string>();
+    const mapFor = (p: Profile) => {
+      if (opts.repoMap === false || broadRoot) return "";
+      if (!maps.has(p.name)) {
+        const { hint, ...mapOpts } = p.repoMap;
+        maps.set(p.name, repoMapSection(this.root, mapOpts, hint));
+      }
+      return maps.get(p.name)!;
+    };
+    // Per agent, because two agents on the same team routinely run different model families — and
+    // since profiles, some on this Mac and some in the cloud. The steering is appended last so it
+    // qualifies the shared guidance rather than being buried above it.
+    this.composePrompt = (c) => {
+      const p = profileFor(c);
+      return (this.declaredPrompts.get(c.id) ?? c.systemPrompt) + capInstructions(opts.systemSuffix ?? "", p.instructionsMax) + mapFor(p) + p.guidance + (c.editFormat === "hashline" ? HASHLINE_GUIDANCE : "") + steeringFor(c.provider, c.model);
+    };
 
     for (const c of opts.configs) {
       this.declaredPrompts.set(c.id, c.systemPrompt);
-      // Per agent, because two agents on the same team routinely run different model families.
-      // Appended last so it qualifies the shared guidance rather than being buried above it.
-      const cfg = { ...c, systemPrompt: c.systemPrompt + (opts.systemSuffix ?? "") + mapSection + TOOL_GUIDANCE + (c.editFormat === "hashline" ? HASHLINE_GUIDANCE : "") + steeringFor(c.provider, c.model) };
+      const cfg = { ...c, systemPrompt: this.composePrompt(c) };
       // A missing key (revoked, keychain wiped, never set) must not take the whole server down —
       // that would crash boot before the handshake line prints, leaving the TUI staring at an EOF
       // with no way back in short of editing agents.yaml by hand. Defer the failure to first use,
@@ -257,6 +279,8 @@ export class Engine {
       this.hub.publish({ kind: "agent_message", message: m, time: m.time });
     });
     this.approvals.onChange(() => this.hub.publish({ kind: "approval_request", requests: this.pendingApprovals() }));
+    this.approvals.onExpire = (r) =>
+      this.bus.publish({ agentId: r.agentId, type: "warning", payload: `${r.tool} was denied automatically: nobody answered the approval in time`, time: Date.now() });
     // Resume: reseed the notes board from disk so a note written before a restart is still visible.
     if (this.store) this.messageBus.hydrateNotes(this.store.listNotes());
     this.goal = new GoalLoop(this.goalHost());
@@ -339,8 +363,8 @@ export class Engine {
     return this.busy || this.goal.active;
   }
 
-  pendingApprovals(): { id: number; agentId: string; tool: string; input: Record<string, unknown>; dangerous: boolean }[] {
-    return this.approvals.queued().map((r) => ({ id: r.id, agentId: r.agentId, tool: r.tool, input: r.input, dangerous: r.forceAsk }));
+  pendingApprovals(): { id: number; agentId: string; tool: string; input: Record<string, unknown>; dangerous: boolean; expiresAt?: number }[] {
+    return this.approvals.queued().map((r) => ({ id: r.id, agentId: r.agentId, tool: r.tool, input: r.input, dangerous: r.forceAsk, ...(r.expiresAt ? { expiresAt: r.expiresAt } : {}) }));
   }
 
   // Run a goal end-to-end: plan → schedule → integrate. Emits session start/end and persists tasks.
@@ -759,6 +783,9 @@ export class Engine {
     try {
       const p = this.makeProvider({ ...agent.config, provider, model, baseURL: url });
       agent.reconfigure(provider, model, p, url);
+      // The guidance, map and steering follow the model: a switch to (or from) a model on this Mac
+      // changes the profile, and a switch between families changes the steering.
+      agent.config.systemPrompt = this.composePrompt(agent.config);
     } catch (err) {
       return err instanceof Error ? err.message : String(err);
     }

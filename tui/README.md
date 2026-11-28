@@ -9,7 +9,7 @@ terminal. It is three pieces built from this repo:
 | `niti-core` | `../src/` | The engine (Bun/TypeScript). `niti` spawns it and drives it over local HTTP + SSE. It also runs headless for scripts and CI. |
 | web dashboard | `../web/` | A browser view served by `niti-core --web`: live force-graph, tasks, messages, usage, approvals, prompts. |
 
-The desktop app (`../niti-app/`) is the same product in a window, over the same engine; the iPhone app
+The desktop app (`../niti-desktop/`, Rust and GPUI) is the same product in a window, over the same engine; the iPhone app
 (`../niti-mobile/`) controls a running core remotely. How they all fit: `../project_context.md`.
 
 ## Build and run
@@ -34,7 +34,9 @@ The published package (`@slenderbuilds/niti` on npm) ships per-platform binaries
 3. **Session.** A title bar (with the goal, awake and remote chips), the agents' transcripts (all
    side by side, or one), the Agents panel, the Files panel (the project tree marked M edited, A
    created, · read; enter views a file, `e` opens it in `$EDITOR`), the task board and connected
-   LSP/MCP servers, the prompt, and a footer of the keys in force.
+   LSP/MCP servers, the prompt, and a footer of the keys in force. After an update the session opens
+   on what's new: "Updated to 0.4.10. Got 3 features, 5 bug fixes, and 1 other change." and the list.
+   An approval nobody answers is denied after `approvalTimeout` (5 minutes), with a countdown.
 
 **Keys**
 
@@ -57,9 +59,31 @@ The published package (`@slenderbuilds/niti` on npm) ships per-platform binaries
 
 **Commands** come from the engine, so every front end has the same ones: `/goal`, `/cancel`, `/awake`,
 `/remote`, `/auto`, `/manual`, `/rewind`, `/branch`, `/model`, `/agents`, `/tasks`, `/status`, `/cost`,
-`/sessions`, `/skills`, `/mcp`, `/lsp`, `/permissions`, `/debate`, `/export`, `/resume`, `/clear`, `/init`,
+`/sessions`, `/skills`, `/models`, `/mcp`, `/lsp`, `/permissions`, `/debate`, `/export`, `/resume`, `/clear`, `/init`,
 `/help`, plus project commands in `.niti/commands/*.md`. While a goal runs, what you type is a note to
 its next round, and the header shows the round.
+
+**Local models and the web.** A teammate can run on this Mac: provider `local`, model
+`<huggingface repo>:<quant>` (the picker lists what you've downloaded). niti downloads models itself
+and runs them on its own engines, with no Ollama or LM Studio needed: GGUF on a bundled llama.cpp, and
+on Apple Silicon also MLX, on Apple's mlx-lm (fetched once, about 140 MB, the first time an MLX model
+runs; ids end in `:mlx`). Models you already have in LM Studio's folder or the Hugging Face cache can
+be added in place (`niti-core models found`, then `add`), with no second download. To get one, use
+`niti-core models` (below) or the desktop app's Models page. Local agents use the harness's local
+profile (`profile: local|standard` on an agent overrides it): short guidance, fewer tools, earlier
+compaction, and a guard against repeated calls. Their shell has no internet unless you approve the
+command. niti checks each local model once, before its first task (`/models check <id>` runs it again,
+`/models doctor <id>` adds the engines' recent errors; `/models list` shows ready, partly ready or chat
+only). Every turn of a local task is one tool call, and niti checks the work before a task counts as done:
+the transcript shows `⚠ niti checked the work — not done yet` with each failing check (`✖` must fix, `⚠`
+worth fixing), which goes back to the agent to fix. A chat-only model answers and reviews but never
+gets work that changes files. Models that don't fit in memory together take turns, and the transcript
+says when one waits. New teams get the `web` tools:
+- `web_fetch` reads a page;
+- `lookup` checks npm, PyPI, crates.io, Go, GitHub, Stack Overflow and Wikipedia;
+- `web_search` runs once a free Tavily key is saved (`niti-core auth login tavily`).
+
+Every web call asks, even under `/auto`.
 
 **Themes**: graphite, obsidian, ember, tide, dusk and moss, each in dark and light
 (`internal/theme/palettes.json`, shared with the web dashboard).
@@ -72,7 +96,11 @@ niti-core resume                   # finish the last session's leftovers
 niti-core init                     # setup wizard
 niti-core serve [--port=N]         # the server the TUI starts
 niti-core --web ["<task>"]         # server + the web dashboard
-niti-core auth login|list|logout <provider> · login copilot
+niti-core auth login|list|logout <provider> · login copilot · auth login tavily
+niti-core models [recommended]     # models that run well here and can call tools
+niti-core models search <query>    # the Hugging Face catalogue
+niti-core models get <repo>[:<quant>]   # download (the best quant for this Mac by default)
+niti-core models list · found · add <id> · rm <repo>:<quant>
 niti-core audit verify             # check the tool-call log's hash chain
 niti-core trust check|grant
 # flags: --auto · --worktree · --trust · --show-url · --version
@@ -89,6 +117,7 @@ internal/session/    the live view: transcript, tool feed, diffs, approvals, age
 internal/theme/      palettes and avatars
 internal/trust/      the trust prompt
 internal/ui/         shared list, panel and layout widgets
+internal/whatsnew/   what changed since the last version run (changelog.json, drafted by bun run bump)
 ```
 
 ## Check it
@@ -100,5 +129,5 @@ zsh ../scripts/e2e/run.sh      # the whole CLI end to end: core API, remote path
 ```
 
 The end-to-end run uses the repo's scripted model (`scripts/e2e/fakellm.ts`), so it needs no network
-and costs nothing. A change here has its matching change in the desktop app (`../niti-app/`); see
+and costs nothing. A change here has its matching change in the desktop app (`../niti-desktop/`); see
 `../CLAUDE.md`.

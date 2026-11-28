@@ -5,7 +5,7 @@ import type { LucideIcon } from "lucide-react-native";
 import { alpha, fonts, radius, space, TOUCH, type, useReduceMotion, useTheme, type ColorToken, type Weight } from "@/lib/theme";
 import { useTick } from "@/lib/ticker";
 
-// The desktop app's building blocks (its shadcn/ui primitives in niti-app/src/renderer/src/components),
+// The Electron desktop app's building blocks (its shadcn/ui primitives, before it was retired),
 // redrawn for React Native on the same tokens: the same variants, radii, weights and quiet density,
 // with every control reaching Apple's 44pt touch target.
 
@@ -171,7 +171,7 @@ export function Button({
   );
 }
 
-// shadcn's Switch (niti-app's components/ui/switch.tsx), in place of iOS's, whose thumb is Liquid
+// shadcn's Switch (as the Electron app had it), in place of iOS's, whose thumb is Liquid
 // Glass now: a primary track when on, the input colour when off, a round thumb that slides across.
 // The track is drawn larger than the desktop's and the tap area reaches 44pt.
 export function Switch({ value, onValueChange, accessibilityLabel, disabled }: { value: boolean; onValueChange: (v: boolean) => void; accessibilityLabel: string; disabled?: boolean }) {

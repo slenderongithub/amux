@@ -7,7 +7,8 @@ Eyes already closed in the drawing (a wink, a laugh) are left alone.
 
 The one avatar pipeline for both products; the source drawings sit beside this script.
   web/avatars/niti{n}.png, niti{n}-blink.png                                 128px, dashboard + graph
-  niti-app/src/renderer/src/assets/avatars/niti{n}.png, niti{n}-blink.png   256px, the desktop app
+  niti-mobile/assets/avatars/niti{n}.png, niti{n}-blink.png                  256px, the iPhone app
+(The Rust desktop app draws its own avatars: niti-desktop/assets/avatars.)
 
   python3 scripts/avatars/make-avatars.py        (needs Pillow)
 """
@@ -124,7 +125,7 @@ def square(im, size):
 
 
 web_dir = ROOT / "web/avatars"
-app_dir = ROOT / "niti-app/src/renderer/src/assets/avatars"
+app_dir = ROOT / "niti-mobile/assets/avatars"
 web_dir.mkdir(parents=True, exist_ok=True)
 app_dir.mkdir(parents=True, exist_ok=True)
 for n in range(1, 7):
