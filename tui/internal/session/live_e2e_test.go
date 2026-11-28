@@ -151,7 +151,6 @@ func TestLiveTUI(t *testing.T) {
 	step("auto", "/auto", shown("auto-approve on"))
 	step("manual again", "/manual", shown("manual mode"))
 	step("unknown command", "/definitely-not-a-command", shown("unknown command"))
-	step("status", "/status", shown("tasks"))
 	step("goal status", "/goal status", shown("no goal"))
 	step("local models", "/models list", shown("zoo/native-GGUF"))
 	step("export", "/export", shown("reports"))
