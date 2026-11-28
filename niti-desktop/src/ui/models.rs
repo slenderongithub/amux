@@ -1103,6 +1103,9 @@ pub fn render(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
             let api = ws.api.clone();
             let v: AnyView = cx.new(|cx| ModelsView::new(me, api, window, cx)).into();
             ws.pages.insert(Page::Models, v.clone());
+            if let Some(demo) = ws.demo_models.clone() {
+                demo_catalog(ws, demo, cx);
+            }
             v
         }
     };
@@ -1138,6 +1141,7 @@ pub fn act_for_harness(ws: &mut Workspace, act: &str, cx: &mut Context<Workspace
 
 /// For the demo: show this catalogue as if Hugging Face had returned it, in every tab.
 pub fn demo_catalog(ws: &mut Workspace, result: CatalogResult, cx: &mut Context<Workspace>) {
+    ws.demo_models = Some(result.clone());
     let Some(v) = ws.pages.get(&Page::Models) else { return };
     let Ok(m) = v.clone().downcast::<ModelsView>() else { return };
     m.update(cx, |m, cx| {

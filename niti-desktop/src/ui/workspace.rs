@@ -153,6 +153,8 @@ pub struct Workspace {
     _subs: Vec<Subscription>,
     /// NITI_DESKTOP_SMOKE / NITI_DESKTOP_TOUR: the real app drives itself.
     pub harness: Option<super::harness::Harness>,
+    /// Demo mode's model catalogue, for the Models page to show whenever it's created.
+    pub demo_models: Option<crate::core::types::CatalogResult>,
 }
 
 actions!(
@@ -323,6 +325,7 @@ impl Workspace {
             dash: super::dashboard::DashUi::new(window, cx),
             _subs: vec![sub],
             harness: super::harness::Harness::from_env(),
+            demo_models: None,
         };
         ws.call(cx, |api| api.commands(), |this, r, cx| {
             if let Ok(c) = r {
