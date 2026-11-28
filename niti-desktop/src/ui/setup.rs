@@ -1249,7 +1249,6 @@ impl TeamSetup {
             .bg(t.muted.opacity(0.4))
             .child(div().px(px(24.)).pb(px(12.)).pt(px(20.)).child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(t.muted_fg).child("YOUR TEAM")))
             .child(col)
-            .child(div().border_t_1().border_color(t.border).px(px(24.)).py(px(16.)).text_size(px(12.)).line_height(relative(1.6)).text_color(t.muted_fg).child("Teammates work in parallel on tasks the lead hands out, message each other, and review each other's work."))
     }
 }
 

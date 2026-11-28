@@ -17,7 +17,7 @@ use std::time::Duration;
 use super::app::{ToastKind, prefs, update_prefs};
 use super::kit::{self, ic, icon};
 use super::model_parts::{capability_badges, download_bar, engine_install_bar, fit_badge, format_badge, is_active, model_name, monogram, quant_label, readiness_badge};
-use super::theme::{MONO, R_LG, R_XL, Tokens, tint, tokens};
+use super::theme::{MONO, R_LG, Tokens, tint, tokens};
 use super::workspace::{Answer, Confirm, Page, Workspace};
 use crate::core::api::Api;
 use crate::core::types::{CatalogModel, CatalogQuery, CatalogResult, DownloadProgress, Fit, FoundModel, InstalledModel, LocalDevice, ModelDetail, RuntimeStatus, now_ms};
@@ -386,7 +386,7 @@ impl Render for ModelsView {
         let inst_label = if self.installed.is_empty() { "Installed".to_string() } else { format!("Installed  {}", self.installed.len()) };
         let tabs = kit::segmented(
             "models-tab",
-            &[("Recommended for this Mac", Some("sparkles")), ("All models", Some("search")), (&inst_label, Some("hard-drive"))],
+            &[("Recommended", None), ("All models", None), (&inst_label, None)],
             tab_idx,
             0.,
             {
@@ -398,43 +398,37 @@ impl Render for ModelsView {
             cx,
         );
 
+        // Minimal (the owner): the title and this Mac in one quiet line; tabs and filters under it.
+        let dev_line = self.device.as_ref().map(|d| {
+            let loaded = d.runtime.iter().filter(|r| r.state == "ready" || r.state == "loading").count();
+            let mut parts = vec![d.device.chip.trim_start_matches("Apple ").to_string(), format!("{} memory", fmt_bytes(d.device.total_memory)), format!("{} for models", fmt_bytes(d.device.gpu_budget)), format!("{} downloaded", fmt_bytes(installed_bytes))];
+            if loaded > 0 {
+                parts.push(format!("{loaded} loaded"));
+            }
+            parts.join("  ·  ")
+        });
         let header = div()
             .flex_none()
-            .border_b_1()
-            .border_color(t.border)
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_end()
-                    .gap_x(px(24.))
-                    .gap_y(px(12.))
-                    .px(px(24.))
-                    .pt(px(24.))
-                    .pb(px(16.))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .child(div().text_size(px(23.)).line_height(px(30.)).font_weight(FontWeight::MEDIUM).child("Models"))
-                            .child(div().mt(px(4.)).text_size(px(12.5)).text_color(t.muted_fg).child("Open models that run on this Mac — private, offline, and free to use.")),
-                    )
-                    .child(device_strip(self.device.as_ref(), installed_bytes, &t)),
-            )
+            .px(px(24.))
+            .pt(px(20.))
+            .pb(px(12.))
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .child(div().flex().items_baseline().gap(px(16.)).child(div().text_size(px(23.)).line_height(px(30.)).font_weight(FontWeight::MEDIUM).child("Models")).children(dev_line.map(|l| div().ml_auto().text_size(px(12.)).text_color(t.muted_fg).child(l))))
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .items_center()
                     .gap(px(8.))
-                    .px(px(24.))
-                    .pb(px(12.))
                     .child(tabs)
                     .when(self.tab == "all", |d| d.child(self.filters(&t, cx)))
                     .when(self.loading && self.tab != "installed" && self.result.as_ref().is_some_and(|r| !r.models.is_empty()), |d| d.child(div().ml_auto().child(kit::spinner("models-loading", t.muted_fg, cx)))),
             );
 
         let runtime_warn = self.device.as_ref().filter(|d| !d.runtime_available).map(|_| {
-            div().flex().items_center().gap(px(8.)).border_b_1().border_color(t.border).bg(tint(t.warning, 8.)).px(px(24.)).py(px(8.)).text_size(px(12.5)).text_color(t.warning).child(icon("triangle-alert", 16., t.warning)).child("The local model runtime isn't installed with this copy of niti, so downloaded models can't run yet. Reinstall niti to get it.")
+            div().flex().items_center().gap(px(8.)).border_b_1().border_color(t.border).bg(tint(t.warning, 8.)).px(px(24.)).py(px(8.)).text_size(px(12.5)).text_color(t.warning).child("The local runtime is missing from this copy of niti. Reinstall niti to run models.")
         });
 
         let body = self.body(&t, downloading, window, cx);
@@ -448,33 +442,9 @@ impl Render for ModelsView {
             .flex_col()
             .child(header)
             .children(runtime_warn)
-            .child(div().id("models-scroll").flex_1().min_h_0().overflow_y_scroll().child(div().mx_auto().w_full().max_w(px(1152.)).px(px(24.)).py(px(20.)).child(div().relative().w_full().child(measure).child(body))))
+            .child(div().id("models-scroll").flex_1().min_h_0().overflow_y_scroll().child(div().w_full().px(px(24.)).pt(px(4.)).pb(px(24.)).child(div().relative().w_full().child(measure).child(body))))
             .children(self.sheet(&t, cx))
     }
-}
-
-fn device_strip(device: Option<&LocalDevice>, installed_bytes: f64, t: &Tokens) -> AnyElement {
-    let Some(d) = device else {
-        return div().ml_auto().h(px(40.)).w(px(320.)).rounded(px(R_LG)).bg(t.muted).into_any_element();
-    };
-    let chip = |ic_name: &str, label: String, sub: &str, accent: bool| {
-        div().flex().items_center().gap(px(8.)).bg(t.card).px(px(12.)).py(px(6.)).child(icon(ic_name, 16., t.muted_fg)).child(div().child(div().font_weight(FontWeight::MEDIUM).text_size(px(12.)).when(accent, |d| d.text_color(t.primary)).child(label)).child(div().text_size(px(10.5)).text_color(t.muted_fg).child(sub.to_string())))
-    };
-    let loaded = d.runtime.iter().filter(|r| r.state == "ready" || r.state == "loading").count();
-    div()
-        .ml_auto()
-        .flex()
-        .gap(px(1.))
-        .overflow_hidden()
-        .rounded(px(R_LG))
-        .border_1()
-        .border_color(t.border)
-        .bg(t.border)
-        .child(chip("cpu", d.device.chip.trim_start_matches("Apple ").to_string(), &format!("{} unified memory", fmt_bytes(d.device.total_memory)), false))
-        .child(chip("gauge", fmt_bytes(d.device.gpu_budget), "for models (GPU)", false))
-        .child(chip("hard-drive", fmt_bytes(installed_bytes), "downloaded", false))
-        .when(loaded > 0, |s| s.child(chip("sparkles", format!("{loaded} loaded"), "running now", true)))
-        .into_any_element()
 }
 
 /// A select: an outline button with a dropdown of options.
@@ -511,7 +481,7 @@ impl ModelsView {
             .gap(px(8.))
             .child(
                 div().min_w(px(224.)).flex_1().child(
-                    Input::new(&self.search).prefix(icon("search", 16., t.muted_fg)).when(has_q, |i| {
+                    Input::new(&self.search).prefix(icon("search", 14., t.muted_fg)).when(has_q, |i| {
                         i.suffix(Button::new("models-clear").ghost().xsmall().icon(ic("x")).on_click(cx.listener(|m, _, window, cx| m.search.update(cx, |s, cx| s.set_value("", window, cx)))))
                     }),
                 ),
@@ -522,22 +492,17 @@ impl ModelsView {
             .child(
                 div()
                     .flex()
-                    .child(Button::new("f-tools").outline().icon(ic("wrench")).label("Tools").selected(self.tools).tooltip("Only models that can use tools").on_click(cx.listener(|m, _, _, cx| {
+                    .child(Button::new("f-tools").outline().label("Tools").selected(self.tools).tooltip("Only models that can use tools").on_click(cx.listener(|m, _, _, cx| {
                         m.tools = !m.tools;
                         m.save_prefs(cx);
                         cx.notify();
                     })))
-                    .child(Button::new("f-fits").outline().icon(ic("gauge")).label("Fits this Mac").selected(self.fits).tooltip("Only models that fit this Mac").on_click(cx.listener(|m, _, _, cx| {
+                    .child(Button::new("f-fits").outline().label("Fits this Mac").selected(self.fits).tooltip("Only models that fit this Mac").on_click(cx.listener(|m, _, _, cx| {
                         m.fits = !m.fits;
                         m.save_prefs(cx);
                         cx.notify();
                     }))),
             )
-    }
-
-    fn cols(&self) -> u16 {
-        let w = self.grid_w.get();
-        (((w + 12.) / (290. + 12.)).floor() as u16).max(1)
     }
 
     fn body(&mut self, t: &Tokens, downloading: bool, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -576,28 +541,10 @@ impl ModelsView {
             );
         }
         let models: Vec<CatalogModel> = self.result.as_ref().map(|r| r.models.clone()).unwrap_or_default();
-        let cols = self.cols();
         if self.loading && models.is_empty() {
-            let mut g = div().grid().grid_cols(cols).gap(px(12.));
-            for i in 0..9 {
-                let sk = |w: Length, h: f32| div().w(w).h(px(h)).rounded(px(6.)).bg(t.muted);
-                g = g.child(
-                    div()
-                        .id(("sk", i as usize))
-                        .h(px(224.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(12.))
-                        .rounded(px(R_XL - 4.))
-                        .border_1()
-                        .border_color(t.border)
-                        .p(px(16.))
-                        .child(div().flex().gap(px(12.)).child(div().size(px(36.)).rounded(px(R_LG - 2.)).bg(t.muted)).child(div().flex_1().flex().flex_col().gap(px(8.)).child(sk(relative(0.66).into(), 16.)).child(sk(relative(0.33).into(), 12.))))
-                        .child(sk(relative(0.5).into(), 20.))
-                        .child(sk(relative(1.).into(), 64.))
-                        .child(div().mt_auto().child(sk(relative(1.).into(), 32.)))
-                        .with_animation(("skp", i as usize), Animation::new(Duration::from_millis(1400)).repeat(), |d, p| d.opacity(0.55 + 0.45 * (1. - (p * std::f32::consts::TAU).cos()) / 2.)),
-                );
+            let mut g = div().flex().flex_col();
+            for i in 0..10 {
+                g = g.child(div().id(("sk", i as usize)).h(px(52.)).flex().items_center().gap(px(16.)).px(px(12.)).border_b_1().border_color(t.border).child(div().w(relative(0.3)).h(px(12.)).rounded(px(4.)).bg(t.muted)).child(div().ml_auto().w(px(240.)).h(px(12.)).rounded(px(4.)).bg(t.muted)).with_animation(("skp", i as usize), Animation::new(Duration::from_millis(1400)).repeat(), |d, p| d.opacity(0.55 + 0.45 * (1. - (p * std::f32::consts::TAU).cos()) / 2.)));
             }
             return g.into_any_element();
         }
@@ -629,32 +576,23 @@ impl ModelsView {
             };
             return div().py(px(56.)).child(kit::empty_state("search-x", title, (self.tab == "recommended").then(|| "Browse All models for smaller quantizations that may still fit.".into()), false, t).when(self.tab != "recommended", |d| d.child(col)).children(action)).into_any_element();
         }
-        let mut grid = div().grid().grid_cols(cols).gap(px(12.));
+        let head = div().flex().items_center().gap(px(16.)).h(px(34.)).px(px(12.)).border_b_1().border_color(t.border).text_size(px(11.5)).text_color(t.muted_fg).child(div().flex_1().child("Model")).child(div().w(px(64.)).text_right().child("Size")).child(div().w(px(64.)).text_right().child("Context")).child(div().w(px(76.)).text_right().child("Downloads")).child(div().w(px(84.)).child("Fit")).child(div().w(px(150.)).child("File")).child(div().w(px(112.)));
+        let mut list = div().flex().flex_col().child(head);
         for (i, m) in models.iter().enumerate() {
-            grid = grid.child(self.card(m, i, t, cx));
+            list = list.child(self.card(m, i, t, cx));
         }
-        div()
-            .flex()
-            .flex_col()
-            .when(self.tab == "recommended", |d| {
-                d.child(div().mb(px(16.)).text_size(px(12.5)).text_color(t.muted_fg).child(format!(
-                    "The most downloaded models that can work as agents — they call tools — and run well in {} of GPU memory. One per model family; each gets the quantization that fits best.",
-                    self.device.as_ref().map(|d| fmt_bytes(d.device.gpu_budget)).unwrap_or("this Mac's".into())
-                )))
-            })
-            .child(grid)
-            .into_any_element()
+        list.into_any_element()
     }
 
     #[allow(clippy::too_many_arguments)]
     fn download_action(&self, key: &str, installed: bool, d: Option<&DownloadProgress>, disabled: bool, reason: &str, size: Option<f64>, start: impl Fn(&mut Self, &mut Context<Self>) + 'static, cancel: impl Fn(&mut Self, &mut Context<Self>) + 'static, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         if installed {
-            return div().flex().items_center().gap(px(6.)).h(px(28.)).px(px(10.)).rounded(px(8.)).border_1().border_color(tint(t.success, 30.)).bg(tint(t.success, 10.)).text_size(px(12.)).text_color(t.success).child(icon("check-circle", 14., t.success)).child("Installed").into_any_element();
+            return div().flex().items_center().h(px(22.)).px(px(8.)).rounded(px(5.)).bg(tint(t.success, 14.)).text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(t.success).child("Installed").into_any_element();
         }
         if let Some(d) = d.filter(|d| is_active(Some(d))) {
             return div().flex().items_center().gap(px(8.)).min_w(px(180.)).child(div().flex_1().child(download_bar(key, d, false, cx))).child(Button::new(SharedString::from(format!("{key}-cancel"))).ghost().xsmall().icon(ic("x")).tooltip("Cancel").on_click(cx.listener(move |m, _, _, cx| cancel(m, cx)))).into_any_element();
         }
-        let mut b = Button::new(SharedString::from(format!("{key}-dl"))).primary().small().icon(ic("download")).label(if d.is_some_and(|d| d.state == "error") { "Retry" } else { "Download" }).disabled(disabled).on_click(cx.listener(move |m, _, _, cx| start(m, cx)));
+        let mut b = Button::new(SharedString::from(format!("{key}-dl"))).outline().xsmall().label(if d.is_some_and(|d| d.state == "error") { "Retry" } else { "Download" }).disabled(disabled).on_click(cx.listener(move |m, _, _, cx| start(m, cx)));
         if let Some(s) = size {
             b = b.child(div().ml(px(4.)).opacity(0.75).child(fmt_bytes(s)));
         }
@@ -678,71 +616,54 @@ impl ModelsView {
             (Some(p), Some(q)) => {
                 let (r1, q1, n1) = (m.repo.clone(), p.quant.clone(), m.name.clone());
                 let cid = id.clone().unwrap_or_default();
+                let _ = q;
                 div()
                     .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .w_full()
-                    .child(div().id(SharedString::from(format!("{}-q", m.repo))).mr_auto().min_w_0().truncate().font_family(MONO).text_size(px(11.)).text_color(t.muted_fg).tooltip(kit::tip("The quantization picked for this Mac")).child(format!("{}{}", quant_label(&p.quant, &m.repo), q.size.map(|s| format!(" · {}{}", if q.estimated == Some(true) { "~" } else { "" }, fmt_bytes(s))).unwrap_or_default())))
                     .child(self.download_action(&m.repo, installed, download, wont_fit || m.gated, if m.gated { "Gated by its authors — pick another upload of this model." } else { "Needs more memory than this Mac has." }, None, move |mv, cx| mv.start(r1.clone(), q1.clone(), n1.clone(), cx), move |mv, cx| mv.cancel(cid.clone(), cx), t, cx))
                     .into_any_element()
             }
-            _ => div().text_size(px(11.5)).text_color(t.muted_fg).child("Open for the files in this repo").into_any_element(),
+            _ => div().text_size(px(12.)).text_color(t.muted_fg).child("Open").into_any_element(),
         };
-        let p = t.primary;
+        let _ = stat;
+        let hover = t.muted.opacity(0.5);
+        let fit = pick.as_ref().map(|p| p.fit.clone());
+        let file = match (&pick, &quant) {
+            (Some(p), Some(q)) => format!("{}{}", quant_label(&p.quant, &m.repo), q.size.map(|s| format!(" · {}", fmt_bytes(s))).unwrap_or_default()),
+            _ => "—".into(),
+        };
+        let _ = now;
         div()
             .id(SharedString::from(format!("card-{}", m.repo)))
-            .relative()
-            .h_full()
             .flex()
-            .flex_col()
-            .gap(px(12.))
-            .overflow_hidden()
-            .rounded(px(R_XL - 4.))
-            .border_1()
+            .items_center()
+            .gap(px(16.))
+            .h(px(52.))
+            .px(px(12.))
+            .border_b_1()
             .border_color(t.border)
-            .bg(t.card)
-            .pt(px(16.))
             .cursor_pointer()
-            .hover(move |s| s.border_color(p.opacity(0.35)).shadow_md())
+            .hover(move |s| s.bg(hover))
             .on_click(cx.listener(move |mv, _, _, cx| mv.open_sheet(&repo, cx)))
             .child(
                 div()
                     .flex()
-                    .items_start()
-                    .gap(px(12.))
-                    .px(px(16.))
-                    .child(monogram(&m.author, 36., t))
-                    .child(div().flex().flex_col().flex_1().min_w_0().child(div().truncate().text_size(px(14.)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).child(m.name.clone())).child(div().flex().min_w_0().text_size(px(12.)).text_color(t.muted_fg).child(div().truncate().child(m.author.clone())).when_some(m.architecture.clone(), |d, a| d.child(div().truncate().font_family(MONO).opacity(0.7).child(format!(" · {a}"))))))
-                    .when_some(pick.as_ref().map(|p| p.fit.clone()), |d, f| d.child(fit_badge(SharedString::from(format!("{}-fit", m.repo)), &f, t))),
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(div().min_w_0().truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(m.name.clone()))
+                    .child(div().flex_none().text_size(px(12.)).text_color(t.muted_fg).child(m.author.clone()))
+                    .when(!m.tools, |d| d.child(div().flex_none().text_size(px(11.)).text_color(t.muted_fg).child("chat only"))),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    .px(px(16.))
-                    .child(div().flex().flex_wrap().items_center().gap(px(4.)).child(format_badge(SharedString::from(format!("{}-fmt", m.repo)), Some(&m.format), t)).child(capability_badges(&m.repo, m.tools, m.thinking, m.license.as_deref(), t)))
-                    .child(
-                        div()
-                            .grid()
-                            .grid_cols(2)
-                            .gap_x(px(12.))
-                            .gap_y(px(6.))
-                            .text_size(px(11.5))
-                            .text_color(t.muted_fg)
-                            .child(stat("arrow-down-to-line", "Downloads this month", fmt_count(m.downloads), false))
-                            .child(stat("heart", "Likes", fmt_count(m.likes), false))
-                            .child(stat("layers", "Parameters", fmt_params(m.params), false))
-                            .child(stat("scan-text", "Context window", m.context_length.map(|c| format!("{}k ctx", (c / 1024.).round())).unwrap_or("—".into()), false))
-                            .child(stat("clock", "Last updated", m.last_modified.as_deref().and_then(parse_iso).map(|ms| format!("updated {}", fmt_ago(ms, now))).unwrap_or("—".into()), true)),
-                    ),
-            )
-            .child(div().id(SharedString::from(format!("{}-foot", m.repo))).mt_auto().flex().items_center().border_t_1().border_color(t.border).px(px(16.)).py(px(12.)).on_click(|_, _, cx| cx.stop_propagation()).child(footer))
-            .with_animation(SharedString::from(format!("card-in-{}", m.repo)), Animation::new(Duration::from_millis(220 + index.min(12) as u64 * 25)).with_easing(ease_out_quint()), move |d, p| {
-                let k = index.min(12) as f32 * 25. / (220. + index.min(12) as f32 * 25.);
-                let q = ((p - k) / (1. - k)).clamp(0., 1.);
-                d.opacity(q).top(px((1. - q) * 8.))
+            .child(div().w(px(64.)).text_right().font_family(MONO).text_size(px(12.)).child(fmt_params(m.params)))
+            .child(div().w(px(64.)).text_right().font_family(MONO).text_size(px(12.)).text_color(t.muted_fg).child(m.context_length.map(|c| format!("{}k", (c / 1024.).round())).unwrap_or("—".into())))
+            .child(div().w(px(76.)).text_right().font_family(MONO).text_size(px(12.)).text_color(t.muted_fg).child(fmt_count(m.downloads)))
+            .child(div().w(px(84.)).flex().children(fit.map(|f| fit_badge(SharedString::from(format!("{}-fit", m.repo)), &f, t))))
+            .child(div().w(px(150.)).truncate().font_family(MONO).text_size(px(11.5)).text_color(t.muted_fg).child(file))
+            .child(div().id(SharedString::from(format!("{}-foot", m.repo))).w(px(112.)).flex().justify_end().on_click(|_, _, cx| cx.stop_propagation()).child(footer))
+            .with_animation(SharedString::from(format!("card-in-{}", m.repo)), Animation::new(Duration::from_millis(200 + index.min(14) as u64 * 18)).with_easing(ease_out_quint()), move |d, p| {
+                let k = index.min(14) as f32 * 18. / (200. + index.min(14) as f32 * 18.);
+                d.opacity(((p - k) / (1. - k)).clamp(0., 1.))
             })
             .into_any_element()
     }

@@ -285,7 +285,7 @@ impl SettingsView {
 // --- building blocks -----------------------------------------------------------------------
 
 fn heading(title: &str, description: Option<&str>, t: &Tokens) -> Div {
-    div().h(px(56.)).flex().flex_col().justify_center().child(div().truncate().text_size(px(23.)).line_height(px(30.)).font_weight(FontWeight::MEDIUM).child(title.to_string())).when_some(description, |d, s| d.child(div().truncate().text_size(px(12.5)).text_color(t.muted_fg).child(s.to_string())))
+    div().h(px(56.)).flex().flex_col().justify_center().child(div().truncate().text_size(px(23.)).line_height(px(30.)).font_weight(FontWeight::MEDIUM).child(title.to_string())).when(description.is_some() && false, |d| d.text_color(t.muted_fg))
 }
 
 fn row(title: &str, description: Option<AnyElement>, icon_name: Option<&str>, control: impl IntoElement, first: bool, t: &Tokens) -> Div {
@@ -715,7 +715,6 @@ impl SettingsView {
                     }))))
                 })
                 .into_any_element(),
-            div().flex().items_start().gap(px(8.)).px(px(4.)).text_size(px(12.)).line_height(px(18.)).text_color(t.muted_fg).child(div().mt(px(2.)).child(icon("book-open", 14., t.muted_fg))).child("Agents get the web tools when `web` is in their tools (new teams include it). Pages from private or local addresses are never fetched.").into_any_element(),
         ]
     }
 

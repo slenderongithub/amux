@@ -203,6 +203,19 @@ pub fn start(cx: &mut Context<Workspace>) {
             w.dash.inspect = None;
             cx.notify();
         });
+        // Tokens, all time: the heatmap and the history.
+        let _ = this.update(cx, |w, cx| {
+            w.go(Page::Tokens, cx);
+            w.tok.all_time = true;
+            super::tokens_page::load(w, cx);
+            cx.notify();
+        });
+        cx.background_executor().timer(Duration::from_millis(900)).await;
+        shot("tokens-all-time", tour, cx).await;
+        let _ = this.update(cx, |w, cx| {
+            w.tok.all_time = false;
+            cx.notify();
+        });
         // Every settings section.
         for s in super::settings::sections() {
             let Some(win) = cx.update(|cx| cx.windows().first().copied()) else { break };

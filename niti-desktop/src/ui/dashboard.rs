@@ -104,8 +104,8 @@ pub fn render(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace
     let tasks_tile = kit::stat_tile_with("list-checks", "Tasks", tasks_value, kit::stack_bar("dash-tasks", &[(c.done as f64, t.success), (c.running as f64, t.info), (c.pending as f64, t.muted_fg.opacity(0.3)), (c.failed as f64, t.destructive)], 4., cx).into_any_element(), None, &t);
     tiles = tiles.child(tasks_tile);
     tiles = tiles.child(kit::stat_tile("zap", "Tokens", kit::rolling("dash-tok", total, fmt_tokens, cx), Some(format!("{} model calls", s.totals.calls).into()), None, &t));
-    tiles = tiles.child(kit::stat_tile("coins", "Cost", div().child(fmt_cost(s.cost, s.cost_known)).into_any_element(), Some("this session".into()), Some(t.success), &t));
-    let appr_tile = kit::stat_tile("bell", "Waiting on you", div().when(n_appr > 0, |d| d.text_color(t.warning)).child(n_appr.to_string()).into_any_element(), Some(if n_appr > 0 { "click to review" } else { "no approvals pending" }.into()), (n_appr > 0).then_some(t.warning), &t)
+    tiles = tiles.child(kit::stat_tile("coins", "Cost", div().child(fmt_cost(s.cost, s.cost_known)).into_any_element(), None, Some(t.success), &t));
+    let appr_tile = kit::stat_tile("bell", "Waiting on you", div().when(n_appr > 0, |d| d.text_color(t.warning)).child(n_appr.to_string()).into_any_element(), None, (n_appr > 0).then_some(t.warning), &t)
         .when(n_appr > 0, |d| d.border_color(t.warning.opacity(0.5)).bg(tint(t.warning, 5.)))
         .id("dash-appr")
         .when(n_appr > 0, |d| d.cursor_pointer().on_click(cx.listener(|w, _, _, cx| w.show_approvals(cx))));
@@ -177,7 +177,7 @@ pub fn render(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace
                 })),
         );
     }
-    let agents_card = kit::section("Agents", Some("Their last steps, newest on the right".into()), None, None, div().id("dash-agents").size_full().overflow_y_scroll().child(agents_list), true, &t).flex_1().min_w_0().min_h(px(220.)).max_h(px(340.));
+    let agents_card = kit::section("Agents", None, None, None, div().id("dash-agents").size_full().overflow_y_scroll().child(agents_list), true, &t).flex_1().min_w_0().min_h(px(220.)).max_h(px(340.));
 
     let files_body: AnyElement = if changed.is_empty() {
         div().size_full().p(px(16.)).child(kit::empty_state("file-diff", "No files changed yet", Some("Files the agents create or edit appear here.".into()), true, &t)).into_any_element()

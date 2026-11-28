@@ -79,8 +79,6 @@ fn toggle_open(w: &mut Workspace, key: &str) {
 }
 
 pub fn render(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) -> AnyElement {
-    let t = tokens(cx).clone();
-    let show_rail = !ws.focus_mode;
     let show_context = ws.context_pane && !ws.focus_mode;
     ws.load_files(cx);
 
@@ -99,10 +97,9 @@ pub fn render(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
             d.child(div().absolute().right(px(8.)).top(px(6.)).child(Button::new("show-files").ghost().xsmall().icon(ic("folder-tree")).tooltip("Show files").on_click(cx.listener(|w, _, _, cx| w.toggle_context_pane(Some(true), cx)))))
         });
 
-    let mut group = h_resizable(SharedString::from(format!("session-{show_rail}-{show_context}")));
-    if show_rail {
-        group = group.child(resizable_panel().size(px(248.)).size_range(px(232.)..px(420.)).child(div().size_full().border_r_1().border_color(t.border).child(agents_rail(ws, cx))));
-    }
+    // No agents column: the rail lists the team and the tabs switch between them (the owner:
+    // minimal, nothing said twice). An agent's menu lives on its tab.
+    let mut group = h_resizable(SharedString::from(format!("session-{show_context}")));
     group = group.child(resizable_panel().child(main));
     if show_context {
         group = group.child(resizable_panel().size(px(280.)).size_range(px(240.)..px(560.)).child(context_pane(ws, cx)));
@@ -149,63 +146,6 @@ fn run_header(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<AnyElem
 
 // --- the agents rail -------------------------------------------------------------------------
 
-fn section(title: impl Into<SharedString>, action: Option<AnyElement>, body: impl IntoElement, t: &Tokens) -> Div {
-    div()
-        .px(px(12.))
-        .pb(px(16.))
-        .child(div().flex().items_center().gap(px(8.)).h(px(32.)).px(px(4.)).child(div().flex_1().min_w_0().truncate().child(kit::eyebrow(title.into(), t))).children(action))
-        .child(body)
-}
-
-fn agents_rail(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl IntoElement {
-    let t = tokens(cx).clone();
-    let c = ws.s.task_counts();
-    let mut team = div().flex().flex_col().gap(px(4.));
-    let agents: Vec<AgentView> = ws.s.ordered().cloned().collect();
-    for a in &agents {
-        let lead = ws.s.lead_id.as_deref() == Some(&a.id);
-        let sel = ws.focused_agent.as_deref() == Some(&a.id);
-        team = team.child(agent_row(a, lead, sel, cx));
-    }
-    let mut col = div().id("agents-rail").size_full().overflow_y_scroll().pt(px(12.)).child(section(format!("Team · {}", agents.len()), None, team, &t));
-
-    if !ws.s.tasks.is_empty() {
-        let mut list = div().flex().flex_col().gap(px(2.));
-        for task in ws.s.tasks.iter().take(12) {
-            let who = ws.s.agent(task.assigned_to.as_deref().or(task.role.as_deref()).unwrap_or(""));
-            list = list.child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(px(9.))
-                    .rounded(px(R_SM))
-                    .px(px(4.))
-                    .py(px(5.))
-                    .text_size(px(12.5))
-                    .line_height(px(18.))
-                    .child(div().mt(px(2.)).flex_none().child(task_icon(task.status, &t)))
-                    .child(div().flex_1().min_w_0().when(task.status == TaskStatus::Done, |d| d.text_color(t.muted_fg)).child(task.description.clone()))
-                    .when_some(who, |d, a| d.child(div().mt(px(1.)).flex_none().child(img(SharedString::from(format!("avatars/niti{}.png", a.index % 6 + 1))).size(px(14.))))),
-            );
-        }
-        let pct = if c.total > 0 { c.done as f32 * 100.0 / c.total as f32 } else { 0.0 };
-        let board = Button::new("rail-board").ghost().xsmall().label("Board").icon(ic("arrow-right")).on_click(cx.listener(|w, _, _, cx| w.go(super::workspace::Page::Tasks, cx)));
-        col = col.child(section(format!("Tasks · {}/{}", c.done, c.total), Some(board.into_any_element()), div().child(div().mx(px(4.)).mb(px(8.)).child(kit::bar("rail-tasks", pct, 4., t.success, cx))).child(list), &t));
-    }
-
-    if !ws.info.mcp.is_empty() || !ws.info.lsp.is_empty() {
-        let mut list = div().flex().flex_col().gap(px(4.)).px(px(4.)).text_size(px(12.));
-        for l in &ws.info.lsp {
-            list = list.child(div().flex().items_center().gap(px(8.)).child(div().size(px(6.)).rounded_full().bg(if l.running { t.success } else { t.muted_fg.opacity(0.4) })).child(icon("cpu", 12., t.muted_fg)).child(div().flex_1().min_w_0().truncate().child(l.name.clone())).child(div().text_size(px(10.5)).text_color(t.muted_fg).child("lsp")));
-        }
-        for m in &ws.info.mcp {
-            list = list.child(div().flex().items_center().gap(px(8.)).child(div().size(px(6.)).rounded_full().bg(t.success)).child(icon("cpu", 12., t.muted_fg)).child(div().flex_1().min_w_0().truncate().child(m.name.clone())).child(div().text_size(px(10.5)).text_color(t.muted_fg).child(format!("{} tools", m.tools))));
-        }
-        col = col.child(section("Connected", None, list, &t));
-    }
-    col
-}
-
 pub fn task_glyph(s: TaskStatus, t: &Tokens) -> (&'static str, Hsla) {
     match s {
         TaskStatus::Done => ("●", t.success),
@@ -225,76 +165,35 @@ pub fn task_icon(s: TaskStatus, t: &Tokens) -> AnyElement {
     }
 }
 
-fn agent_row(a: &AgentView, lead: bool, selected: bool, cx: &mut Context<Workspace>) -> impl IntoElement {
-    let t = tokens(cx).clone();
-    let color = t.agent(a.index);
-    let ctx = a.ctx_pct() as f32;
-    let id = a.id.clone();
+/// An agent's menu (right-click its tab): focus, switch model, message mid-task, the dashboard.
+fn agent_menu(el: Stateful<Div>, a: &AgentView, cx: &mut Context<Workspace>) -> impl IntoElement {
     let (id1, id2, id3) = (a.id.clone(), a.id.clone(), a.id.clone());
     let working = a.status == AgentStatus::Working;
     let me = cx.entity().downgrade();
     let role = a.cfg.role.clone();
-    div()
-        .id(SharedString::from(format!("rail-{}", a.id)))
-        .relative()
-        .flex()
-        .flex_col()
-        .gap(px(8.))
-        .w_full()
-        .p(px(10.))
-        .rounded(px(R_LG))
-        .border_1()
-        .border_color(if selected { t.border } else { transparent_black() })
-        .when(selected, |d| d.bg(t.card).shadow(kit::soft_shadow(&t)))
-        .when(!selected, |d| d.hover(|s| s.bg(t.muted.opacity(0.6))))
-        .cursor_pointer()
-        .when(selected, |d| d.child(div().absolute().left_0().top(px(12.)).bottom(px(12.)).w(px(3.)).rounded_full().bg(color)))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .min_w_0()
-                .child(kit::avatar(a.index, 28., working, lead, Some(a.status), cx))
-                .child(div().flex().flex_col().flex_1().min_w_0().child(div().truncate().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).line_height(px(20.)).child(a.cfg.role.clone())).child(div().truncate().font_family(MONO).text_size(px(11.)).line_height(px(16.)).text_color(t.muted_fg).child(a.cfg.model.clone()))),
-        )
-        .when(working && !a.activity.is_empty(), |d| d.child(div().flex().items_center().gap(px(6.)).min_w_0().text_size(px(11.)).line_height(px(16.)).text_color(t.muted_fg).child(kit::spinner(SharedString::from(format!("rail-spin-{}", a.id)), t.primary, cx)).child(div().truncate().child(a.activity.clone()))))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .min_w_0()
-                .child(div().flex_1().min_w_0().child(kit::bar(SharedString::from(format!("rail-ctx-{}", a.id)), ctx, 4., if ctx >= 80. { t.destructive } else if ctx >= 60. { t.warning } else { color }, cx)))
-                .child(div().w(px(44.)).flex_none().text_right().font_family(MONO).text_size(px(10.5)).text_color(t.muted_fg).child(fmt_tokens(a.usage.input_tokens + a.usage.output_tokens))),
-        )
-        .on_click(cx.listener(move |w, _, _, cx| {
-            let next = if w.focused_agent.as_deref() == Some(&id) { None } else { Some(id.clone()) };
-            w.focus_agent(next, cx);
+    el.context_menu(move |menu, _, _| {
+        let (m1, m2, m3, m4) = (me.clone(), me.clone(), me.clone(), me.clone());
+        let (i1, i2, i3) = (id1.clone(), id2.clone(), id3.clone());
+        menu.item(PopupMenuItem::new("Focus transcript").on_click(move |_, _, cx| {
+            let _ = m1.update(cx, |w, cx| w.focus_agent(Some(i1.clone()), cx));
         }))
-        .context_menu(move |menu, _, _| {
-            let (m1, m2, m3, m4) = (me.clone(), me.clone(), me.clone(), me.clone());
-            let (i1, i2, i3) = (id1.clone(), id2.clone(), id3.clone());
-            menu.item(PopupMenuItem::new("Focus transcript").icon(ic("focus")).on_click(move |_, _, cx| {
-                let _ = m1.update(cx, |w, cx| w.focus_agent(Some(i1.clone()), cx));
-            }))
-            .item(PopupMenuItem::new("Switch model…").icon(ic("repeat")).on_click(move |_, w, cx| {
-                let _ = m2.update(cx, |ws, cx| {
-                    ws.focus_agent(Some(i2.clone()), cx);
-                    super::palette::open_model_picker(ws, w, cx);
-                });
-            }))
-            .item(PopupMenuItem::new(format!("Message {role}")).icon(ic("message")).disabled(!working).on_click(move |_, w, cx| {
-                let _ = m3.update(cx, |ws, cx| {
-                    ws.focus_agent(Some(i3.clone()), cx);
-                    ws.composer.update(cx, |c, cx| c.focus(w, cx));
-                });
-            }))
-            .separator()
-            .item(PopupMenuItem::new("Open dashboard").icon(ic("layout-dashboard")).on_click(move |_, _, cx| {
-                let _ = m4.update(cx, |ws, cx| ws.go(super::workspace::Page::Dashboard, cx));
-            }))
-        })
+        .item(PopupMenuItem::new("Switch model…").on_click(move |_, w, cx| {
+            let _ = m2.update(cx, |ws, cx| {
+                ws.focus_agent(Some(i2.clone()), cx);
+                super::palette::open_model_picker(ws, w, cx);
+            });
+        }))
+        .item(PopupMenuItem::new(format!("Message {role}")).disabled(!working).on_click(move |_, w, cx| {
+            let _ = m3.update(cx, |ws, cx| {
+                ws.focus_agent(Some(i3.clone()), cx);
+                ws.composer.update(cx, |c, cx| c.focus(w, cx));
+            });
+        }))
+        .separator()
+        .item(PopupMenuItem::new("Open dashboard").on_click(move |_, _, cx| {
+            let _ = m4.update(cx, |ws, cx| ws.go(super::workspace::Page::Dashboard, cx));
+        }))
+    })
 }
 
 // --- the centre --------------------------------------------------------------------------------
@@ -366,7 +265,8 @@ fn transcript_area(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Wor
                 kids.push(div().size(px(6.)).rounded_full().bg(t.info).into_any_element());
             }
             let fid = id.clone();
-            strip = strip.child(tab(SharedString::from(format!("tab-{id}")), on, kids, None, cx).on_click(cx.listener(move |w, _, _, cx| w.focus_agent(Some(fid.clone()), cx))));
+            let el = tab(SharedString::from(format!("tab-{id}")), on, kids, None, cx).on_click(cx.listener(move |w, _, _, cx| w.focus_agent(Some(fid.clone()), cx)));
+            strip = strip.child(agent_menu(el, &a, cx));
         }
     }
     if !ws.open_files.is_empty() && order.len() > 1 {
@@ -502,7 +402,7 @@ fn agent_panel(ws: &mut Workspace, id: &str, compact: bool, can_toggle: bool, fo
                         .min_w_0()
                         .child(div().min_w_0().truncate().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).line_height(px(20.)).child(a.cfg.role.clone()))
                         .child(if compact {
-                            div().flex().items_center().gap(px(6.)).min_w_0().text_size(px(11.5)).line_height(px(16.)).text_color(t.muted_fg).child(div().flex_none().size(px(6.)).rounded_full().bg(status_color)).child(div().flex_none().text_color(status_color).child(status_word)).child(div().flex_none().child(format!("· {} tok", fmt_tokens(tokens_n)))).child(div().min_w_0().truncate().font_family(MONO).text_size(px(11.)).child(format!("· {sub}")))
+                            div().flex().items_center().gap(px(6.)).min_w_0().text_size(px(11.5)).line_height(px(16.)).text_color(t.muted_fg).child(div().flex_none().text_color(status_color).child(status_word)).child(div().flex_none().child(format!("· {} tok", fmt_tokens(tokens_n)))).child(div().min_w_0().truncate().font_family(MONO).text_size(px(11.)).child(format!("· {sub}")))
                         } else {
                             div().truncate().font_family(MONO).text_size(px(11.)).line_height(px(16.)).text_color(t.muted_fg).child(sub)
                         }),

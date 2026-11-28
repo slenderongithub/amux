@@ -270,10 +270,10 @@ pub fn badge(text: impl Into<SharedString>, kind: BadgeKind, t: &Tokens) -> Div 
     base.child(text.into())
 }
 
-/// A status pill: an icon and a word on the tone's tint ("✓ Completed").
-pub fn status_pill(text: impl Into<SharedString>, icon_name: &str, tone: Tone, t: &Tokens) -> Div {
+/// A status label (as `dot_chip`; kept for its callers).
+pub fn status_pill(text: impl Into<SharedString>, _icon_name: &str, tone: Tone, t: &Tokens) -> Div {
     let c = t.tone(tone);
-    div().flex().flex_none().items_center().gap(px(5.)).h(px(22.)).px(px(8.)).rounded(px(6.)).bg(tint(c, if t.dark { 14. } else { 11. })).text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(c).whitespace_nowrap().child(icon(icon_name, 12., c)).child(text.into())
+    div().flex().flex_none().items_center().gap(px(5.)).h(px(22.)).px(px(8.)).rounded(px(6.)).bg(tint(c, if t.dark { 14. } else { 11. })).text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(c).whitespace_nowrap().child(text.into())
 }
 
 /// A tag chip: mono uppercase on a pastel tint (ALERT, DIAGNOSE, RESOLVED).
@@ -398,9 +398,9 @@ pub fn soft_shadow(t: &Tokens) -> Vec<BoxShadow> {
     }
 }
 
-pub fn badge_icon(text: impl Into<SharedString>, icon_name: &str, tone: Tone, t: &Tokens) -> Div {
-    let c = t.tone(tone);
-    badge("", BadgeKind::Tone(tone), t).child(icon(icon_name, 11., c)).child(text.into())
+/// Labels carry no icons (the owner): this is a tone badge; the icon name is ignored.
+pub fn badge_icon(text: impl Into<SharedString>, _icon_name: &str, tone: Tone, t: &Tokens) -> Div {
+    badge(text, BadgeKind::Tone(tone), t)
 }
 
 pub fn separator(t: &Tokens) -> Div {
@@ -439,8 +439,8 @@ pub fn page(id: impl Into<ElementId>, wide: bool) -> (Stateful<Div>, Div) {
 }
 
 /// A page's title row: a large title, then a meta line (icon · text), actions on the right.
-pub fn page_header(title: impl Into<SharedString>, description: Option<SharedString>, icon_name: Option<&str>, actions: Option<AnyElement>, t: &Tokens) -> Div {
-    page_header_with(title, None, description.map(|d| vec![(icon_name.unwrap_or("info").to_string(), d)]).unwrap_or_default(), actions, t)
+pub fn page_header(title: impl Into<SharedString>, _description: Option<SharedString>, _icon_name: Option<&str>, actions: Option<AnyElement>, t: &Tokens) -> Div {
+    page_header_with(title, None, vec![], actions, t)
 }
 
 /// The full title row: title, a status pill beside it, a meta row of (icon, text) pairs under it.
@@ -476,7 +476,7 @@ pub fn stat_tile(icon_name: &str, label: impl Into<SharedString>, value: AnyElem
 }
 
 /// A stat tile whose last line is any element (a progress bar, say), in the same 16px slot.
-pub fn stat_tile_with(icon_name: &str, label: impl Into<SharedString>, value: AnyElement, sub: AnyElement, tone: Option<Hsla>, t: &Tokens) -> Div {
+pub fn stat_tile_with(_icon_name: &str, label: impl Into<SharedString>, value: AnyElement, sub: AnyElement, _tone: Option<Hsla>, t: &Tokens) -> Div {
     card(t)
         .relative()
         .h(px(98.))
@@ -496,16 +496,16 @@ pub fn stat_tile_with(icon_name: &str, label: impl Into<SharedString>, value: An
                 .h(px(16.))
                 .text_size(px(12.5))
                 .text_color(t.muted_fg)
-                .when_some(tone, |d, c| d.child(div().flex_none().size(px(6.)).rounded_full().bg(c)))
-                .child(div().flex_1().min_w_0().truncate().child(label.into()))
-                .child(icon(icon_name, 13., t.muted_fg.opacity(0.6))),
+                .child(div().flex_1().min_w_0().truncate().child(label.into())),
         )
         .child(div().truncate().text_size(px(24.)).line_height(px(30.)).font_weight(FontWeight::MEDIUM).child(value))
         .child(div().h(px(16.)).flex().flex_col().justify_center().text_size(px(12.)).child(sub))
 }
 
 /// A section: a card with a 64px header (icon, title, a line under it, an action) and a body.
-pub fn section(title: impl Into<SharedString>, description: Option<SharedString>, icon_name: Option<&str>, action: Option<AnyElement>, body: impl IntoElement, flush: bool, t: &Tokens) -> Div {
+pub fn section(title: impl Into<SharedString>, _description: Option<SharedString>, _icon_name: Option<&str>, action: Option<AnyElement>, body: impl IntoElement, flush: bool, t: &Tokens) -> Div {
+    // Minimal (the owner): a title and an action, no icon and no line under it.
+    let (description, icon_name): (Option<SharedString>, Option<&str>) = (None, None);
     card(t)
         .min_w_0()
         .flex()
@@ -516,9 +516,9 @@ pub fn section(title: impl Into<SharedString>, description: Option<SharedString>
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .min_h(px(56.))
+                .min_h(px(48.))
                 .px(px(16.))
-                .pt(px(14.))
+                .pt(px(12.))
                 .pb(px(if flush { 12. } else { 4. }))
                 .when(flush, |d| d.border_b_1().border_color(t.border))
                 .child(
@@ -651,9 +651,9 @@ pub fn micro(s: impl Into<SharedString>, t: &Tokens) -> Div {
     div().font_family(MONO).text_size(px(10.)).font_weight(FontWeight::MEDIUM).text_color(t.muted_fg).child(s.into().to_uppercase())
 }
 
-/// A status chip: a dot and a word on the tone's tint ("● Completed", "● Waiting for approval").
+/// A status label: a word on the tone's solid tint, nothing else ("Completed", "Waiting").
 pub fn dot_chip(text: impl Into<SharedString>, color: Hsla, t: &Tokens) -> Div {
-    div().flex().flex_none().items_center().gap(px(6.)).h(px(22.)).px(px(8.)).rounded(px(6.)).bg(tint(color, if t.dark { 14. } else { 11. })).text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(color).whitespace_nowrap().child(div().size(px(6.)).rounded_full().bg(color)).child(text.into())
+    div().flex().flex_none().items_center().gap(px(6.)).h(px(22.)).px(px(8.)).rounded(px(6.)).bg(tint(color, if t.dark { 14. } else { 11. })).text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(color).whitespace_nowrap().child(text.into())
 }
 
 /// A delta chip: an arrow and a change on green or red ("↑ 14.8%").

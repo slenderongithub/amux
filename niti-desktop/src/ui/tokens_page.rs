@@ -7,7 +7,7 @@ use gpui::*;
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::Sizable as _;
 
-use super::kit::{self, ic, icon};
+use super::kit::{self, ic};
 use super::theme::{MONO, R_LG, Tokens, tint, tokens};
 use super::workspace::Workspace;
 use crate::core::types::{DayStat, Stats};
@@ -20,10 +20,12 @@ pub struct TokensUi {
     pub all_time: bool,
     pub stats: Option<Result<Stats, String>>,
     loading: bool,
-    pub hover_day: Option<(String, f64, f64)>,
+    /// The heatmap's hovered day (days since the epoch) and its measured width.
+    pub hover_day: Option<i64>,
+    pub heat_w: std::rc::Rc<std::cell::Cell<f32>>,
 }
 
-fn load(w: &mut Workspace, cx: &mut Context<Workspace>) {
+pub fn load(w: &mut Workspace, cx: &mut Context<Workspace>) {
     w.tok.loading = true;
     w.call(cx, |api| api.stats(), |w, r, cx| {
         w.tok.loading = false;
@@ -85,12 +87,12 @@ fn session(w: &mut Workspace, inner: Div, cx: &mut Context<Workspace>) -> Div {
     let cache_share = if s.totals.input_tokens > 0.0 { (cache_read * 100. / s.totals.input_tokens).round() } else { 0. };
     let cost_known = s.cost_known;
     let row = tiles(vec![
-        kit::stat_tile("layers", "Total tokens", kit::rolling("t-total", total, fmt_tokens, cx), Some(format!("{} exactly", fmt_int(total)).into()), None, &t),
-        kit::stat_tile("arrow-down-to-line", "Input", kit::rolling("t-in", s.totals.input_tokens, fmt_tokens, cx), Some("prompts and context".into()), None, &t),
-        kit::stat_tile("arrow-up-from-line", "Output", kit::rolling("t-out", s.totals.output_tokens, fmt_tokens, cx), Some("what the models wrote".into()), None, &t),
+        kit::stat_tile("layers", "Total tokens", kit::rolling("t-total", total, fmt_tokens, cx), None, None, &t),
+        kit::stat_tile("arrow-down-to-line", "Input", kit::rolling("t-in", s.totals.input_tokens, fmt_tokens, cx), None, None, &t),
+        kit::stat_tile("arrow-up-from-line", "Output", kit::rolling("t-out", s.totals.output_tokens, fmt_tokens, cx), None, None, &t),
         kit::stat_tile("database", "Cache read", kit::rolling("t-cache", cache_read, fmt_tokens, cx), Some(if cache_share > 0. { format!("{cache_share}% of input") } else { "no cache hits yet".into() }.into()), None, &t),
-        kit::stat_tile("zap", "Model calls", kit::rolling("t-calls", s.totals.calls, fmt_int, cx), Some("this session".into()), None, &t),
-        kit::stat_tile("coins", "Cost", div().child(fmt_cost(s.cost, cost_known)).into_any_element(), Some(if cost_known { "this session" } else { "some models have no price" }.into()), Some(t.success), &t),
+        kit::stat_tile("zap", "Model calls", kit::rolling("t-calls", s.totals.calls, fmt_int, cx), None, None, &t),
+        kit::stat_tile("coins", "Cost", div().child(fmt_cost(s.cost, cost_known)).into_any_element(), None, Some(t.success), &t),
     ]);
 
     // By agent: a stacked bar, input and output.
@@ -215,11 +217,11 @@ fn all_time(w: &mut Workspace, inner: Div, cx: &mut Context<Workspace>) -> Div {
 
     let row = tiles(vec![
         kit::stat_tile("layers", "Total tokens", kit::rolling("a-total", total, fmt_tokens, cx), Some(format!("{} in · {} out", fmt_tokens(st.in_tokens), fmt_tokens(st.out_tokens)).into()), None, &t),
-        kit::stat_tile("coins", "Spent", div().child(fmt_cost(st.total_usd, cost_complete)).into_any_element(), Some(if cost_complete { "all priced" } else { "some models unpriced" }.into()), Some(t.success), &t),
-        kit::stat_tile("gauge", "Sessions", div().child(fmt_int(st.sessions)).into_any_element(), Some("agent conversations".into()), None, &t),
-        kit::stat_tile("calendar", "Active days", div().child(fmt_int(info.active_days as f64)).into_any_element(), Some("with any activity".into()), None, &t),
+        kit::stat_tile("coins", "Spent", div().child(fmt_cost(st.total_usd, cost_complete)).into_any_element(), None, Some(t.success), &t),
+        kit::stat_tile("gauge", "Sessions", div().child(fmt_int(st.sessions)).into_any_element(), None, None, &t),
+        kit::stat_tile("calendar", "Active days", div().child(fmt_int(info.active_days as f64)).into_any_element(), None, None, &t),
         kit::stat_tile("flame", "Streak", div().child(format!("{}d", info.current)).into_any_element(), Some(format!("longest {}d", info.longest).into()), Some(t.warning), &t),
-        kit::stat_tile("timer", "Longest session", div().child(if st.longest_session_ms > 0. { fmt_dur(st.longest_session_ms as i64) } else { "—".into() }).into_any_element(), Some("one agent, start to end".into()), None, &t),
+        kit::stat_tile("timer", "Longest session", div().child(if st.longest_session_ms > 0. { fmt_dur(st.longest_session_ms as i64) } else { "—".into() }).into_any_element(), None, None, &t),
     ]);
 
     let refresh = Button::new("stats-refresh").ghost().small().icon(ic("refresh")).on_click(cx.listener(|w, _, _, cx| load(w, cx)));
@@ -283,9 +285,8 @@ fn all_time(w: &mut Workspace, inner: Div, cx: &mut Context<Workspace>) -> Div {
                 .flex_col()
                 .justify_center()
                 .gap(px(16.))
-                .child(div().flex().min_w_0().items_center().gap(px(8.)).child(icon("star", 16., t.warning)).child(div().truncate().font_family(MONO).text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).child(f.name.clone())))
+                .child(div().flex().min_w_0().items_center().gap(px(8.)).child(div().truncate().font_family(MONO).text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).child(f.name.clone())))
                 .child(div().flex().gap(px(12.)).child(metric("Tokens", fmt_tokens(f.in_tokens + f.out_tokens))).child(metric("Messages", fmt_int(f.msgs))).child(metric("Cost", if f.priced { fmt_cost(f.usd, true) } else { "—".into() })))
-                .child(div().text_size(px(12.)).text_color(t.muted_fg).child(format!("{}% of all tokens in this project.", ((f.in_tokens + f.out_tokens) * 100. / total.max(1.)).round())))
                 .into_any_element()
         }
         None => kit::empty_state("star", "No history yet", None, true, &t).into_any_element(),
@@ -326,50 +327,88 @@ fn all_time(w: &mut Workspace, inner: Div, cx: &mut Context<Workspace>) -> Div {
 }
 
 /// A year of days, GitHub-style: columns are weeks, rows weekdays, the colour the day's share of
-/// the busiest day as accent tints.
+/// the busiest day. It fills its card: the cell size comes from the measured width. Hovering a
+/// day lights its week and its weekday and lets the rest fall back, on a spring.
 fn heatmap(w: &mut Workspace, per_day: &[DayStat], today: i64, cx: &mut Context<Workspace>) -> AnyElement {
     let t = tokens(cx).clone();
     let map: std::collections::HashMap<String, &DayStat> = per_day.iter().map(|d| (d.date.clone(), d)).collect();
     let mut start = today - 364;
     start -= stats::weekday(start);
+    let n_weeks = ((today - start) / 7 + 1) as f32;
     let max = per_day.iter().map(|d| d.tokens).fold(0.0f64, f64::max);
     let level = |v: f64| if v <= 0. { 0 } else if v < max * 0.25 { 1 } else if v < max * 0.5 { 2 } else if v < max * 0.75 { 3 } else { 4 };
     let shades = [t.muted, mix(t.primary, t.muted, 0.28), mix(t.primary, t.muted, 0.5), mix(t.primary, t.muted, 0.74), t.primary];
-    let mut weeks = div().flex().gap(px(3.));
-    let mut months = div().relative().ml(px(32.)).h(px(16.)).text_size(px(10.)).text_color(t.muted_fg);
+    let gutter = 32.;
+    let avail = (w.tok.heat_w.get() - gutter).max(300.);
+    let gap = 3.;
+    let cell = ((avail - gap * (n_weeks - 1.)) / n_weeks).clamp(9., 22.);
+    let hover = w.tok.hover_day;
+    let hover_week = hover.map(|d| (d - start) / 7);
+    let hover_wd = hover.map(|d| (d - start) % 7);
+    let mut weeks = div().flex().gap(px(gap));
+    let mut months = div().relative().ml(px(gutter)).h(px(16.)).text_size(px(10.5)).text_color(t.muted_fg);
     let mut day = start;
     let mut col = 0;
     while day <= today {
-        let mut week = div().flex().flex_col().gap(px(3.));
+        let mut week = div().flex().flex_col().gap(px(gap));
         for _ in 0..7 {
             let k = stats::key(day);
-            let (_, _, dd) = stats::civil_from_days(day);
+            let (_, m0, dd) = stats::civil_from_days(day);
             if dd == 1 {
-                let (_, m, _) = stats::civil_from_days(day);
-                months = months.child(div().absolute().left(px(col as f32 * 14.)).child(stats::month_short(m)));
+                months = months.child(div().absolute().left(px(col as f32 * (cell + gap))).child(stats::month_short(m0)));
             }
             let (tok, msgs) = map.get(&k).map(|d| (d.tokens, d.msgs)).unwrap_or((0., 0.));
             let future = day > today;
             let (y, m, d) = stats::civil_from_days(day);
-            let tip = if tok > 0. { format!("{} {d}, {y}\n{} tokens · {} messages", stats::month_short(m), fmt_int(tok), msgs) } else { format!("{} {d}, {y}\nNo activity", stats::month_short(m)) };
-            week = week.child(div().id(SharedString::from(format!("hm-{day}"))).size(px(11.)).rounded(px(3.)).bg(shades[level(tok)]).when(future, |d| d.opacity(0.)).when(!future, |d| d.tooltip(kit::tip(tip))));
+            let tip = if tok > 0. { format!("{} {d}, {y}  {} tokens · {} messages", stats::month_short(m), fmt_tokens(tok), msgs) } else { format!("{} {d}, {y}  No activity", stats::month_short(m)) };
+            let lit = match (hover_week, hover_wd) {
+                (Some(hw), Some(hd)) => (day - start) / 7 == hw || (day - start) % 7 == hd,
+                _ => true,
+            };
+            let me_day = day;
+            let fg = t.foreground;
+            let base = div().id(SharedString::from(format!("hm-{day}"))).size(px(cell)).rounded(px((cell * 0.22).max(2.))).bg(shades[level(tok)]);
+            let el: AnyElement = if future {
+                base.invisible().into_any_element()
+            } else {
+                base.tooltip(kit::tip(tip))
+                    .hover(move |s| s.border_1().border_color(fg.opacity(0.7)))
+                    .on_hover(cx.listener(move |w, on: &bool, _, cx| {
+                        let next = if *on { Some(me_day) } else if w.tok.hover_day == Some(me_day) { None } else { w.tok.hover_day };
+                        if next != w.tok.hover_day {
+                            w.tok.hover_day = next;
+                            cx.notify();
+                        }
+                    }))
+                    .with_spring(SharedString::from(format!("hm-o-{me_day}")), kit::spring(kit::motion::SMOOTH, if lit { 1.0f32 } else { 0.3 }, cx), |d, v| d.opacity(v.clamp(0.0, 1.0)))
+                    .into_any_element()
+            };
+            week = week.child(el);
             day += 1;
         }
         weeks = weeks.child(week);
         col += 1;
     }
-    let _ = &w.tok.hover_day;
-    let mut legend = div().mt(px(8.)).flex().items_center().justify_end().gap(px(6.)).text_size(px(10.)).text_color(t.muted_fg).child("Less");
+    let mut legend = div().mt(px(10.)).flex().items_center().justify_end().gap(px(5.)).text_size(px(10.5)).text_color(t.muted_fg).child("Less");
     for c in shades {
-        legend = legend.child(div().size(px(10.)).rounded(px(3.)).bg(c));
+        legend = legend.child(div().size(px(10.)).rounded(px(2.5)).bg(c));
     }
+    let heat_w = w.tok.heat_w.clone();
+    let measure = canvas(move |b, _, _| heat_w.set(b.size.width.as_f32()), |_, _, _, _| {}).absolute().inset_0();
     div()
         .id("heatmap")
-        .overflow_x_scroll()
-        .pb(px(4.))
+        .relative()
+        .w_full()
+        .child(measure)
         .child(months)
-        .child(div().flex().gap(px(3.)).child(div().mr(px(4.)).w(px(28.)).flex_none().flex().flex_col().justify_between().py(px(2.)).text_size(px(10.)).text_color(t.muted_fg).child("Mon").child("Wed").child("Fri")).child(weeks))
+        .child(div().flex().gap(px(gap)).child(div().w(px(gutter - gap)).flex_none().flex().flex_col().justify_between().py(px(cell * 0.6)).text_size(px(10.5)).text_color(t.muted_fg).child("Mon").child("Wed").child("Fri")).child(weeks))
         .child(legend.child("More"))
+        .on_hover(cx.listener(|w, on: &bool, _, cx| {
+            if !*on && w.tok.hover_day.is_some() {
+                w.tok.hover_day = None;
+                cx.notify();
+            }
+        }))
         .into_any_element()
 }
 

@@ -4,34 +4,30 @@
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 
-use super::kit::{self, icon};
+use super::kit;
 use super::theme::{MONO, R_SM, Tokens, tint, tokens};
 use crate::core::types::{DownloadProgress, Fit, ModelProbe, RuntimeStatus};
 use crate::state::format::{fmt_bytes, fmt_eta};
 
-/// An outline badge in a tone: the models page's 20px chips.
-fn chip(text: impl Into<SharedString>, ic: Option<&str>, ink: Hsla, fill: Option<Hsla>, border: Hsla, mono: bool) -> Div {
+/// A label: text on a solid tint of its tone, no icon and no outline (the owner's rule).
+fn chip(text: impl Into<SharedString>, _ic: Option<&str>, ink: Hsla, fill: Option<Hsla>, _border: Hsla, mono: bool) -> Div {
     div()
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(4.))
         .h(px(20.))
-        .px(px(6.))
-        .rounded(px(6.))
-        .border_1()
-        .border_color(border)
-        .when_some(fill, |d, f| d.bg(f))
-        .text_size(px(10.5))
+        .px(px(7.))
+        .rounded(px(5.))
+        .bg(fill.unwrap_or(ink.opacity(0.1)))
+        .text_size(px(11.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(ink)
-        .when(mono, |d| d.font_family(MONO).text_size(px(10.)))
-        .when_some(ic, |d, n| d.child(icon(n, 12., ink)))
+        .when(mono, |d| d.font_family(MONO).text_size(px(10.5)))
         .child(text.into())
 }
 
 fn tone_chip(text: &str, ic: Option<&str>, c: Hsla) -> Div {
-    chip(text.to_string(), ic, c, Some(tint(c, 10.)), tint(c, 30.), false)
+    chip(text.to_string(), ic, c, Some(tint(c, 14.)), tint(c, 30.), false)
 }
 
 pub fn fit_badge(id: impl Into<ElementId>, fit: &Fit, t: &Tokens) -> Stateful<Div> {

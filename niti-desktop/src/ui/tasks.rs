@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use super::app::ToastKind;
 use super::kit::{self, ic, icon};
 use super::session::task_glyph;
-use super::theme::{MONO, R_LG, R_XL, Tokens, tint, tokens};
+use super::theme::{MONO, R_LG, tint, tokens};
 use super::workspace::{Mode, Page, Workspace};
 use crate::core::types::{Task, TaskStatus};
 use crate::state::reducer::AgentView;
@@ -74,14 +74,6 @@ pub fn layout_dag(tasks: &[Task]) -> (HashMap<String, (f32, f32)>, f32, f32) {
     (pos, PAD * 2. + n * COL_W + (n - 1.).max(0.) * COL_GAP, PAD * 2. + m * ROW_H + (m - 1.).max(0.) * ROW_GAP)
 }
 
-fn status_color(s: TaskStatus, t: &Tokens) -> Hsla {
-    match s {
-        TaskStatus::Done => t.success,
-        TaskStatus::Failed => t.destructive,
-        TaskStatus::InProgress => t.info,
-        TaskStatus::Pending => t.muted_fg,
-    }
-}
 
 fn task_card(task: &Task, agents: &HashMap<String, AgentView>, compact: bool, cx: &mut Context<Workspace>) -> Stateful<Div> {
     let t = tokens(cx).clone();
@@ -162,15 +154,14 @@ pub fn render(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace
             .into_any_element();
     }
     let c = w.s.task_counts();
-    let pct = if c.total > 0 { c.done as f32 * 100. / c.total as f32 } else { 0. };
     let agents = w.s.agents.clone();
     let graph = w.tasks_ui.graph;
     let me = cx.entity().downgrade();
     let toggle = kit::segmented(
         "tasks-view",
-        &[("Board", Some("kanban")), ("Dependencies", Some("network"))],
+        &[("List", None), ("Dependencies", None)],
         if graph { 1 } else { 0 },
-        250.,
+        0.,
         move |i, _, cx| {
             let _ = me.update(cx, |w, cx| {
                 w.tasks_ui.graph = i == 1;
@@ -197,48 +188,56 @@ pub fn render(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace
                 meta.push(("clock".into(), format!("{} waiting", c.pending).into()));
             }
             meta.push(("users".into(), format!("{} agents", agents.len()).into()));
-            kit::page_header_with(if w.s.goal.is_empty() { "Current plan".to_string() } else { w.s.goal.clone() }, Some(status), meta, Some(toggle.into_any_element()), &t)
+            {
+                let _ = meta;
+                kit::page_header_with(if w.s.goal.is_empty() { "Tasks".to_string() } else { w.s.goal.clone() }, Some(status), vec![], Some(toggle.into_any_element()), &t)
+            }
         })
-        .child({
-            // Progress as the reference's stacked bar: done, running, waiting, failed, each its colour.
-            let segs = [(c.done as f64, t.success), (c.running as f64, t.info), (c.pending as f64, t.muted_fg.opacity(0.35)), (c.failed as f64, t.destructive)];
-            let _ = pct;
-            div().mt(px(14.)).flex().flex_col().gap(px(8.)).child(kit::stack_bar("tasks-progress", &segs, 6., cx)).child(
-                div()
-                    .flex()
-                    .gap(px(16.))
-                    .child(kit::legend(t.success, "Done", Some(c.done.to_string().into()), &t))
-                    .child(kit::legend(t.info, "Running", Some(c.running.to_string().into()), &t))
-                    .child(kit::legend(t.muted_fg.opacity(0.35), "Waiting", Some(c.pending.to_string().into()), &t))
-                    .child(kit::legend(t.destructive, "Failed", Some(c.failed.to_string().into()), &t)),
-            )
-        });
+;
 
     let body: AnyElement = if !graph {
-        let mut board = div().flex().gap(px(16.)).size_full().p(px(24.));
-        for (status, label, ic_name) in [(TaskStatus::Pending, "Waiting", "circle-dashed"), (TaskStatus::InProgress, "In progress", "circle-dot"), (TaskStatus::Done, "Done", "check-circle"), (TaskStatus::Failed, "Failed", "x-circle")] {
-            let list: Vec<Task> = w.s.tasks.iter().filter(|x| x.status == status).cloned().collect();
-            let mut col = div().id(SharedString::from(format!("col-{label}"))).flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(8.)).px(px(8.)).pb(px(8.));
-            for task in &list {
-                col = col.child(task_card(task, &agents, false, cx));
-            }
-            if list.is_empty() {
-                col = col.child(div().h(px(80.)).rounded(px(R_LG - 2.)).border_1().border_dashed().border_color(t.border));
-            }
-            board = board.child(
+        // A table (the owner: minimal): one row per task in plan order — id, what, who, after
+        // what, and its state as a label.
+        let head = div().flex().items_center().gap(px(16.)).h(px(34.)).px(px(24.)).border_b_1().border_color(t.border).text_size(px(11.5)).text_color(t.muted_fg).child(div().w(px(36.)).child("#")).child(div().flex_1().child("Task")).child(div().w(px(140.)).child("Agent")).child(div().w(px(96.)).child("After")).child(div().w(px(92.)).child("Status"));
+        let mut rows = div().id("task-rows").flex_1().min_h_0().overflow_y_scroll().flex().flex_col();
+        let hover = t.muted.opacity(0.5);
+        for (i, task) in w.s.tasks.iter().enumerate() {
+            let who = task.assigned_to.as_deref().or(task.role.as_deref()).and_then(|r| agents.get(r).or_else(|| agents.values().find(|a| a.cfg.role == r)));
+            let (word, c) = match task.status {
+                TaskStatus::Done => ("Done", t.success),
+                TaskStatus::InProgress => ("Running", t.info),
+                TaskStatus::Pending => ("Waiting", t.muted_fg),
+                TaskStatus::Failed => ("Failed", t.destructive),
+            };
+            let id = task.id.clone();
+            rows = rows.child(kit::rise(
+                SharedString::from(format!("trow-in-{}", task.id)),
+                i,
                 div()
+                    .id(SharedString::from(format!("trow-{}", task.id)))
                     .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .rounded(px(R_XL - 4.))
-                    .bg(t.muted.opacity(0.4))
-                    .child(div().flex().items_center().gap(px(8.)).px(px(12.)).py(px(10.)).child(icon(ic_name, 14., status_color(status, &t))).child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).child(label)).child(div().ml_auto().rounded_full().bg(t.background).px(px(6.)).text_size(px(11.)).text_color(t.muted_fg).child(list.len().to_string())))
-                    .child(col),
-            );
+                    .items_center()
+                    .gap(px(16.))
+                    .min_h(px(48.))
+                    .px(px(24.))
+                    .py(px(8.))
+                    .border_b_1()
+                    .border_color(t.border)
+                    .cursor_pointer()
+                    .hover(move |st| st.bg(hover))
+                    .child(div().w(px(36.)).font_family(MONO).text_size(px(12.)).text_color(t.muted_fg).child(task.id.clone()))
+                    .child(div().flex_1().min_w_0().text_size(px(13.)).when(task.status == TaskStatus::Done, |d| d.text_color(t.muted_fg)).child(task.description.clone()))
+                    .child(div().w(px(140.)).flex().items_center().gap(px(8.)).min_w_0().text_size(px(12.5)).child(match who {
+                        Some(a) => div().flex().items_center().gap(px(8.)).min_w_0().child(kit::avatar(a.index, 18., a.status == crate::state::reducer::AgentStatus::Working, false, None, cx)).child(div().truncate().child(a.cfg.role.clone())).into_any_element(),
+                        None => div().text_color(t.muted_fg).child("Unassigned").into_any_element(),
+                    }))
+                    .child(div().w(px(96.)).truncate().font_family(MONO).text_size(px(12.)).text_color(t.muted_fg).child(match task.depends_on.as_ref().filter(|d| !d.is_empty()) { Some(d) => d.join(", "), None => "—".to_string() }))
+                    .child(div().w(px(92.)).flex().child(kit::dot_chip(word, c, &t)))
+                    .on_click(cx.listener(move |w, _, _, cx| open_task(w, &id, cx))),
+                cx,
+            ));
         }
-        board.into_any_element()
+        div().size_full().flex().flex_col().child(head).child(rows).into_any_element()
     } else {
         task_graph(w, &agents, cx)
     };

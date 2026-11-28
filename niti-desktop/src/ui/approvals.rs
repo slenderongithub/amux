@@ -231,7 +231,6 @@ pub fn render(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace
                     .child(div().flex().items_center().gap(px(8.)).border_b_1().border_color(t.border).px(px(12.)).py(px(6.)).text_size(px(11.)).text_color(t.muted_fg).child(icon("terminal", 14., t.muted_fg)).child("command").when(!cwd.is_empty(), |d| d.child(div().ml_auto().font_family(MONO).child(format!("in {cwd}")))))
                     .child(div().p(px(16.)).font_family(MONO).text_size(px(13.)).line_height(relative(1.6)).text_color(t.warning).child(target.clone())),
             )
-            .child(div().mt(px(12.)).flex().items_center().gap(px(8.)).text_size(px(12.)).text_color(t.muted_fg).child(icon("shield-alert", 14., t.muted_fg)).child("Runs in the project folder, inside the macOS sandbox. Network and paths outside the project always ask."))
             .into_any_element()
     } else if is_web {
         let url = s(h.input.get("url"));
@@ -259,10 +258,6 @@ pub fn render(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace
                     .child(div().flex().items_center().gap(px(8.)).border_b_1().border_color(t.border).px(px(12.)).py(px(6.)).text_size(px(11.)).text_color(t.muted_fg).child(icon("globe", 14., t.muted_fg)).child(lead_in).child(div().font_family(MONO).text_color(t.foreground).child(host)))
                     .child(div().p(px(16.)).font_family(MONO).text_size(px(13.)).text_color(t.info).child(what)),
             )
-            .child(div().mt(px(12.)).flex().items_center().gap(px(8.)).text_size(px(12.)).text_color(t.muted_fg).child(icon("shield-alert", 14., t.muted_fg)).child(format!(
-                "{} Web calls ask even with auto-approve on; “always” covers this agent for the session.",
-                if h.tool == "web_search" { "Sends this query to Tavily and uses one of your free monthly searches." } else { "Sends this request from your Mac. Private and local addresses are never fetched." }
-            )))
             .into_any_element()
     } else {
         let hunks = h.input.get("diff").and_then(|d| d.as_str()).map(parse_unified).unwrap_or_default();
