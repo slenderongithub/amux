@@ -1,195 +1,132 @@
-<div align="center">
+<p align="center">
+  <img src="assets/logo.png" width="104" alt="niti">
+</p>
+
+<h1 align="center">niti</h1>
+
+<p align="center">
+  <strong>A team of AI coding agents, working on one project.</strong><br>
+  A native desktop app, written in Rust, for macOS. And the same team in your terminal.
+</p>
+
+<p align="center">
+  <a href="#install"><b>Install</b></a>
+  &nbsp;·&nbsp;
+  <a href="#features">Features</a>
+  &nbsp;·&nbsp;
+  <a href="#screens">Screens</a>
+  &nbsp;·&nbsp;
+  <a href="#safety">Safety</a>
+  &nbsp;·&nbsp;
+  <a href="#the-terminal">The terminal</a>
+</p>
 
 <br>
 
-<img src="assets/logo.png" alt="" width="112">
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/wordmark-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="assets/wordmark-light.svg">
-  <img src="assets/wordmark-dark.svg" alt="niti" width="360">
-</picture>
-
-### A team of AI coding agents, on any mix of models, working on one project — live in your terminal.
+<p align="center">
+  <img src="assets/session.png" alt="niti's session: six agents working on one goal side by side, the team in the rail and the project's files beside them" width="920">
+</p>
 
 <br>
 
-[![npm](https://img.shields.io/npm/v/@slenderbuilds/niti?style=flat-square&color=7aa2d6&label=npm)](https://www.npmjs.com/package/@slenderbuilds/niti)
-[![CI](https://img.shields.io/github/actions/workflow/status/slenderongithub/niti/ci.yml?branch=main&style=flat-square&label=CI&color=8fbf8a)](https://github.com/slenderongithub/niti/actions/workflows/ci.yml)
-[![Platforms](https://img.shields.io/badge/macOS%20·%20Linux%20·%20Windows-2e333d?style=flat-square)](#install)
-[![License: MIT](https://img.shields.io/badge/license-MIT-2e333d?style=flat-square)](#license)
+## What it is
 
-**[Install](#install)** &nbsp;·&nbsp; **[The terminal](#the-terminal)** &nbsp;·&nbsp; **[In the browser](#in-the-browser)** &nbsp;·&nbsp; **[Under the hood](#under-the-hood)** &nbsp;·&nbsp; **[Configure](#configure)**
+niti runs a team of up to six coding agents on one project, each on the model you choose. Ask for what you want. One agent leads: it turns the request into a plan, the others build their parts at the same time, and they ask each other questions as they go. You watch every edit, command and message as it happens, approve what matters, and step in whenever you like.
 
-<br>
+<p align="center">
+  <img src="assets/agent.png" alt="One agent's transcript: its checklist, the files it read and the diff it wrote" width="760">
+</p>
 
-<img src="readme_images/cli.png" alt="niti's terminal: a three-agent team, the project's files, and the live transcript" width="100%">
+## Features
 
-</div>
+- **A team, not a chatbot.** Mix models by strength: a careful one to plan, a fast one to build, a cheap one to review. Independent tasks run at the same time.
+- **Any model.** Anthropic, OpenAI, Gemini, OpenRouter, DeepSeek, Groq, xAI, Mistral and more from the [Models.dev](https://models.dev) catalogue, any OpenAI-compatible endpoint, and models that run on your Mac.
+- **Local models, done properly.** niti recommends the models that fit your Mac's memory, downloads them from Hugging Face, and runs them on llama.cpp or Apple's MLX. Models that don't fit in memory together take turns. Models you already have in other apps show up too.
+- **Watch it work.** Every edit is a diff, every command streams its output, every agent keeps its checklist in view. Each run ends with a summary of what changed and what it cost.
+- **Checked before "done".** An agent's work has to pass your project's own build or type check. A local model's work is checked by niti itself: it starts the server, asks it the routes the task named, and sends back what's wrong.
+- **You stay in charge.** Approve writes and commands with the diff in front of you, edit them first, or tell the agent what to do instead. Plan first and run only when you like the plan. Undo any write.
+- **The whole picture.** A task board with its dependency graph, a live graph of who is talking to whom, your project's import graph, and every token counted, this session and all time.
+- **Built to feel good.** GPU-drawn, with springs on everything that moves, light and dark made by hand, and thirteen pastel accents to choose from.
 
-<br>
+## Screens
+
+<table>
+  <tr>
+    <td width="50%"><img src="assets/team-graph.png" alt="The team graph"><br><sub><b>The team</b>, talking to each other live</sub></td>
+    <td width="50%"><img src="assets/tasks.png" alt="Tasks and their dependencies"><br><sub><b>The plan</b>, as tasks and what each one waits for</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="assets/dashboard.png" alt="The dashboard"><br><sub><b>The dashboard</b>: the run, every agent, every changed file</sub></td>
+    <td width="50%"><img src="assets/tokens.png" alt="Tokens, all time"><br><sub><b>Tokens</b>, this session and your whole year</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="assets/models.png" alt="A model's page"><br><sub><b>Models</b> that fit your Mac, with how well they'll run</sub></td>
+    <td width="50%"><img src="assets/project-graph.png" alt="The project graph"><br><sub><b>Your project</b>, mapped by what imports what</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="assets/appearance.png" alt="Appearance settings"><br><sub><b>Thirteen accents</b>, light, dark or the system's</sub></td>
+    <td width="50%"><img src="assets/light.png" alt="Light mode"><br><sub><b>Light and dark</b>, both made by hand</sub></td>
+  </tr>
+</table>
 
 ## Install
+
+**The desktop app** (Apple Silicon, built from source for now; a download is coming)
+
+You need [Rust](https://rustup.rs) 1.88 or later and [Bun](https://bun.sh) 1.3 or later.
+
+```sh
+git clone https://github.com/slenderongithub/niti && cd niti
+bun install
+cd niti-desktop && cargo run --release
+```
+
+niti opens to a small window. Pick a project folder, trust it, and build your team: for each teammate, a provider, a model, a name and a one-line job. Add your API keys in the same place, or pick local models and skip keys entirely.
+
+**The terminal app** (macOS, Linux and Windows)
 
 ```sh
 npm install -g @slenderbuilds/niti
 niti
 ```
 
-Prebuilt for macOS, Linux and Windows — no Bun, no Go, no build step. On first launch niti asks
-how many teammates you want (1–6) and, for each, a **provider**, a **model**, a **name** and a
-one-line **job**. One of them leads: it turns your request into a plan, the others build it, and
-they talk to each other as they go.
+Prebuilt, so there's nothing else to install. Both apps share your keys, teams and sessions.
 
-Anthropic, OpenAI, Gemini, OpenRouter, DeepSeek, Groq, xAI, Mistral and many more come from the
-[Models.dev](https://models.dev) catalog, alongside local models (Ollama, LM Studio) and any
-OpenAI-compatible endpoint. Keys stay on your machine — `~/.config/niti/auth.json` (mode 0600) and
-your OS keychain.
+## How it works
 
-<br>
-
-## What you get
-
-<table>
-<tr>
-<td width="50%" valign="top">
-
-**A team, not a chatbot**<br>
-Mix models by strength — a careful model to plan, a fast one to build, a cheap one to review. The
-lead plans the work as a dependency graph; independent tasks run at the same time; teammates ask
-each other questions directly.
-
-</td>
-<td width="50%" valign="top">
-
-**Watch it work**<br>
-Every edit appears as a numbered, syntax-colored diff. Commands stream their output, then fold to a
-one-line result. Each agent's checklist stays pinned. Every run ends with a summary card and a
-suggested next step.
-
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-
-**Talk to it mid-run**<br>
-Say hello and it says hello — no invented work. Ask a question and it reads the code to answer.
-Anything you type while agents work steers them; <kbd>esc</kbd> stops them at once.
-
-</td>
-<td width="50%" valign="top">
-
-**Guardrails on by default**<br>
-Approvals before risky actions; shell commands in an OS sandbox (macOS Seatbelt, Linux
-bubblewrap) that can write only inside the project and never read your SSH or cloud keys;
-credential files (`.env`, keys) that agents can't read without asking; verification against your
-own build before a task counts as done; undo and rewind for every write; and a check that refuses
-"fixes" that only edited the tests. Turn the sandbox off with `sandbox: false` in agents.yaml.
-
-</td>
-</tr>
-</table>
-
-<br>
-
-## The terminal
-
-The footer always lists the keys that work where you are, and <kbd>f1</kbd> explains them — along
-with every glyph in the transcript. The ones worth knowing on day one:
-
-| Key | |
-|---|---|
-| <kbd>^p</kbd> | Command palette — every command, view, agent and theme, fuzzy-searchable |
-| <kbd>tab</kbd> | Move focus: prompt → transcript → agents → files |
-| <kbd>⇧tab</kbd> | Switch **Build** ↔ **Plan** (plan first, run when you like it) |
-| <kbd>esc</kbd> | While agents work: interrupt them. Anything you type mid-run steers the working agent |
-| <kbd>^o</kbd> | Unfold full command output and whole diffs |
-| <kbd>^l</kbd> | Switch an agent's model |
-| <kbd>^t</kbd> | Theme picker with live preview |
-| <kbd>↑</kbd> · <kbd>^r</kbd> | Recall or search earlier prompts |
-| `@path` · `!cmd` | Mention a project file · run a command right here |
-
-The **Files** panel marks what the agents touched this session — **M** edited, **A** created,
-**·** read. Open any file read-only with this session's changes marked, or hand it to `$EDITOR`.
-
-Type <kbd>/</kbd> for every command:
-
-<img src="readme_images/commands.png" alt="the command list over the running session" width="100%">
-
-**Themes** — six calm palettes (graphite, obsidian, ember, tide, dusk, moss), each with a designed
-light version that takes over when you turn on light mode. Or add your own in
-`~/.config/niti/themes/*.json`.
-
-<br>
-
-## In the browser
-
-`/dashboard` opens a live control center: the team as a graph, the task board, agent-to-agent
-messages and usage, updated as the work happens. Click an agent to read its transcript, switch its
-model or message it mid-task. Approvals can be answered here too.
-
-<img src="readme_images/dashboard.png" alt="the web dashboard: team graph, board and an agent's live transcript" width="100%">
-
-`/graph` maps your project's imports — or, in **Models** mode, the team talking in real time.
-
-<img src="readme_images/graph-project.png" alt="project mode: every file, colored by directory" width="100%">
-<p align="center"><sub><b>Project mode</b> — every file, colored by directory</sub></p>
-
-<img src="readme_images/graph-focus.png" alt="hovering a file highlights what it imports and what imports it" width="100%">
-<p align="center"><sub><b>Hover</b> — trace what a file imports and what imports it</sub></p>
-
-<img src="readme_images/graph-models.png" alt="models mode: each agent, colored by status" width="100%">
-<p align="center"><sub><b>Models mode</b> — the team talking, live</sub></p>
-
-Both pages follow the theme you pick in the terminal.
-
-<br>
-
-## Settings, at a glance
-
-`/settings` opens Status, Config, Usage and Stats without leaving the session.
-
-<table>
-<tr>
-<td width="50%"><img src="readme_images/config.png" alt="Config: mode, theme, permissions, thinking, light mode and more"></td>
-<td width="50%"><img src="readme_images/stats_models.png" alt="Stats: tokens per day and by model"></td>
-</tr>
-</table>
-
-<br>
+1. **Ask.** Say what you want built or fixed. A greeting gets a reply and a question gets an answer; only a request to change something becomes a plan.
+2. **Plan.** The lead splits the work into tasks with dependencies and gives each teammate their part. Independent tasks start at once.
+3. **Build.** Agents write, run and check their work, and ask each other when they need to. You approve what's risky, steer by typing, and stop them with <kbd>esc</kbd>.
+4. **Review.** Every run ends with what changed, what it cost and a suggested next step. Follow-ups adjust the unfinished plan instead of starting over.
 
 ## Under the hood
 
-- **Talks before it plans** — a greeting gets a reply and a question gets an answer (read-only). Only
-  a request to change something becomes a plan, and a follow-up adjusts the unfinished plan instead
-  of replacing it. The lead remembers the last few exchanges.
-- **Plans as a graph** — the lead turns a request into tasks with dependencies and hand-offs;
-  independent tasks run concurrently, and the lead reviews the result at the end.
-- **Agents talk to each other** — any teammate can ask another mid-task (the frontend asking the
-  backend about an API shape), rate-capped per pair.
-- **Starts oriented** — a map of the repository (its layout and the files most of it depends on)
-  rides in every agent's prompt, so work begins with context instead of guesses.
-- **Verified before "done"** — an agent that changed files must pass your project's own checks
-  (a `typecheck` or `build` script, `go build`, `cargo check`, or whatever `verify:` names). A task
-  that never passes ends `unverified`, and is retried on a different model before any replan.
-- **Honest about cost** — prompt caching tuned per provider (Anthropic breakpoints, OpenAI cache
-  keys, Gemini implicit caching), reasoning effort per agent, real per-model context windows and
-  prices, and thinking tokens counted — see `/cost`.
-- **Guarded tools** — `read_file`, `write_file`, `edit`, `shell` and read-only search, gated per
-  agent and by a permission policy; paths are jailed to the project; dangerous commands always ask.
-- **Picks up where you left off** — every turn checkpoints to SQLite; `niti-core resume` continues
-  unfinished work, and `/rewind [n]` reverts the last n file writes.
-- **Extensible** — MCP servers and language servers join the same tool loop, under the same gates.
+- **Rust, natively.** The desktop app is drawn on the GPU with [GPUI](https://gpui.rs), Zed's UI framework. No web view, no Electron.
+- **One engine.** Both apps drive `niti-core`, a TypeScript engine on Bun, over local HTTP and server-sent events. The terminal app is Go and [Bubble Tea](https://github.com/charmbracelet/bubbletea).
+- **Plans as a graph.** Tasks carry dependencies and hand-offs, and run concurrently where they can. The lead reviews the result at the end.
+- **Starts oriented.** A map of the repository rides in every agent's prompt, so work begins with context instead of guesses.
+- **Honest about cost.** Prompt caching tuned per provider, real context windows and prices per model, and thinking tokens counted.
+- **Picks up where you left off.** Every turn is saved. Unfinished work resumes, and `/rewind` reverts the last file writes.
+- **Extensible.** MCP servers and language servers join the same tool loop, behind the same approvals.
 
-The full architecture record, the verification history and what is deliberately out of scope live
-in [`project_context.md`](./project_context.md).
+The full architecture record lives in [`project_context.md`](./project_context.md).
 
-<br>
+## Safety
+
+- Your **keys** stay on your machine, in `~/.config/niti/auth.json` (readable only by you) and your system keychain.
+- **Shell commands** run in the operating system's sandbox (Seatbelt on macOS, bubblewrap on Linux). They can write only inside the project and can't read your SSH or cloud keys.
+- **Credential files** like `.env` and private keys can't be read by an agent without asking you.
+- **Risky actions ask first**, with the exact diff or command shown. Dangerous commands always ask, even with auto-approve on.
+- **A team on local models** runs entirely on your Mac. Nothing you write leaves it.
+- **Remote control** from the companion iPhone app (`niti-mobile/`) is end-to-end encrypted. The relay between your Mac and your phone never sees what's sent, and a phone gets in only with a code you type on it.
+
+## The terminal
+
+The same team in a terminal UI. <kbd>^p</kbd> opens the command palette, <kbd>⇧tab</kbd> switches between Build and Plan, <kbd>/</kbd> lists every command, and <kbd>f1</kbd> explains every key. `/dashboard` opens a live view in your browser. Six themes, each with a light version.
 
 ## Configure
 
-The team picker rewrites only the `agents:` block of `.niti/agents.yaml`; everything else is
-yours to edit.
+The team lives in `.niti/agents.yaml` in your project. The apps rewrite only its `agents:` block; everything else is yours to edit.
 
 ```yaml
 agents:
@@ -198,59 +135,35 @@ agents:
     model: claude-opus-5
     role: Architect
     lead: true
-    reasoning: high
-    systemPrompt: You are a software architect. Plan the work into independent tasks.
   - id: engineer
-    provider: openai
-    model: gpt-5
+    provider: local
+    model: unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF:Q4_K_M
     role: Backend Engineer
-    systemPrompt: You are a backend engineer. Implement the assigned task.
-    allowedTools: [read_file, write_file, edit, shell, mcp]
 
 permissions:
   shell: { "git *": allow, "git commit *": ask, "rm -rf*": deny }
-  write_file: { "src/**": allow, "*": ask }
 
-mcpServers:
-  - name: code-review
-    command: code-review-graph
-    args: [--stdio]
-
-theme: graphite
 auto: false   # true: approve anything not explicitly denied
 ```
 
-<br>
+## Status
 
-## Build from source
+The terminal app is on npm, at **0.4.9**. The desktop app is new, at **0.1**: it's built from source for now, and a signed download is coming. Please [open an issue](https://github.com/slenderongithub/niti/issues) if anything misbehaves, and include `.niti/core.log` from your project.
 
-Requires [Bun](https://bun.sh) ≥ 1.3 and [Go](https://go.dev) ≥ 1.22.
+## Credits
 
-```sh
-bun install
-bun run build:all          # ./niti (terminal UI) and ./niti-core (engine)
-./niti
-```
+niti stands on work by others, used under their licenses.
 
-Headless, for scripts and CI:
-
-```sh
-bun run src/cli.ts "Build a clothing website for gen-z."   # one-shot
-bun run src/cli.ts --web "…"                               # with the live dashboard
-```
-
-Tests: `bun test` · `bunx tsc --noEmit` · `cd tui && go test ./...`
+| | |
+|---|---|
+| [GPUI](https://gpui.rs) and [gpui-component](https://github.com/longbridge/gpui-kit) | Desktop UI framework (Apache 2.0) |
+| [Bubble Tea](https://github.com/charmbracelet/bubbletea) | Terminal UI framework (MIT) |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp) and [mlx-lm](https://github.com/ml-explore/mlx-lm) | Run local models (MIT) |
+| [Inter](https://rsms.me/inter/) and [JetBrains Mono](https://www.jetbrains.com/lp/mono/) | Type (SIL OFL 1.1) |
+| [Solar icons](https://www.figma.com/community/file/1166831539721848736) by 480 Design | Interface icons (CC BY 4.0) |
 
 <br>
 
-## License
-
-MIT
-
-<br>
-
-<div align="center">
-<img src="assets/logo.png" alt="niti" width="40">
-<br>
-<sub>Built for people who would rather watch their tools work than wonder what they're doing.</sub>
-</div>
+<p align="center">
+  <sub>Made by <a href="https://github.com/slenderongithub">@slenderongithub</a>. niti is MIT licensed.</sub>
+</p>
