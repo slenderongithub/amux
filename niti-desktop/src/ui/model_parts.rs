@@ -119,12 +119,13 @@ pub fn brand_of(repo: &str) -> Option<&'static str> {
     let r = repo.to_lowercase();
     let has = |k: &str| r.contains(k);
     Some(match () {
+        // A distill is its maker's (DeepSeek-R1-Distill-Qwen is DeepSeek's), so they go first.
+        _ if has("deepseek") => "deepseek",
         _ if has("qwen") || has("qwq") => "qwen",
         _ if has("llama") || has("meta-") => "meta",
         _ if has("gemma") => "gemma",
         _ if has("mistral") || has("mixtral") || has("devstral") || has("magistral") || has("codestral") => "mistral",
         _ if has("phi-") || has("phi3") || has("phi4") || has("microsoft") => "microsoft",
-        _ if has("deepseek") => "deepseek",
         _ if has("granite") || has("ibm") => "ibm",
         _ if has("nemotron") || has("nvidia") => "nvidia",
         _ if has("lfm") || has("liquid") => "liquid",
@@ -248,6 +249,7 @@ mod tests {
         assert_eq!(brand_of("lmstudio-community/gemma-3-12b-it-GGUF"), Some("gemma"));
         assert_eq!(brand_of("mistralai/Devstral-Small-2507"), Some("mistral"));
         assert_eq!(brand_of("ggml-org/gpt-oss-20b-GGUF"), Some("openai"));
+        assert_eq!(brand_of("bartowski/DeepSeek-R1-Distill-Qwen-14B-GGUF"), Some("deepseek"));
         assert_eq!(brand_of("ornith-ai/Ornith-1.5-9B"), None);
     }
 }

@@ -1,10 +1,10 @@
 // Promotional pictures and recordings: the real app, filled with placeholder work (six agents,
 // transcripts, a plan with dependencies, messages, a year of token history, local models —
 // NITI_DESKTOP_DEMO in src/ui/demo.rs), on a throwaway project with a realistic codebase for the
-// graph. Pictures are the app's own window (screencapture -l); recordings are its bounds
-// (screencapture -v -R), converted to MP4. Nothing reaches a model; none of your state is touched.
+// graph. Pictures and recordings are of the app's own window only (screencapture -l, and
+// scripts/wincap.swift on ScreenCaptureKit), so nothing else on screen gets in. Nothing reaches a model; none of your state is touched.
 //   cargo build && bun scripts/demo.ts [out-dir]      (default ~/Downloads/niti-promo)
-import { mkdirSync, writeFileSync, existsSync, rmSync, renameSync } from "node:fs";
+import { mkdirSync, writeFileSync, existsSync, rmSync, renameSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { fixture } from "../../niti-app/scripts/fixture";
@@ -16,6 +16,13 @@ const winid = join(import.meta.dir, "../target/winid");
 if (!existsSync(winid)) {
   const r = Bun.spawnSync(["clang", "-framework", "CoreGraphics", "-framework", "CoreFoundation", "-o", winid, join(import.meta.dir, "winid.c")]);
   if (r.exitCode !== 0) throw new Error(`building winid failed: ${r.stderr}`);
+}
+// Recordings are of the app's window alone (ScreenCaptureKit), never a patch of the screen: a
+// screen rectangle also records whatever floats above the window.
+const wincap = join(import.meta.dir, "../target/wincap");
+if (!existsSync(wincap)) {
+  const r = Bun.spawnSync(["swiftc", "-O", "-o", wincap, join(import.meta.dir, "wincap.swift")]);
+  if (r.exitCode !== 0) throw new Error(`building wincap failed: ${r.stderr}`);
 }
 
 // The same six ids as TEAM in src/ui/demo.rs.
@@ -149,16 +156,12 @@ for (;;) {
     } else if (line.startsWith("VIDEO ")) {
       if (recording) await recording;
       const [, name, secs] = line.split(" ");
-      const b = bounds();
-      if (b) {
-        const mov = join(out, "videos", `${name}.mov`);
-        rmSync(mov, { force: true });
-        const rec = Bun.spawn(["screencapture", "-x", "-v", `-V${secs}`, `-R${b.x},${b.y},${b.w},${b.h}`, mov], { stdout: "ignore", stderr: "pipe" });
-        recording = rec.exited;
-        movs.push(mov);
-        console.log(`recording ${mov} (${secs}s)`);
-        await Bun.sleep(700);
-      }
+      const mp4 = join(out, "videos", `${name}.mp4`);
+      const rec = Bun.spawn([wincap, String(app.pid), secs, mp4], { stdout: "ignore", stderr: "pipe" });
+      recording = rec.exited;
+      movs.push(mp4);
+      console.log(`recording ${mp4} (${secs}s)`);
+      await Bun.sleep(900);
       ack();
     }
   }
@@ -172,15 +175,20 @@ else if (photos === 0) console.log(`no pictures taken; the app said:\n${err.trim
 fx.stop();
 rmSync(project, { recursive: true, force: true });
 
-// MP4s for sharing: H.264, the window at full resolution, no audio.
-for (const mov of movs) {
-  if (!existsSync(mov)) {
-    console.log(`missing ${mov} (screen recording permission?)`);
+// macOS badges a window being captured (a purple pill over the traffic lights). That corner never
+// changes, so it's put back from a still of the same appearance, taken with screencapture.
+const still = (light: boolean) => readdirSync(join(out, "photos")).find((f) => f.endsWith(light ? "-session-light.png" : "-session-dark.png"));
+for (const v of movs) {
+  if (!existsSync(v)) {
+    console.log(`missing ${v} (Screen Recording permission?)`);
     continue;
   }
-  const mp4 = mov.replace(/\.mov$/, ".mp4");
-  const r = Bun.spawnSync(["ffmpeg", "-v", "error", "-y", "-i", mov, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-preset", "slow", "-an", "-movflags", "+faststart", mp4]);
-  if (r.exitCode === 0) rmSync(mov);
-  console.log(r.exitCode === 0 ? `video ${mp4}` : `ffmpeg failed for ${mov}`);
+  const s = still(v.includes("light"));
+  if (s) {
+    const tmp = v.replace(/\.mp4$/, ".tmp.mp4");
+    const r = Bun.spawnSync(["ffmpeg", "-v", "error", "-y", "-i", v, "-i", join(out, "photos", s), "-filter_complex", "[1]crop=170:64:0:0[c];[0][c]overlay=0:0", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-preset", "slow", "-an", "-movflags", "+faststart", tmp]);
+    if (r.exitCode === 0) renameSync(tmp, v);
+  }
+  console.log(`video ${v}`);
 }
 console.log(`${photos} photos, ${movs.length} videos in ${out}`);

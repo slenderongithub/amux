@@ -327,6 +327,11 @@ pub fn fill(w: &mut Workspace, cx: &mut Context<Workspace>) {
     cx.notify();
 }
 
+/// Puts the demo catalogue back: the engine's own (the fixture's one model) can land after it.
+pub fn catalog_again(w: &mut Workspace, cx: &mut Context<Workspace>) {
+    super::models::demo_catalog(w, catalog(), cx);
+}
+
 fn catalog() -> CatalogResult {
     let m = |repo: &str, name: &str, params: f64, ctx: f64, dl: f64, likes: f64, quant: &str, size: f64, tier: &str, thinking: bool, installed: bool| CatalogModel {
         repo: repo.into(),

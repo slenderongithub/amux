@@ -465,7 +465,12 @@ async fn demo_walk(this: WeakEntity<Workspace>, cx: &mut AsyncApp) {
         set_theme(dark, cx);
         let th = if dark { "dark" } else { "light" };
         for p in ALL {
-            update(&this, cx, |w, cx| w.go(p, cx));
+            update(&this, cx, |w, cx| {
+                w.go(p, cx);
+                if p == Page::Models {
+                    super::demo::catalog_again(w, cx);
+                }
+            });
             wait(if p == Page::Graph { 2500 } else { 700 }, cx).await;
             walk.shot(&format!("{}-{th}", p.title().to_lowercase()), cx).await;
         }
@@ -510,6 +515,7 @@ async fn demo_walk(this: WeakEntity<Workspace>, cx: &mut AsyncApp) {
         update(&this, cx, |w, cx| {
             w.dash.inspect = None;
             w.go(Page::Models, cx);
+            super::demo::catalog_again(w, cx);
             super::models::act_for_harness(w, "open-first", cx);
         });
         wait(900, cx).await;
@@ -558,6 +564,9 @@ async fn demo_walk(this: WeakEntity<Workspace>, cx: &mut AsyncApp) {
         if i % 7 == 0 {
             let p = order[((i / 7) as usize).min(order.len() - 1)];
             w.go(p, cx);
+            if p == Page::Models {
+                super::demo::catalog_again(w, cx);
+            }
         }
         if i == 34 || i == 48 {
             w.toggle_sidebar(cx);
