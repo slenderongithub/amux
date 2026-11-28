@@ -107,13 +107,19 @@ pub fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> A
 
 // --- brand ---------------------------------------------------------------------------------
 
+/// niti's logo, drawn sharp at any size: the rounded ink tile, and the web (a one-colour SVG,
+/// clipped to the tile's corner radius in the file) tinted on it.
+pub fn logo(size: f32, t: &Tokens) -> Div {
+    div().flex_none().size(px(size)).rounded(px(size * 228. / 1024.)).bg(t.logo_tile).child(svg().path("brand/web.svg").size_full().text_color(t.logo_web))
+}
+
 /// The wordmark: niti's logo (the web in the corner, assets/brand) beside the name.
 pub fn wordmark(size: f32, t: &Tokens) -> Div {
     div()
         .flex()
         .items_center()
         .gap(px(size * 0.4))
-        .child(img("brand/logo.svg").flex_none().size(px(size * 1.3)))
+        .child(logo(size * 1.3, t))
         .child(div().text_size(px(size)).font_weight(FontWeight::SEMIBOLD).text_color(t.foreground).child("niti"))
 }
 
@@ -215,7 +221,9 @@ pub fn avatar(slot: usize, size: f32, working: bool, lead: bool, status: Option<
             )
         })
         .when_some(dot, |d, c| {
-            d.child(div().absolute().bottom(px(-2.)).right(px(-2.)).size(px(10.)).rounded_full().bg(c).border_2().border_color(t.background))
+            // Scaled with the face, ringed in the page colour so it reads over any body shape.
+            let ds = (size * 0.2).max(10.);
+            d.child(div().absolute().bottom(px(-ds * 0.15)).right(px(-ds * 0.15)).size(px(ds)).rounded_full().bg(c).border(px((ds * 0.2).max(2.))).border_color(t.background))
         })
 }
 

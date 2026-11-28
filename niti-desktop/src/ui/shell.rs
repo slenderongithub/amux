@@ -211,12 +211,14 @@ impl Workspace {
             .items_center()
             .gap(px(8.))
             .h(px(52.))
-            .pl(px(if self.focus_mode { 88. } else if self.sidebar_collapsed { 24. } else { 16. }))
+            // The run pill starts at the page panel's left edge.
+            .pl(px(if self.focus_mode { 88. } else if self.sidebar_collapsed { 24. } else { 0. }))
             .pr(px(10.))
             .child(drag_area())
-            // The breadcrumb, centred in the bar, clear of the window's buttons: project › page.
+            // The breadcrumb, centred over the page's own pane: project › page. With the session's
+            // Files open, that's the transcript pane, so it moves as Files opens, closes or resizes.
             .child(
-                div().absolute().inset_0().flex().items_center().justify_center().child(
+                div().absolute().inset_0().pr(px(8. + if self.page == Page::Session && self.context_pane && !self.focus_mode { self.sess.files_w + 5. } else { 0. })).when(self.focus_mode, |d| d.pl(px(8.))).flex().items_center().justify_center().child(
                     div()
                         .relative()
                         .flex()

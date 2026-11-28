@@ -18,8 +18,8 @@ the team, this session's spend) and collapses to an icon column with dark toolti
 sits in a raised panel set into it, and a page with panes of its own (the session's files,
 settings' sections) shows them as separate rounded panels with a gap between, never a hairline. The project is the first step of the title bar's breadcrumb
 (project › page), centred in the bar, and opens the project's menu. niti's accent is light blue by
-default, with six other pastels to pick in Settings → Appearance (Lilac, Mint, Peach, Rose, Butter,
-Aqua): the current page, the chosen tab and the chosen quantization are the accent's fill with dark
+default, with twelve other pastels round the colour wheel to pick in Settings → Appearance (Iris
+to Aqua): the current page, the chosen tab and the chosen quantization are the accent's fill with dark
 ink. Plan mode is yellow. A quantization's fit is a green, yellow or red label cut into its card's
 lower-right corner. Corners are soft and large (10–20px). Pages are minimal: a title and no
 subtitle, lists and tables over decorated cards, nothing shown twice, 14px Inter with JetBrains

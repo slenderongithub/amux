@@ -27,6 +27,8 @@ const WINDOW: usize = 150;
 
 /// What the session page keeps between frames.
 pub struct SessionUi {
+    /// The Files pane's width, as dragged; the title bar centres the breadcrumb over what's left.
+    pub files_w: f32,
     pub file_filter: Entity<InputState>,
     pub only_touched: bool,
     pub expanded: HashSet<String>,
@@ -63,6 +65,7 @@ impl SessionUi {
             follow: HashMap::new(),
             seen: HashMap::new(),
             summary_hidden: None,
+            files_w: FILES_W,
             menu_sel: 0,
             mention_files: None,
             last_esc: 0,
@@ -77,6 +80,9 @@ fn toggle_open(w: &mut Workspace, key: &str) {
         w.sess.open.insert(key.to_string());
     }
 }
+
+/// The Files pane's starting width (with its half of the gap between the panes).
+pub const FILES_W: f32 = 284.;
 
 pub fn render(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) -> AnyElement {
     let show_context = ws.context_pane && !ws.focus_mode;
@@ -104,7 +110,17 @@ pub fn render(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
     let mut group = h_resizable(SharedString::from(format!("session-{show_context}"))).with_handle_appearance(kit::pane_handle());
     group = group.child(resizable_panel().child(div().size_full().when(show_context, |d| d.pr(px(4.))).child(kit::pane(&t).size_full().child(main))));
     if show_context {
-        group = group.child(resizable_panel().size(px(284.)).size_range(px(244.)..px(564.)).child(div().size_full().pl(px(4.)).child(kit::pane(&t).size_full().child(context_pane(ws, cx)))));
+        let me = cx.entity().downgrade();
+        group = group.on_resize(move |state, _, cx| {
+            let w = state.read(cx).sizes().get(1).map(|p| f32::from(*p));
+            if let Some(w) = w {
+                let _ = me.update(cx, |ws, cx| {
+                    ws.sess.files_w = w;
+                    cx.notify();
+                });
+            }
+        });
+        group = group.child(resizable_panel().size(px(ws.sess.files_w)).size_range(px(244.)..px(564.)).child(div().size_full().pl(px(4.)).child(kit::pane(&t).size_full().child(context_pane(ws, cx)))));
     }
     div().size_full().child(group).into_any_element()
 }

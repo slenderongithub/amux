@@ -802,7 +802,7 @@ impl Render for GraphView {
                 let (sx, sy) = self.to_screen(self.sim_nodes[i].x, self.sim_nodes[i].y);
                 let size = (self.sim_nodes[i].r * 2.1 * self.cam.k) as f32;
                 let alpha = 1. - (1. - n.hl) * 0.84;
-                mascots = mascots.child(div().absolute().left(px(sx as f32 - size / 2.)).top(px(sy as f32 - size / 2.)).size(px(size)).opacity(alpha).child(kit::avatar(n.slot, size, false, false, None, cx)));
+                mascots = mascots.child(div().absolute().left(px(sx as f32 - size / 2.)).top(px(sy as f32 - size / 2.)).size(px(size)).opacity(alpha).child(kit::avatar(n.slot, size, false, n.lead, n.status, cx)));
             }
         }
         let me = cx.entity().downgrade();
@@ -1122,7 +1122,7 @@ impl GraphView {
         let focus = self.selected.or(self.hover);
         let fx = focus.or(if self.dim_amt > 0.01 { self.last_focus.filter(|f| *f < self.nodes.len()) } else { None });
         Scene {
-            nodes: self.nodes.iter().zip(&self.sim_nodes).map(|(n, s)| SceneNode { x: s.x, y: s.y, r: s.r, color: n.color, hl: n.hl, pinned: s.pinned, label: n.label.clone(), working: n.status == Some(AgentStatus::Working), status: n.status, lead: n.lead }).collect(),
+            nodes: self.nodes.iter().zip(&self.sim_nodes).map(|(n, s)| SceneNode { x: s.x, y: s.y, r: s.r, color: n.color, hl: n.hl, pinned: s.pinned, label: n.label.clone(), working: n.status == Some(AgentStatus::Working) }).collect(),
             links: self.links.clone(),
             label_order: self.label_order.clone(),
             cam: self.cam,
@@ -1160,8 +1160,6 @@ struct SceneNode {
     pinned: bool,
     label: String,
     working: bool,
-    status: Option<AgentStatus>,
-    lead: bool,
 }
 
 struct Scene {
@@ -1263,20 +1261,9 @@ fn paint(s: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
             let rr = r + 4.;
             window.paint_quad(fill(Bounds::centered_at(c, size(px(rr * 2.), px(rr * 2.))), t.primary.opacity(0.2 * alpha)).corner_radii(px(rr)));
         }
-        if s.agents {
-            let st = match n.status {
-                Some(AgentStatus::Working) => t.info,
-                Some(AgentStatus::Failed) => t.destructive,
-                Some(AgentStatus::Done) => t.success,
-                _ => t.muted_fg,
-            };
-            let dc = point(c.x + px(r * 0.72), c.y + px(r * 0.72));
-            window.paint_quad(fill(Bounds::centered_at(dc, size(px(13.), px(13.))), t.background).corner_radii(px(6.5)));
-            window.paint_quad(fill(Bounds::centered_at(dc, size(px(9.), px(9.))), st.opacity(alpha)).corner_radii(px(4.5)));
-            if n.lead {
-                paint_text("★", point(c.x + px(r * 0.85 - 5.), c.y - px(r * 0.85 + 8.)), 12., t.warning, FONT, FontWeight::NORMAL, window, cx);
-            }
-        } else {
+        // Agents: the mascot drawn over the canvas wears its own status dot and lead star, so
+        // they sit on top of its body.
+        if !s.agents {
             window.paint_quad(fill(Bounds::centered_at(c, size(px(r * 2.), px(r * 2.))), n.color.opacity(alpha)).corner_radii(px(r)));
             if n.pinned {
                 window.paint_quad(PaintQuad { bounds: Bounds::centered_at(c, size(px(r * 2.), px(r * 2.))), corner_radii: Corners::all(px(r)), background: transparent_black().into(), border_widths: Edges::all(px(1.)), border_color: t.foreground.opacity(0.45), border_style: BorderStyle::Solid });
@@ -1340,7 +1327,7 @@ fn paint(s: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         let x1 = (vx + vw).min(x + MINI_W);
         let y1 = (vy + vh).min(y + MINI_H);
         if x1 > x0 && y1 > y0 {
-            window.paint_quad(PaintQuad { bounds: Bounds::new(point(o.x + px(x0), o.y + px(y0)), size(px(x1 - x0), px(y1 - y0))), corner_radii: Corners::default(), background: t.primary.opacity(0.1).into(), border_widths: Edges::all(px(1.)), border_color: t.primary.opacity(0.8), border_style: BorderStyle::Solid });
+            window.paint_quad(PaintQuad { bounds: Bounds::new(point(o.x + px(x0), o.y + px(y0)), size(px(x1 - x0), px(y1 - y0))), corner_radii: Corners::all(px(6.)), background: t.primary.opacity(0.1).into(), border_widths: Edges::all(px(1.)), border_color: t.primary.opacity(0.8), border_style: BorderStyle::Solid });
         }
     }
 }

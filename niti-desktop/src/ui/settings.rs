@@ -426,16 +426,16 @@ impl SettingsView {
             };
             let preview = match a {
                 // System: the two halves side by side, light and dark.
+                // Each half is rounded on its own outer side: GPUI clips to the box, not its corners.
                 Appearance::System => div()
                     .relative()
                     .h(px(96.))
-                    .overflow_hidden()
                     .rounded(px(R_LG - 2.))
                     .border_1()
                     .border_color(t.border)
                     .flex()
-                    .child(div().flex_1().bg(rgb(0xf3f3f3)))
-                    .child(div().flex_1().bg(rgb(0x0a0a0a))),
+                    .child(div().relative().flex_1().h_full().rounded_l(px(R_LG - 3.)).bg(rgb(0xf3f3f3)).child(mock(rgb(0xf3f3f3), rgb(0x171717), rgb(0xffffff), prefs(cx).accent.swatch(false).0).rounded(px(6.))))
+                    .child(div().relative().flex_1().h_full().rounded_r(px(R_LG - 3.)).bg(rgb(0x0a0a0a)).child(mock(rgb(0x0a0a0a), rgb(0xededed), rgb(0x161616), prefs(cx).accent.swatch(true).0).rounded(px(6.)))),
                 _ => div().relative().h(px(96.)).overflow_hidden().rounded(px(R_LG - 2.)).border_1().border_color(t.border).bg(bg).child(mock(bg, fg, card, accent)),
             };
             let p = t.primary;
@@ -462,13 +462,15 @@ impl SettingsView {
         }
         // The accent: niti's pastels, worn by every selection, the current page and the focus ring.
         let chosen = prefs(cx).accent;
-        let mut swatches = div().flex().flex_wrap().items_center().gap(px(10.));
+        // Spread across the card's width, wrapping only when the window is narrow.
+        let mut swatches = div().flex().flex_wrap().items_center().justify_between().gap_y(px(12.)).gap_x(px(6.));
         for a in Accent::ALL {
             let on = chosen == a;
             let (fill, ink) = a.swatch(t.dark);
             swatches = swatches.child(
                 div()
                     .id(SharedString::from(format!("accent-{}", a.label())))
+                    .w(px(46.))
                     .flex()
                     .flex_col()
                     .items_center()
@@ -477,7 +479,7 @@ impl SettingsView {
                     .tooltip(kit::tip(a.label()))
                     .child(
                         div()
-                            .size(px(40.))
+                            .size(px(38.))
                             .rounded_full()
                             .p(px(3.))
                             .border_2()

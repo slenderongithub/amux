@@ -1018,7 +1018,7 @@ impl ModelsView {
                     .when(!on, |d| d.border_color(t.border).hover(|s| s.bg(t.accent)))
                     .child(div().flex().w_full().items_center().gap(px(6.)).font_family(MONO).text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).child(quant_label(&x.quant, &m.repo)).when(m.pick.as_ref().is_some_and(|pk| pk.quant == x.quant), |d| d.child(div().ml_auto().px(px(6.)).rounded(px(5.)).bg(if on { t.brand_fg } else { p }).text_color(if on { t.brand } else { t.primary_fg }).font_family(super::theme::FONT).text_size(px(10.)).child("Pick"))))
                     .child(div().text_size(px(11.)).text_color(if on { t.brand_fg.opacity(0.7) } else { t.muted_fg }).child(format!("{}{}", x.size.map(|s| format!("{}{}", if x.estimated == Some(true) { "~" } else { "" }, fmt_bytes(s))).unwrap_or("size unknown".into()), if m.installed.contains(&x.quant) { " · installed" } else { "" })))
-                    .when_some(fit_tag, |d, (label, fill)| d.child(div().absolute().right(px(-1.)).bottom(px(-1.)).pl(px(9.)).pr(px(10.)).py(px(3.)).rounded_tl(px(R_MD)).bg(fill).text_color(t.on_tone).text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).child(label)))
+                    .when_some(fit_tag, |d, (label, fill)| d.child(div().absolute().right_0().bottom_0().pl(px(9.)).pr(px(10.)).py(px(3.)).rounded_tl(px(R_MD)).rounded_br(px(R_LG - 3.)).bg(fill).text_color(t.on_tone).text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).child(label)))
                     .on_click(cx.listener(move |mv, _, _, cx| {
                         mv.chosen = qv.clone();
                         cx.notify();

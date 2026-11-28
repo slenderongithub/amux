@@ -77,6 +77,9 @@ pub struct Tokens {
     /// The agents' bodies (avatar N wears faces[N]) and their eyes, the same in both appearances.
     pub faces: [Hsla; 6],
     pub eye: Hsla,
+    /// niti's logo: the ink tile and the web on it, the same in both appearances.
+    pub logo_tile: Hsla,
+    pub logo_web: Hsla,
     /// The dark tooltip pill, in both appearances.
     pub tip: Hsla,
     pub tip_fg: Hsla,
@@ -136,6 +139,8 @@ impl Tokens {
             ink_fg: c(0xffffff),
             faces: FACES.map(c),
             eye: c(0x141414),
+            logo_tile: c(0x141414),
+            logo_web: c(0xffffff),
             tip: c(0x141414),
             tip_fg: c(0xfafafa),
             grid: ca(0x1414140c),
@@ -183,6 +188,8 @@ impl Tokens {
             ink_fg: c(0x111111),
             faces: FACES.map(c),
             eye: c(0x141414),
+            logo_tile: c(0x141414),
+            logo_web: c(0xffffff),
             tip: c(0x2c2c2c),
             tip_fg: c(0xf5f5f3),
             grid: ca(0xededed09),
@@ -261,25 +268,38 @@ pub enum Appearance {
 pub enum Accent {
     #[default]
     Sky,
+    Iris,
     Lilac,
-    Mint,
-    Peach,
+    Mauve,
     Rose,
+    Coral,
+    Peach,
+    Sand,
     Butter,
+    Lime,
+    Mint,
+    Sage,
     Aqua,
 }
 
 impl Accent {
-    pub const ALL: [Accent; 7] = [Accent::Sky, Accent::Lilac, Accent::Mint, Accent::Peach, Accent::Rose, Accent::Butter, Accent::Aqua];
+    /// Round the colour wheel, from the default.
+    pub const ALL: [Accent; 13] = [Accent::Sky, Accent::Iris, Accent::Lilac, Accent::Mauve, Accent::Rose, Accent::Coral, Accent::Peach, Accent::Sand, Accent::Butter, Accent::Lime, Accent::Mint, Accent::Sage, Accent::Aqua];
 
     pub fn label(self) -> &'static str {
         match self {
             Accent::Sky => "Sky",
+            Accent::Iris => "Iris",
             Accent::Lilac => "Lilac",
-            Accent::Mint => "Mint",
-            Accent::Peach => "Peach",
+            Accent::Mauve => "Mauve",
             Accent::Rose => "Rose",
+            Accent::Coral => "Coral",
+            Accent::Peach => "Peach",
+            Accent::Sand => "Sand",
             Accent::Butter => "Butter",
+            Accent::Lime => "Lime",
+            Accent::Mint => "Mint",
+            Accent::Sage => "Sage",
             Accent::Aqua => "Aqua",
         }
     }
@@ -288,11 +308,17 @@ impl Accent {
     fn hex(self) -> (u32, u32, u32, u32) {
         match self {
             Accent::Sky => (0x9fd0ff, 0x8ec8ff, 0x1f6fd1, 0x0b1d33),
+            Accent::Iris => (0xb9c3ff, 0xaab6ff, 0x4453c8, 0x121a40),
             Accent::Lilac => (0xcdbdff, 0xc2b0ff, 0x6a4fd6, 0x1c1238),
-            Accent::Mint => (0xa9e8c6, 0x98e0b8, 0x18834f, 0x0a2818),
-            Accent::Peach => (0xffc7a1, 0xffbd92, 0xc0560f, 0x341703),
+            Accent::Mauve => (0xe6b8f0, 0xdcaaf0, 0x9a3fb0, 0x2c0f33),
             Accent::Rose => (0xffbcd2, 0xffadc7, 0xc22e67, 0x360a1b),
+            Accent::Coral => (0xffb3a7, 0xffa597, 0xc5402c, 0x3a0e07),
+            Accent::Peach => (0xffc7a1, 0xffbd92, 0xc0560f, 0x341703),
+            Accent::Sand => (0xecd5b0, 0xe6cca3, 0x8a6330, 0x2b1f0d),
             Accent::Butter => (0xffe28f, 0xffdc7d, 0x8f6400, 0x2b2000),
+            Accent::Lime => (0xd4ee9a, 0xcbe98a, 0x5b7d12, 0x1c2805),
+            Accent::Mint => (0xa9e8c6, 0x98e0b8, 0x18834f, 0x0a2818),
+            Accent::Sage => (0xc3d9c0, 0xb5d0b2, 0x4d7449, 0x142313),
             Accent::Aqua => (0xa3e6e8, 0x92dfe2, 0x0e7f87, 0x052628),
         }
     }

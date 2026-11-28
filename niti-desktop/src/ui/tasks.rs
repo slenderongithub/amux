@@ -95,7 +95,8 @@ fn task_card(task: &Task, agents: &HashMap<String, AgentView>, compact: bool, cx
         .cursor_pointer()
         .hover(|s| s.shadow_md())
         .when(task.status == TaskStatus::Done, |d| d.opacity(0.8))
-        .when(running, |d| d.child(div().absolute().top_0().left_0().right_0().h(px(2.)).bg(t.info).with_animation(SharedString::from(format!("pulse-{}", task.id)), Animation::new(std::time::Duration::from_millis(1400)).repeat().with_easing(ease_in_out), |d, p| d.opacity(0.4 + 0.6 * (1.0 - (p * 2.0 - 1.0).abs())))))
+        // The running bar sits on the card's straight top edge, between its rounded corners.
+        .when(running, |d| d.child(div().absolute().top_0().left(px(R_LG)).right(px(R_LG)).h(px(3.)).rounded_b(px(2.)).bg(t.info).with_animation(SharedString::from(format!("pulse-{}", task.id)), Animation::new(std::time::Duration::from_millis(1400)).repeat().with_easing(ease_in_out), |d, p| d.opacity(0.4 + 0.6 * (1.0 - (p * 2.0 - 1.0).abs())))))
         .child(
             div()
                 .flex()
