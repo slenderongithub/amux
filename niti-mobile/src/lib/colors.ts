@@ -1,6 +1,6 @@
-// niti's colours: the desktop app's tokens (niti-app/src/renderer/src/styles/globals.css), the
-// TUI's obsidian neutrals with niti's violet, under the same names in camelCase. colors.test.ts
-// reads that file and fails if the two drift. Screens use these names, never raw colours.
+// niti's colours on the phone: the retired Electron desktop app's tokens, the TUI's obsidian
+// neutrals with niti's violet, under the same names in camelCase. This file is their source now.
+// Screens use these names, never raw colours.
 export const dark = {
   background: "#111111",
   foreground: "#ededed",

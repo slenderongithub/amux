@@ -29,22 +29,23 @@ How it fits with the rest of the repo: `../project_context.md`.
 Notifications (approval waiting, goal ended, errors, a Mac going offline) open the right session, or
 the approval sheet straight away. They say what happened, never code or commands.
 
-## Shared code, not copies
+## Shared code
 
-- `../src/remote/protocol.ts`: the wire protocol, pairing and encryption (with the core and relay).
-- `../niti-app/src/renderer/src/lib/`: the desktop app's session reducer, types, humanize, identity,
-  diff and format. The phone folds a project's events with the same reducer as the desktop.
-- `../niti-app/src/renderer/src/assets/avatars/`: the agents' pixel avatars.
-
-Metro watches those folders (`metro.config.js`). A change to any of them is checked against this
-app too.
+- `../src/remote/protocol.ts`: the wire protocol, pairing and encryption (with the core and relay),
+  imported, not copied. Metro watches that folder (`metro.config.js`); a change to it is checked
+  against this app too.
+- `src/shared/`: the session reducer, types, humanize, identity, diff and format, with their tests.
+  They came from the Electron desktop app, which was retired in November 2026 for the Rust app
+  (`niti-desktop/`); the phone now owns them.
+- `assets/avatars/`: the agents' pixel avatars, from the same app.
 
 ## Design
 
-It wears the desktop app's design language, redrawn for a phone, and must keep doing so:
+It wears the Electron desktop app's design language, redrawn for a phone. That app was retired in
+November 2026; the phone moves to the Rust app's look (`niti-desktop/src/ui/theme.rs`) in a later
+pass. Until then:
 
-- **Colours**: the same tokens (`src/lib/colors.ts`). `colors.test.ts` reads
-  `niti-app/src/renderer/src/styles/globals.css` and fails if any value drifts.
+- **Colours**: the phone's own tokens (`src/lib/colors.ts`), the Electron app's palette as it was.
 - **Type**: Inter for words, JetBrains Mono for anything code-shaped (models, paths, commands,
   numbers in columns), two points above the desktop's scale (`src/lib/theme.ts`).
 - **Components** (`src/components/ui.tsx`): the desktop's shadcn variants as React Native

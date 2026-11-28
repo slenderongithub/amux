@@ -1,10 +1,10 @@
 import { memo, useEffect, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { BookOpen, Brain, Check, ChevronRight, CircleAlert, CircleCheck, CircleX, ShieldCheck, CornerDownRight, FilePen, FilePlus2, FileSearch, FileText, FolderTree, ListChecks, ScanSearch, Search, Stethoscope, Terminal, TriangleAlert, Wrench, X, type LucideIcon } from "lucide-react-native";
-import type { Item, RenderItem } from "../../../niti-app/src/renderer/src/lib/reducer";
-import type { AcceptCheck, Todo } from "../../../niti-app/src/renderer/src/lib/types";
-import { fmtDur, groupLabel, PAST_VERB, toolDur } from "../../../niti-app/src/renderer/src/lib/humanize";
-import { toRows } from "../../../niti-app/src/renderer/src/lib/diff";
+import type { Item, RenderItem } from "@/shared/reducer";
+import type { AcceptCheck, Todo } from "@/shared/types";
+import { fmtDur, groupLabel, PAST_VERB, toolDur } from "@/shared/humanize";
+import { toRows } from "@/shared/diff";
 import { alpha, radius, space, type, useTheme } from "@/lib/theme";
 import { Card, CardContent, CardHeader, Spinner, Text } from "./ui";
 

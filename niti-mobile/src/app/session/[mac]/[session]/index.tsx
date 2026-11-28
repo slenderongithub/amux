@@ -27,10 +27,10 @@ import {
   Users,
   WifiOff,
 } from "lucide-react-native";
-import { steerTarget, type AgentView } from "../../../../../../niti-app/src/renderer/src/lib/reducer";
-import { statusColor, TASK_GLYPH } from "../../../../../../niti-app/src/renderer/src/lib/identity";
-import { goalLive } from "../../../../../../niti-app/src/renderer/src/lib/types";
-import { fmtCost, fmtTokens } from "../../../../../../niti-app/src/renderer/src/lib/format";
+import { steerTarget, type AgentView } from "@/shared/reducer";
+import { statusColor, TASK_GLYPH } from "@/shared/identity";
+import { goalLive } from "@/shared/types";
+import { fmtCost, fmtTokens } from "@/shared/format";
 import { useStore } from "@/lib/store";
 import { alpha, fonts, radius, resolveColor, space, TOUCH, type, useTheme } from "@/lib/theme";
 import { Badge, Button, Card, CardContent, CardFooter, CardHeader, CodeBlock, Dot, EmptyState, Progress, SectionLabel, Separator, Spinner, Tabs, Text } from "@/components/ui";

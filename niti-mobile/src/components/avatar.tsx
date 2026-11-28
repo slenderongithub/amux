@@ -4,26 +4,26 @@ import { Asset } from "expo-asset";
 import { useTick } from "@/lib/ticker";
 import { fonts, useTheme } from "@/lib/theme";
 
-// The desktop app's agent avatars (niti-app/src/renderer/src/assets/avatars, made by
+// The agents' avatars (assets/avatars, from the retired Electron app, made by
 // scripts/avatars/make-avatars.py): one character per roster slot, an open frame and a blink frame.
 // Avatar 4 laughs with its eyes shut, so it has no blink.
 export const AVATAR_IMAGES: number[] = []; // every frame, for preloading at launch (_layout.tsx)
 
 const OPEN = [
-  require("../../../niti-app/src/renderer/src/assets/avatars/niti1.png"),
-  require("../../../niti-app/src/renderer/src/assets/avatars/niti2.png"),
-  require("../../../niti-app/src/renderer/src/assets/avatars/niti3.png"),
-  require("../../../niti-app/src/renderer/src/assets/avatars/niti4.png"),
-  require("../../../niti-app/src/renderer/src/assets/avatars/niti5.png"),
-  require("../../../niti-app/src/renderer/src/assets/avatars/niti6.png"),
+  require("../../assets/avatars/niti1.png"),
+  require("../../assets/avatars/niti2.png"),
+  require("../../assets/avatars/niti3.png"),
+  require("../../assets/avatars/niti4.png"),
+  require("../../assets/avatars/niti5.png"),
+  require("../../assets/avatars/niti6.png"),
 ];
 const BLINK = [
-  require("../../../niti-app/src/renderer/src/assets/avatars/niti1-blink.png"),
-  require("../../../niti-app/src/renderer/src/assets/avatars/niti2-blink.png"),
-  require("../../../niti-app/src/renderer/src/assets/avatars/niti3-blink.png"),
+  require("../../assets/avatars/niti1-blink.png"),
+  require("../../assets/avatars/niti2-blink.png"),
+  require("../../assets/avatars/niti3-blink.png"),
   null,
-  require("../../../niti-app/src/renderer/src/assets/avatars/niti5-blink.png"),
-  require("../../../niti-app/src/renderer/src/assets/avatars/niti6-blink.png"),
+  require("../../assets/avatars/niti5-blink.png"),
+  require("../../assets/avatars/niti6-blink.png"),
 ];
 
 AVATAR_IMAGES.push(...OPEN, ...BLINK.filter((b): b is number => b !== null));
@@ -35,9 +35,8 @@ const src = (mod: number): ImageSourcePropType => {
   return local ? { uri: local } : mod;
 };
 
-// The blink rhythm of niti-app/src/renderer/src/lib/avatars.ts: a 5.2s cycle, offset per slot so a
-// team never blinks in unison. (That file imports the images through the app's own alias, so the
-// three numbers are repeated here; keep them in step.)
+// The blink rhythm the Electron app's avatars had: a 5.2s cycle, offset per slot so a team never
+// blinks in unison.
 const BLINK_PERIOD = 5200;
 const BLINK_LENGTH = 160;
 const slotOf = (slot: number) => ((slot % 6) + 6) % 6;
