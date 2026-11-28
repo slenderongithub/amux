@@ -593,7 +593,7 @@ impl AppView {
             let (e1, e2, e3) = (entity.clone(), root.clone(), root.clone());
             let mut faces = div().flex().items_center();
             for j in 0..r.team.len().min(6) {
-                faces = faces.child(div().ml(px(if j == 0 { 0. } else { -3. })).child(img(SharedString::from(format!("avatars/niti{}.png", j % 6 + 1))).size(px(18.))));
+                faces = faces.child(div().ml(px(if j == 0 { 0. } else { -3. })).child(super::kit::avatar(j, 18., false, false, None, cx)));
             }
             let team_tip: SharedString = r.team.iter().map(|m| format!("{} · {}", m.role, m.model)).collect::<Vec<_>>().join("\n").into();
             list = list.child(

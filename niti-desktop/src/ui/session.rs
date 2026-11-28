@@ -1561,7 +1561,7 @@ fn render_nodes(ws: &Workspace, n: &Node, depth: usize, auto_open: bool, touched
                     .cursor_pointer()
                     .when(on, |d| d.bg(tint(t.primary, 10.)).text_color(t.primary))
                     .when(!on, |d| d.hover(|s| s.bg(t.accent)))
-                    .child(icon("file", 14., t.muted_fg))
+                    .child(icon("file", 12., t.muted_fg))
                     .child(div().truncate().text_size(px(12.)).when(mark == Some(Touch::Modified), |d| d.text_color(t.warning)).when(mark == Some(Touch::Added), |d| d.text_color(t.success)).child(c.name.clone()))
                     .when(mark.is_some(), |d| d.child(div().ml_auto().font_family(MONO).text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(mc).child(label)))
                     .on_click(cx.listener(move |w, _, _, cx| w.view_file(&path, cx)))

@@ -114,7 +114,7 @@ fn task_card(task: &Task, agents: &HashMap<String, AgentView>, compact: bool, cx
                 .child(match who {
                     Some(a) => {
                         let c = t.agent(a.index);
-                        div().flex().min_w_0().items_center().gap(px(6.)).rounded_full().py(px(2.)).pl(px(2.)).pr(px(8.)).bg(tint(c, 12.)).text_size(px(11.)).child(img(SharedString::from(format!("avatars/niti{}.png", a.index % 6 + 1))).size(px(14.))).child(div().truncate().text_color(c).child(a.cfg.role.clone())).into_any_element()
+                        div().flex().min_w_0().items_center().gap(px(6.)).rounded_full().py(px(2.)).pl(px(2.)).pr(px(8.)).bg(tint(c, 12.)).text_size(px(11.)).child(super::kit::avatar(a.index, 14., false, false, None, cx)).child(div().truncate().text_color(c).child(a.cfg.role.clone())).into_any_element()
                     }
                     None => div().text_size(px(11.)).text_color(t.muted_fg).child("unassigned").into_any_element(),
                 })

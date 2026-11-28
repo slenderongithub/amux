@@ -186,8 +186,8 @@ impl Workspace {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .h(px(32.))
-                .max_w(px(520.))
+                .h(px(30.))
+                .max_w(px(360.))
                 .px(px(12.))
                 .rounded_full()
                 .border_1()
@@ -214,22 +214,25 @@ impl Workspace {
             .items_center()
             .gap(px(8.))
             .h(px(52.))
-            .pl(px(if self.focus_mode { 88. } else { 12. }))
+            .pl(px(if self.focus_mode { 88. } else if self.sidebar_collapsed { 24. } else { 16. }))
             .pr(px(10.))
             .child(drag_area())
+            // The breadcrumb, centred in the bar, clear of the window's buttons: project › page.
             .child(
-                div()
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .gap(px(4.))
-                    .text_size(px(14.))
-                    .child(self.switcher(cx))
-                    .child(icon("chevron-right", 16., t.muted_fg.opacity(0.6)))
-                    .child(div().pl(px(6.)).font_weight(FontWeight::MEDIUM).child(self.page.title())),
+                div().absolute().inset_0().flex().items_center().justify_center().child(
+                    div()
+                        .relative()
+                        .flex()
+                        .items_center()
+                        .gap(px(2.))
+                        .text_size(px(14.))
+                        .child(self.switcher(cx))
+                        .child(icon("chevron-right", 14., t.muted_fg.opacity(0.6)))
+                        .child(div().pl(px(8.)).font_weight(FontWeight::MEDIUM).child(self.page.title())),
+                ),
             )
-            .child(div().flex().flex_1().min_w_0().justify_center().child(center))
+            .child(div().relative().flex().flex_1().min_w_0().max_w(relative(0.32)).child(center))
+            .child(div().flex_1())
             .child(
                 div()
                     .relative()
@@ -243,7 +246,7 @@ impl Workspace {
                                 .flex()
                                 .items_center()
                                 .gap(px(6.))
-                                .h(px(32.))
+                                .h(px(30.))
                                 .px(px(13.))
                                 .rounded_full()
                                 .border_1()
@@ -254,7 +257,7 @@ impl Workspace {
                                 .text_color(t.warning)
                                 .cursor_pointer()
                                 .hover(|s| s.bg(tint(t.warning, 15.)))
-                                .child(icon("bell", 16., t.warning))
+                                .child(icon("bell", 15., t.warning))
                                 .child(format!("{approvals} waiting"))
                                 .on_click(cx.listener(|w, _, _, cx| w.show_approvals(cx))),
                         )
@@ -265,7 +268,7 @@ impl Workspace {
                             .flex()
                             .items_center()
                             .gap(px(6.))
-                            .h(px(32.))
+                            .h(px(30.))
                             .px(px(13.))
                             .rounded_full()
                             .border_1()
@@ -287,23 +290,29 @@ impl Workspace {
             )
     }
 
-    /// The sidebar's toggle, at the rail's top above Search.
+    /// The sidebar's toggle, the rail's first row above Search: "Collapse" beside its icon when the
+    /// rail is open, the icon alone (on the other icons' line) when it isn't.
     fn collapse_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
         let collapsed = self.sidebar_collapsed;
         div()
             .id("collapse")
-            .flex_none()
-            .size(px(36.))
             .flex()
             .items_center()
-            .justify_center()
+            .gap(px(10.))
+            .h(px(36.))
+            .px(px(13.))
+            .mb(px(6.))
             .rounded(px(R_MD))
+            .text_size(px(14.))
+            .text_color(t.muted_fg)
             .cursor_pointer()
-            .hover(|s| s.bg(t.sidebar_accent))
+            .hover(|s| s.bg(t.sidebar_accent).text_color(t.foreground))
             .active(|s| s.opacity(0.7))
-            .child(icon(if collapsed { "panel-left-open" } else { "panel-left-close" }, 20., t.muted_fg))
-            .tooltip(kit::tip(if collapsed { "Expand sidebar  ⌘B" } else { "Collapse sidebar  ⌘B" }))
+            .child(icon(if collapsed { "panel-left-open" } else { "panel-left-close" }, 18., t.muted_fg))
+            .child(self.rail_label("collapse", "Collapse", cx))
+            .child(self.rail_fade("collapse-k", div().font_family(MONO).text_size(px(12.)).text_color(t.muted_fg.opacity(0.8)).child("⌘B"), cx))
+            .when(collapsed, |d| d.tooltip(kit::tip("Expand sidebar  ⌘B")))
             .on_click(cx.listener(|w, _, _, cx| w.toggle_sidebar(cx)))
     }
 
@@ -316,7 +325,7 @@ impl Workspace {
         let me = cx.entity().downgrade();
         let n = self.s.order.len();
         let sub = if !self.s.online { "offline".to_string() } else if n == 1 { "1 agent".to_string() } else { format!("{n} agents") };
-        let trigger = div().flex().items_center().gap(px(6.)).text_size(px(14.)).text_color(t.muted_fg).child(basename(&root)).child(icon("chevron-down", 14., t.muted_fg.opacity(0.7)));
+        let trigger = div().text_size(px(14.)).text_color(t.muted_fg).child(basename(&root));
         let (root2, me2) = (root.clone(), me.clone());
         Button::new("project-menu").ghost().h(px(32.)).px(px(8.)).rounded(px(R_MD)).child(trigger).dropdown_menu(move |menu, _, _| {
             let (r1, me3, me4) = (root2.clone(), me2.clone(), me2.clone());
@@ -348,9 +357,9 @@ impl Workspace {
         let running = self.s.task_counts().running;
         let approvals = self.s.approvals.len();
         let downloading = self.s.downloads.values().filter(|d| matches!(d.state.as_str(), "downloading" | "queued" | "verifying")).count();
-        // Collapsed, every icon's centre sits on the rail's centre line: 10 (rail) + 12 (item) + 10.
-        let width = if collapsed { 64. } else { 240. };
-        let item_h = 38.;
+        // Collapsed, every icon's centre sits on the rail's centre line: 10 (rail) + 13 (item) + 9.
+        let width = if collapsed { 64. } else { 236. };
+        let item_h = 36.;
         let gap = 2.;
         let active_i = NAV.iter().position(|(p, ..)| *p == self.page);
 
@@ -360,8 +369,8 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(px(10.))
-            .h(px(38.))
-            .px(px(12.))
+            .h(px(36.))
+            .px(px(13.))
             .mb(px(12.))
             .rounded(px(R_MD))
             .bg(if t.dark { t.sidebar_accent } else { t.card })
@@ -371,7 +380,7 @@ impl Workspace {
             .text_color(t.muted_fg)
             .cursor_pointer()
             .hover(|s| s.border_color(t.input).text_color(t.foreground))
-            .child(icon("search", 20., t.muted_fg))
+            .child(icon("search", 18., t.muted_fg))
             .child(self.rail_label("search", "Search", cx))
             .child(self.rail_fade("search-k", div().ml_auto().font_family(MONO).text_size(px(12.)).text_color(t.muted_fg.opacity(0.8)).child("⌘K"), cx))
             .when(collapsed, |d| d.tooltip(kit::tip("Search or run  ⌘K")))
@@ -418,12 +427,12 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .h(px(38.))
-                    .px(px(11.))
+                    .h(px(36.))
+                    .px(px(12.))
                     .rounded(px(R_MD))
                     .cursor_pointer()
                     .hover(|s| s.bg(t.sidebar_accent))
-                    .child(kit::avatar(a.index, 22., a.status == AgentStatus::Working, lead, Some(a.status), cx))
+                    .child(kit::avatar(a.index, 20., a.status == AgentStatus::Working, lead, Some(a.status), cx))
                     .child(self.rail_fade(SharedString::from(format!("agent-l-{}", a.id)), div().flex_1().min_w_0().truncate().text_size(px(14.)).child(a.cfg.role.clone()), cx))
                     .child(self.rail_fade(SharedString::from(format!("agent-s-{}", a.id)), div().flex_none().font_family(MONO).text_size(px(11.)).text_color(sc).child(status), cx))
                     .when(collapsed, |d| d.tooltip(kit::tip(tip.clone())))
@@ -454,7 +463,7 @@ impl Workspace {
                     .child(drag_area()),
             )
             // The sidebar's toggle, right above Search and on its icon's line, so it never moves.
-            .child(div().flex().flex_none().items_center().mb(px(8.)).pl(px(4.)).child(self.collapse_button(cx)))
+            .child(self.collapse_button(cx))
             .child(search)
             .child(items)
             .when(has_team, |d| {
@@ -512,8 +521,8 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(px(10.))
-            .h(px(38.))
-            .px(px(12.))
+            .h(px(36.))
+            .px(px(13.))
             .rounded(px(R_MD))
             .text_size(px(14.))
             .font_weight(if on { FontWeight::MEDIUM } else { FontWeight::NORMAL })
@@ -521,12 +530,12 @@ impl Workspace {
             .cursor_pointer()
             .when(!on, |d| d.hover(|s| s.bg(t.sidebar_accent).text_color(t.foreground)))
             .when(settings_on, |d| d.bg(t.brand))
-            .child(icon(ic_name, 20., if on { t.brand_fg } else { t.muted_fg }))
+            .child(icon(ic_name, 18., if on { t.brand_fg } else { t.muted_fg }))
             .child(self.rail_label(p.title(), p.title(), cx))
             .when(badge > 0, |d| {
                 let live = if p == Page::Session { t.warning } else { t.success };
                 let b = div().flex().items_center().gap(px(6.)).text_size(px(12.)).text_color(if on { t.brand_fg } else { t.muted_fg }).child(div().size(px(6.)).rounded_full().bg(live)).child(badge.to_string());
-                if collapsed { d.child(div().absolute().left(px(30.)).top(px(6.)).size(px(8.)).rounded_full().bg(live).border_1().border_color(t.sidebar)) } else { d.child(div().flex_none().child(b)) }
+                if collapsed { d.child(div().absolute().left(px(29.)).top(px(6.)).size(px(8.)).rounded_full().bg(live).border_1().border_color(t.sidebar)) } else { d.child(div().flex_none().child(b)) }
             })
             .when(collapsed, |d| d.tooltip(kit::tip(format!("{}  ⌘{key}", p.title()))))
             .on_click(cx.listener(move |w, _, _, cx| w.go(p, cx)))

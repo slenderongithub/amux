@@ -289,7 +289,7 @@ pub fn render(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace
             .border_1()
             .border_color(t.border)
             .bg(t.muted.opacity(0.35))
-            .child(metric("Agent", div().flex().items_center().gap(px(6.)).when_some(agent.as_ref().map(|a| a.index), |d, i| d.child(img(SharedString::from(format!("avatars/niti{}.png", i % 6 + 1))).size(px(14.)))).child(role.clone()).into_any_element(), true))
+            .child(metric("Agent", div().flex().items_center().gap(px(6.)).when_some(agent.as_ref().map(|a| a.index), |d, i| d.child(super::kit::avatar(i, 14., false, false, None, cx))).child(role.clone()).into_any_element(), true))
             .child(metric("Tool", div().font_family(MONO).text_size(px(12.)).child(h.tool.clone()).into_any_element(), false))
             .child(metric(if is_shell { "Runs in" } else if is_web { "Reaches" } else { "Change" }, change, false))
             .child(metric("Auto-deny in", div().text_color(t.warning).child(countdown.clone().unwrap_or_else(|| "never".into())).into_any_element(), false))
@@ -316,7 +316,7 @@ pub fn render(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace
                     .items_center()
                     .gap(px(8.))
                     .text_size(px(12.))
-                    .when_some(a.map(|a| a.index), |d, i| d.child(img(SharedString::from(format!("avatars/niti{}.png", i % 6 + 1))).size(px(14.))))
+                    .when_some(a.map(|a| a.index), |d, i| d.child(super::kit::avatar(i, 14., false, false, None, cx)))
                     .child(div().text_color(t.muted_fg).child(a.map(|a| a.cfg.role.clone()).unwrap_or(r.agent_id.clone())))
                     .child(v)
                     .child(div().truncate().font_family(MONO).text_color(t.muted_fg).child(tg)),

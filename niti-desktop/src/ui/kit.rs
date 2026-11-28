@@ -148,11 +148,12 @@ pub fn avatar(slot: usize, size: f32, working: bool, lead: bool, status: Option<
     let t = tokens(cx);
     let i = avatar_index(slot);
     let still = reduced(cx);
-    let body = SharedString::from(format!("avatars/niti{}-body.png", i + 1));
+    // The body is one colour, so it's an SVG GPUI draws sharp at any size; the eyes go on top.
+    let body = SharedString::from(format!("avatars/niti{}.svg", i + 1));
     let k = size / 256.;
     let (ew, eh, ey) = (22. * k, 40. * k, EYE_Y[i] * k);
     let offset = (slot as f32 * 2300.0) % FACE_PERIOD;
-    let mut face = div().relative().size(px(size)).child(img(body).absolute().top_0().left_0().size(px(size)));
+    let mut face = div().relative().size(px(size)).child(svg().path(body).absolute().top_0().left_0().size(px(size)).text_color(t.faces[i]));
     for (n, cx_units) in [100.0f32, 156.0].into_iter().enumerate() {
         let x = cx_units * k;
         let eye = div().absolute().w(px(ew)).rounded_full().bg(t.eye);
@@ -568,7 +569,8 @@ pub fn row(id: impl Into<ElementId>, t: &Tokens) -> Stateful<Div> {
     div().id(id).flex().items_center().gap(px(8.)).rounded(px(R_MD)).cursor_pointer().hover(move |s| s.bg(hover))
 }
 
-/// A segmented control: options on a muted track, the chosen one raised; the tile springs.
+/// A segmented control: options on a muted track, the chosen one on niti's light blue; the tile
+/// springs.
 pub fn segmented<F>(id: &str, options: &[(&str, Option<&str>)], selected: usize, width: f32, on_pick: F, cx: &App) -> Stateful<Div>
 where
     F: Fn(usize, &mut Window, &mut App) + Clone + 'static,
@@ -579,30 +581,29 @@ where
     let widths: Vec<f32> = if width > 0. {
         vec![(width - 6.) / n; options.len()]
     } else {
-        options.iter().map(|(text, ic)| text.chars().count() as f32 * 7.6 + if ic.is_some() { 22. } else { 0. } + 32.).collect()
+        options.iter().map(|(text, ic)| text.chars().count() as f32 * 7.2 + if ic.is_some() { 20. } else { 0. } + 28.).collect()
     };
     let width = if width > 0. { width } else { widths.iter().sum::<f32>() + 6. };
     let left: f32 = 3. + widths.iter().take(selected).sum::<f32>();
     let seg = widths.get(selected).copied().unwrap_or(0.);
-    let mut track = div().id(SharedString::from(format!("{id}-track"))).relative().flex().flex_none().w(px(width)).h(px(36.)).p(px(3.)).rounded_full().bg(t.muted).child(
+    let mut track = div().id(SharedString::from(format!("{id}-track"))).relative().flex().flex_none().w(px(width)).h(px(33.)).p(px(3.)).rounded_full().bg(t.muted).child(
         div()
             .absolute()
             .top(px(3.))
-            .h(px(30.))
+            .h(px(27.))
             .with_spring(SharedString::from(format!("{id}-tile")), spring(motion::SNAPPY, px(left), cx), |d, x| d.left(x))
             .child(
                 div()
                     .h_full()
                     .rounded_full()
-                    .bg(if t.dark { t.input } else { t.card })
-                    .shadow(soft_shadow(&t))
+                    .bg(t.brand)
                     .with_spring(SharedString::from(format!("{id}-tile-w")), spring(motion::SNAPPY, px(seg), cx), |d, w| d.w(w)),
             ),
     );
     for (i, (text, ic_name)) in options.iter().enumerate() {
         let on = i == selected;
         let f = on_pick.clone();
-        let color = if on { t.foreground } else { t.muted_fg };
+        let color = if on { t.brand_fg } else { t.muted_fg };
         track = track.child(
             div()
                 .id(SharedString::from(format!("{id}-{i}")))
@@ -617,7 +618,7 @@ where
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(color)
                 .cursor_pointer()
-                .when_some(*ic_name, |d, n| d.child(icon(n, 16., color)))
+                .when_some(*ic_name, |d, n| d.child(icon(n, 14., color)))
                 .child(text.to_string())
                 .on_click(move |_, w, cx| f(i, w, cx)),
         );
@@ -670,6 +671,29 @@ pub fn spark(id: &str, values: &[f64], color: Hsla, w: f32, h: f32, cx: &App) ->
 
 #[allow(dead_code)]
 pub const RADII: (f32, f32) = (R_SM, R_MD);
+
+/// Markdown in niti's own type, not the markdown view's defaults: modest headings, a little more
+/// air between paragraphs, code on the muted fill with large corners, tables that scroll sideways.
+pub fn prose_style(t: &Tokens) -> gpui_component::text::TextViewStyle {
+    use gpui_component::highlighter::HighlightTheme;
+    let mut table = StyleRefinement::default().rounded(px(R_MD));
+    table.overflow.x = Some(Overflow::Scroll);
+    gpui_component::text::TextViewStyle {
+        is_dark: t.dark,
+        highlight_theme: if t.dark { HighlightTheme::default_dark() } else { HighlightTheme::default_light() },
+        ..Default::default()
+    }
+    .paragraph_gap(rems(0.85))
+    .heading_font_size(|level, _| px(match level {
+        1 => 20.,
+        2 => 16.,
+        3 => 14.5,
+        _ => 14.,
+    }))
+    .code_block(StyleRefinement::default().rounded(px(R_MD)).bg(t.muted).p(px(14.)))
+    .inline_code(HighlightStyle { background_color: Some(t.muted), ..Default::default() })
+    .table(table)
+}
 
 #[cfg(test)]
 mod face_tests {

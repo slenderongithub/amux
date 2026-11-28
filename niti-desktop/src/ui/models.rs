@@ -902,7 +902,7 @@ impl ModelsView {
                             .child(fact("sparkles", "Architecture", m.architecture.clone().unwrap_or("—".into()), true)),
                     );
                 let readme: AnyElement = match &detail {
-                    Some(d) if !d.readme.is_empty() => div().rounded(px(R_LG)).border_1().border_color(t.border).bg(t.card.opacity(0.6)).px(px(16.)).py(px(12.)).child(TextView::markdown("sheet-readme", d.readme.clone()).text_size(px(13.)).selectable(true)).into_any_element(),
+                    Some(d) if !d.readme.is_empty() => div().rounded(px(R_LG)).bg(t.muted.opacity(0.45)).px(px(20.)).py(px(18.)).text_color(t.foreground.opacity(0.88)).child(TextView::markdown("sheet-readme", d.readme.clone()).style(kit::prose_style(t)).text_size(px(13.5)).selectable(true)).into_any_element(),
                     Some(_) => div().text_size(px(12.5)).text_color(t.muted_fg).child("This repo has no model card.").into_any_element(),
                     None => match &self.detail_err {
                         // The card is extra; a failure to fetch it is a quiet line, not an alarm.
@@ -1003,10 +1003,10 @@ impl ModelsView {
                     .px(px(10.))
                     .py(px(8.))
                     .cursor_pointer()
-                    .when(on, |d| d.border_color(t.foreground).bg(t.accent))
+                    .when(on, |d| d.border_color(t.brand).bg(t.brand).text_color(t.brand_fg))
                     .when(!on, |d| d.border_color(t.border).hover(|s| s.bg(t.accent)))
-                    .child(div().flex().w_full().items_center().gap(px(6.)).font_family(MONO).text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).child(div().size(px(6.)).rounded_full().bg(dot)).child(quant_label(&x.quant, &m.repo)).when(m.pick.as_ref().is_some_and(|pk| pk.quant == x.quant), |d| d.child(div().ml_auto().px(px(6.)).rounded(px(5.)).bg(p).text_color(t.primary_fg).font_family(super::theme::FONT).text_size(px(10.)).child("Pick"))))
-                    .child(div().text_size(px(11.)).text_color(t.muted_fg).child(format!("{}{}", x.size.map(|s| format!("{}{}", if x.estimated == Some(true) { "~" } else { "" }, fmt_bytes(s))).unwrap_or("size unknown".into()), if m.installed.contains(&x.quant) { " · installed" } else { "" })))
+                    .child(div().flex().w_full().items_center().gap(px(6.)).font_family(MONO).text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).child(div().size(px(6.)).rounded_full().bg(dot)).child(quant_label(&x.quant, &m.repo)).when(m.pick.as_ref().is_some_and(|pk| pk.quant == x.quant), |d| d.child(div().ml_auto().px(px(6.)).rounded(px(5.)).bg(if on { t.brand_fg } else { p }).text_color(if on { t.brand } else { t.primary_fg }).font_family(super::theme::FONT).text_size(px(10.)).child("Pick"))))
+                    .child(div().text_size(px(11.)).text_color(if on { t.brand_fg.opacity(0.7) } else { t.muted_fg }).child(format!("{}{}", x.size.map(|s| format!("{}{}", if x.estimated == Some(true) { "~" } else { "" }, fmt_bytes(s))).unwrap_or("size unknown".into()), if m.installed.contains(&x.quant) { " · installed" } else { "" })))
                     .on_click(cx.listener(move |mv, _, _, cx| {
                         mv.chosen = qv.clone();
                         cx.notify();

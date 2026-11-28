@@ -13,11 +13,11 @@ stream. How the whole repo fits together: `../project_context.md`.
 ## The look
 
 Its own design language (the owner's revamp, November 2026), not the Electron app's. A tinted
-rail runs the window's full height (the sidebar toggle, Search ⌘K, the pages with live counts,
+rail runs the window's full height (Collapse ⌘B, Search ⌘K, the pages with live counts,
 the team, this session's spend) and collapses to an icon column with dark tooltips; each page
 sits in a raised panel set into it. The project is the first step of the title bar's breadcrumb
-(project › page) and opens the project's menu. niti's accent is lime: the current page is a lime
-pill with dark ink. Corners are soft and large (10–20px). Pages are minimal: a title and no
+(project › page), centred in the bar, and opens the project's menu. niti's accent is light blue:
+the current page, the chosen tab and the chosen quantization are a light-blue fill with dark ink. Corners are soft and large (10–20px). Pages are minimal: a title and no
 subtitle, lists and tables over decorated cards, nothing shown twice, 14px Inter with JetBrains
 Mono for data. Labels are text on a solid tint (no icons, dots or outlines); primary buttons are
 ink (black or white). The welcome, trust and team-setup screens are a small window; opening a

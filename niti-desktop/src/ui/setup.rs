@@ -780,7 +780,7 @@ impl TeamSetup {
                 for n in 1..=MAX_AGENTS {
                     let mut faces = div().flex().gap(px(4.));
                     for j in 0..n {
-                        faces = faces.child(img(SharedString::from(format!("avatars/niti{}.png", j % 6 + 1))).size(px(16.)));
+                        faces = faces.child(super::kit::avatar(j, 16., false, false, None, cx));
                     }
                     grid = grid.child(
                         div()
