@@ -122,6 +122,10 @@ impl Render for Workspace {
                             .child(self.status_bar(cx)),
                     ),
             );
+        // The sidebar's toggle never moves: just right of the window's buttons, open or collapsed.
+        if !self.focus_mode {
+            root = root.child(div().absolute().top(px(8.)).left(px(80.)).child(self.collapse_button(cx)));
+        }
         root = root.children(super::approvals::render(self, window, cx));
         if self.palette_open {
             root = root.child(super::palette::render(self, window, cx));
@@ -215,7 +219,7 @@ impl Workspace {
             .items_center()
             .gap(px(8.))
             .h(px(44.))
-            .pl(px(if self.focus_mode { 84. } else if self.sidebar_collapsed { 20. } else { 16. }))
+            .pl(px(if self.focus_mode { 84. } else if self.sidebar_collapsed { 56. } else { 16. }))
             .pr(px(10.))
             .child(drag_area())
             .child(
@@ -287,8 +291,7 @@ impl Workspace {
             )
     }
 
-    /// The sidebar's toggle: beside the project when the rail is open, alone at its top when it's
-    /// an icon column.
+    /// The sidebar's toggle, right of the window's buttons.
     fn collapse_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
         let collapsed = self.sidebar_collapsed;
@@ -308,8 +311,8 @@ impl Workspace {
             .on_click(cx.listener(|w, _, _, cx| w.toggle_sidebar(cx)))
     }
 
-    /// The project at the top of the rail, beside the window's buttons: its name, the team, and a
-    /// menu of the project's actions and the recent ones.
+    /// The project at the top of the open rail: its name, the team, and a menu of the project's
+    /// actions and the recent ones. Collapsed, the rail has no room for it and it's hidden.
     fn switcher(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
         let root = self.s.root.clone();
@@ -322,11 +325,11 @@ impl Workspace {
             .flex_col()
             .w_full()
             .min_w_0()
-            .items_start()
             .child(div().w_full().truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(t.foreground).child(basename(&root)))
             .child(div().w_full().truncate().text_size(px(11.5)).text_color(t.muted_fg).child(sub));
+        let trigger = div().flex().items_center().gap(px(10.)).w_full().pl(px(4.)).child(trigger).child(icon("chevrons-up-down", 14., t.muted_fg));
         let (root2, me2) = (root.clone(), me.clone());
-        Button::new("project-menu").ghost().flex_1().min_w_0().h(px(38.)).px(px(6.)).child(trigger).dropdown_menu(move |menu, _, _| {
+        Button::new("project-menu").ghost().w_full().h(px(44.)).px(px(6.)).child(trigger).dropdown_menu(move |menu, _, _| {
             let (r1, me3, me4) = (root2.clone(), me2.clone(), me2.clone());
             let mut m = menu.label(short_path(&root2)).item(PopupMenuItem::new("Reveal in Finder").icon(ic("folder")).on_click(move |_, _, cx| cx.reveal_path(std::path::Path::new(&r1)))).separator().item(PopupMenuItem::new("Open folder…").icon(ic("folder-open")).on_click(move |_, w, cx| {
                 let _ = me3.update(cx, |ws, cx| {
@@ -453,20 +456,16 @@ impl Workspace {
             .pb(px(10.))
             .with_spring("nav-width", spring(motion::RAIL, px(width), cx), |d, w| d.w(w))
             .child(
-                // The window's buttons' row, which the window drags from. Open, the project and the
-                // toggle sit beside the buttons; as an icon column the toggle is the first row under them.
+                // The window's buttons' row, which the window drags from (the toggle floats over it).
                 div()
                     .relative()
                     .flex()
                     .flex_none()
                     .items_center()
-                    .gap(px(2.))
                     .h(px(44.))
-                    .child(drag_area())
-                    .when(!collapsed, |d| d.pl(px(62.)).child(self.switcher(cx)).child(self.collapse_button(cx))),
+                    .child(drag_area()),
             )
-            .when(collapsed, |d| d.child(div().flex().justify_center().mb(px(10.)).child(self.collapse_button(cx))))
-            .when(!collapsed, |d| d.child(div().h(px(6.))))
+            .when(!collapsed, |d| d.child(div().mb(px(8.)).child(self.switcher(cx))))
             .child(search)
             .child(items)
             .when(has_team, |d| {
