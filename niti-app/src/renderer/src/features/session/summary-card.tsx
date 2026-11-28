@@ -25,7 +25,7 @@ export function SummaryCard() {
     <AnimatePresence>
       {show && summary && (
         <motion.div initial={{ opacity: 0, y: 16, height: 0 }} animate={{ opacity: 1, y: 0, height: "auto" }} exit={{ opacity: 0, y: 10, height: 0 }} className="px-4">
-          <Card className="gap-0 overflow-hidden py-0 shadow-md">
+          <Card className="@container gap-0 overflow-hidden py-0 shadow-md">
             <div className="flex items-center gap-2.5 border-b px-4 py-2.5">
               <Icon className={`size-4 ${color}`} />
               <span className={`text-sm font-semibold ${color}`}>{tone === "done" ? "Done" : tone === "cancelled" ? "Cancelled" : "Finished with failures"}</span>
@@ -36,10 +36,12 @@ export function SummaryCard() {
                 <X />
               </Button>
             </div>
-            <div className="grid max-h-56 gap-3 overflow-y-auto px-4 py-3 scrollbar-thin md:grid-cols-[1fr_auto]">
+            {/* Side by side only when the card itself is wide enough: a viewport breakpoint kept two
+                columns in a centre narrowed by the files pane, and the summary shrank to a letter a line. */}
+            <div className="grid max-h-56 gap-3 overflow-y-auto px-4 py-3 scrollbar-thin @xl:grid-cols-[minmax(0,1fr)_minmax(14rem,18rem)]">
               {summary.summary && <Markdown text={summary.summary} className="text-[13px]" />}
               {summary.files.length > 0 && (
-                <div className="min-w-56 space-y-0.5">
+                <div className="min-w-0 space-y-0.5">
                   <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
                     <FileDiff className="size-3.5" /> {summary.files.length} file{summary.files.length === 1 ? "" : "s"} changed
                   </div>

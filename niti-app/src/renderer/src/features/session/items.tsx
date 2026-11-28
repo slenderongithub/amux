@@ -30,7 +30,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Spinner } from "@/components/spinner";
-import { fmtDur, groupLabel, PAST_VERB } from "@/lib/humanize";
+import { fmtDur, groupLabel, PAST_VERB, toolDur } from "@/lib/humanize";
 import type { Item, RenderItem } from "@/lib/reducer";
 import type { AcceptCheck, Todo } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -87,7 +87,7 @@ const ToolRow = memo(function ToolRow({ item }: { item: Extract<Item, { kind: "t
         <span className={cn("shrink-0", running ? "text-foreground" : "text-muted-foreground")}>{running ? item.verb : (PAST_VERB[item.verb] ?? item.verb)}</span>
         {item.target && <PathTarget target={item.target} verb={item.verb} />}
         {item.outcome && !running && <span className="hidden truncate text-[11.5px] text-muted-foreground/80 group-hover/tool:inline">· {item.outcome}</span>}
-        <span className="ml-auto shrink-0 pl-2 text-[11px] text-muted-foreground/70">{running ? <Elapsed since={item.startedAt} /> : item.durationMs !== undefined ? fmtDur(item.durationMs) : ""}</span>
+        <span className="ml-auto shrink-0 pl-2 text-[11px] text-muted-foreground/70">{running ? <Elapsed since={item.startedAt} /> : toolDur(item.durationMs)}</span>
       </div>
       {running && item.live && item.live.length > 0 && (
         <div className="ml-6 mt-0.5 rounded-md border-l-2 border-primary/30 bg-muted/40 px-2.5 py-1 font-mono text-[11px] leading-relaxed text-muted-foreground">
@@ -115,7 +115,7 @@ function GroupRow({ item }: { item: Extract<RenderItem, { kind: "group" }> }) {
           <Icon className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="text-muted-foreground">{groupLabel(item.verb, item.items.length, "")}</span>
           <ChevronRight className="size-3 text-muted-foreground/60 transition-transform group-data-[state=open]/g:rotate-90" />
-          <span className="ml-auto text-[11px] text-muted-foreground/70">{fmtDur(item.durationMs)}</span>
+          <span className="ml-auto text-[11px] text-muted-foreground/70">{toolDur(item.durationMs)}</span>
         </Button>
       </CollapsibleTrigger>
       <CollapsibleContent className="data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down overflow-hidden">
@@ -146,7 +146,7 @@ function ShellBlock({ item }: { item: Extract<Item, { kind: "shell" }> }) {
           {item.ok ? <Check className="size-3" /> : <X className="size-3" />}
           {item.exitCode !== undefined ? `exit ${item.exitCode}` : item.ok ? "ok" : "failed"}
         </span>
-        <span className="shrink-0 text-[11px] text-muted-foreground tabular">{fmtDur(item.durationMs)}</span>
+        <span className="shrink-0 text-[11px] text-muted-foreground tabular">{toolDur(item.durationMs)}</span>
       </div>
       {item.outcome && (
         <div className={cn("flex items-center gap-1.5 px-3 pt-1.5 text-[12px]", item.ok ? "text-foreground/90" : "text-destructive")}>

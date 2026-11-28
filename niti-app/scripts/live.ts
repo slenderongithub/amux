@@ -231,6 +231,36 @@ try {
   check("goal: done in two rounds", state.goalStatus?.state === "done" && state.goalStatus.round === 2, JSON.stringify(state.goalStatus));
   await api.setAuto(false);
 
+  // A local team on two models that take turns (fixture.ts): the plan runs in order, the server and
+  // the pages get the API between them, niti's checks reach the transcript as a checklist, and the
+  // models swap through the runtime state the Models page and the rail show.
+  const fit = await api.teamFit(fx.zoo);
+  check("local: two 6 GB models don't fit a 10 GB Mac together", fit.together === false, JSON.stringify(fit));
+  const installed = (await api.installedModels()).models.map((m) => m.id);
+  check("local: the installed models are listed", fx.zoo.every((id) => installed.includes(id)), installed.join(","));
+  const localUsed = new Set<string>();
+  await api.saveAgents([
+    buildAgent({ provider: "local", model: fx.zoo[0]!, role: "Backend", desc: "Owns the server, APIs and data layer.", lead: true }, localUsed),
+    buildAgent({ provider: "local", model: fx.zoo[1]!, role: "Frontend", desc: "Owns the UI: components, styling and client-side state.", lead: false }, localUsed),
+  ]);
+  abort.abort();
+  core.kill();
+  await core.exited;
+  ({ core, api } = await startCore());
+  state = fromSession(await api.session());
+  stream();
+  await api.setAuto(true);
+  await api.prompt("make me a stunning coffee shop landing page for Bean There, end-to-end deployment ready", "build");
+  await until((s) => s.summary !== null && !s.active, 90_000, "the local run");
+  await api.setAuto(false);
+  check("local: the run finished, every task done", state.summary?.ok === true && state.tasks.length > 0 && state.tasks.every((t) => t.status === "done"), state.tasks.map((t) => `${t.id}:${t.status}`).join(","));
+  check("local: models that take turns run the plan in order", state.tasks.slice(1).every((t) => (t.dependsOn ?? []).length > 0), state.tasks.map((t) => `${t.id}<-${(t.dependsOn ?? []).join("+")}`).join(" "));
+  check("local: the server and the pages share the API", state.tasks.filter((t) => t.id !== state.tasks.at(-1)!.id).every((t) => t.description.includes("GET /api/menu")), state.tasks.map((t) => t.description.split("\n")[0]).join(" | "));
+  const checkCards = state.order.flatMap((id) => state.agents[id]!.items).filter((i) => i.kind === "checks");
+  check("local: niti's checks reach the transcript as a checklist", checkCards.length > 0);
+  const runtime = Object.values(state.local.runtime);
+  check("local: a model gave way to the other (a swap)", runtime.some((r) => r.state === "stopped" && r.reason === "swap"), JSON.stringify(runtime));
+
   const cl = await api.runCommand("clear");
   await until((s) => s.status === "session cleared", 5000, "clear");
   check("command: /clear resets the session view", cl.ok && state.status === "session cleared" && state.order.every((id) => state.agents[id]!.items.length === 0));

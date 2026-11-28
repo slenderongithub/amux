@@ -4,10 +4,11 @@ import { answerApproval, send } from "@/lib/actions";
 import { useEditor } from "@/store/editor";
 import { useApp } from "@/store/app";
 import { PAGES, useUI } from "@/store/ui";
+import { buildAgent } from "@/features/setup/team";
 
 // NITI_APP_SMOKE: once the session is live, render every page idle; then run a real goal against
 // the fake model — approving each write through the approval dialog — and render every page again
-// with a transcript, diffs, a task board and usage on it. Report to main (which also fails the run
+// with a transcript, diffs, a task board and usage on it; then the same on a local team. Report to main (which also fails the run
 // on any console error) and exit.
 export const useSmoke = () =>
   useHarness("smoke", async () => {
@@ -122,10 +123,43 @@ export const useSmoke = () =>
         }
       }
 
+      // A local team on two models that take turns (scripts/fixture.ts): the transcript draws niti's
+      // checks as a checklist, and the rail, the board and the Models page show models loading and
+      // giving way. Every page again with that on it.
+      const api = useApp.getState().api;
+      const zoo = api ? (await api.installedModels()).models.map((m) => m.id).filter((id) => id.startsWith("zoo/")) : [];
+      if (zoo.length < 2) fail.push("the fixture's local models aren't installed");
+      else {
+        const used = new Set<string>();
+        await api!.saveAgents([
+          buildAgent({ provider: "local", model: zoo[0]!, role: "Backend", desc: "Owns the server, APIs and data layer.", lead: true }, used),
+          buildAgent({ provider: "local", model: zoo[1]!, role: "Frontend", desc: "Owns the UI: components, styling and client-side state." }, used),
+        ]);
+        await useApp.getState().restartCore();
+        await wait(1500);
+        await useApp.getState().api?.setAuto(true);
+        if (!(await send("make me a stunning coffee shop landing page for Bean There, end-to-end deployment ready", "team"))) fail.push("the local team's goal was not accepted");
+        for (let i = 0; i < 360; i++) {
+          await wait(250);
+          const ls = useApp.getState().session;
+          if (ls.summary && !ls.active) break;
+        }
+        const ls = useApp.getState().session;
+        if (!ls.summary?.ok) fail.push(`the local team's run didn't finish clean (${ls.tasks.map((t) => `${t.id}:${t.status}`).join(", ")})`);
+        if (!ls.order.flatMap((id) => ls.agents[id]!.items).some((i) => i.kind === "checks")) fail.push("niti's checks never reached a transcript");
+        if (!Object.values(ls.local.runtime).some((r) => r.reason === "swap")) fail.push("the local models never took turns");
+        await tour();
+        for (const id of ls.order) {
+          useUI.getState().focusAgent(id);
+          await wait(400);
+        }
+        useUI.getState().focusAgent(null);
+      }
+
       const crashed = document.querySelector("[data-crashed]");
       if (crashed) fail.push(`a page crashed: ${crashed.getAttribute("data-crashed")}`);
       await window.niti.smokeReady({
         ok: fail.length === 0,
-        detail: fail.length ? fail.join("; ") : `${s.order.length} agents · ${PAGES.length} pages ×2 · ${approvals} approvals · ${s.tasks.length} tasks · ${diffs} diffs · run ${s.summary?.ok ? "ok" : "not ok"}`,
+        detail: fail.length ? fail.join("; ") : `${s.order.length} agents · ${PAGES.length} pages ×3 · ${approvals} approvals · ${s.tasks.length} tasks · ${diffs} diffs · run ${s.summary?.ok ? "ok" : "not ok"} · a local team that takes turns`,
       });
   });

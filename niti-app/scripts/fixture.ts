@@ -3,6 +3,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { installZoo } from "../../scripts/e2e/fakezoo";
 
 export const REPO = join(import.meta.dir, "../..");
 
@@ -10,6 +11,7 @@ interface Fixture {
   project: string;
   state: string;
   llmPort: number;
+  zoo: string[]; // two local models installed from the fake zoo, which don't fit in memory together
   env: Record<string, string>;
   stop(): void;
 }
@@ -27,6 +29,8 @@ export async function fixture(opts: { agents?: string[]; chunked?: boolean } = {
   writeFileSync(join(found, "config.json"), JSON.stringify({ model_type: "qwen2", max_position_embeddings: 32768 }));
   writeFileSync(join(found, "tokenizer_config.json"), JSON.stringify({ chat_template: "{% if tools %}<tool_call>{% endif %}" }));
   writeFileSync(join(found, "model.safetensors"), "weights");
+  // Two local models (scripts/e2e/fakezoo.ts), on the scripted llama-server: a local team can run.
+  const zoo = [installZoo(join(state, "local-models"), "native", "gguf"), installZoo(join(state, "local-models"), "jsonline", "gguf")];
   mkdirSync(join(project, ".niti"));
   writeFileSync(join(project, "src/a.ts"), 'import { b } from "./b";\nexport const a = b + 1;\n');
   writeFileSync(join(project, "src/b.ts"), "export const b = 1;\n");
@@ -70,11 +74,17 @@ export async function fixture(opts: { agents?: string[]; chunked?: boolean } = {
     // one, and MLX models run on the scripted engine (scripts/e2e/fakemlx.ts).
     NITI_DISCOVER_DIRS: join(state, "found"),
     NITI_MLX_SERVER: join(REPO, "scripts/e2e/fakemlx.ts"),
+    // GGUF models run on the scripted llama-server; on a 10 GB Mac the two 6 GB zoo models take
+    // turns, and give way quickly (as in scripts/e2e/local-matrix.ts).
+    NITI_LLAMA_SERVER: join(REPO, "scripts/e2e/fakellama.ts"),
+    NITI_GPU_BUDGET: String(10 * 1024 ** 3),
+    NITI_LOCAL_SWAP_GRACE_MS: "300",
   };
   return {
     project,
     state,
     llmPort,
+    zoo,
     env,
     stop: () => {
       llm.kill();

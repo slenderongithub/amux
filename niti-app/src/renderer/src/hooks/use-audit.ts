@@ -6,7 +6,7 @@ import { PAGES, useUI, type Page } from "@/store/ui";
 // NITI_APP_AUDIT: the layout test. Every page (and the setup screen, and an open file), at the
 // minimum and a large window size, in both themes, checked for: clipped content, anything past the
 // viewport, unequal tiles or cards in a row, sections whose edges don't line up with the page,
-// uneven gaps between sections, and click targets under 24px. Reports every violation; passes
+// uneven gaps between sections, click targets under 24px, and text squeezed a few letters wide. Reports every violation; passes
 // only with none.
 
 const SIZES: [number, number][] = [
@@ -68,6 +68,10 @@ function auditDom(scope: Element = document.body): string[] {
       }
       if (!reachable) out.push(`past the viewport by ${Math.round(r.right - W)}px: ${label(el)}`);
     }
+    // 8. text squeezed into a column a few letters wide: a track or flex item that collapsed around
+    // text allowed to break anywhere (the Done card beside the files pane read a letter a line).
+    const ownText = [...el.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent ?? "").join("").trim();
+    if (ownText.length >= 12 && r.width < parseFloat(cs.fontSize) * 4 && cs.textOverflow !== "ellipsis") out.push(`squeezed text (${Math.round(r.width)}px wide): ${label(el)}`);
     // 6. click targets.
     if ((el.tagName === "BUTTON" || el.getAttribute("role") === "button" || el.getAttribute("role") === "tab") && r.width < 24 && r.height < 24 && !el.closest("[data-allow-small]")) out.push(`target ${Math.round(r.width)}×${Math.round(r.height)} < 24px: ${label(el)}`);
   }
@@ -181,7 +185,18 @@ async function run() {
   await wait(800);
 
   await sweep("after a run", async (at) => {
+    // The run's transcript and Done card, beside the files pane and without it, and one agent alone.
     useUI.getState().go("session");
+    useUI.getState().viewFile(null);
+    for (const pane of [true, false]) {
+      useUI.getState().toggleContextPane(pane);
+      useUI.getState().focusAgent(null);
+      await check(`session · files pane ${pane ? "open" : "closed"} · ${at}`);
+    }
+    useUI.getState().toggleContextPane(true);
+    useUI.getState().focusAgent(useApp.getState().session.order[0] ?? null);
+    await check(`session · one agent · ${at}`);
+    useUI.getState().focusAgent(null);
     useUI.getState().viewFile("src/a.ts");
     await check(`editor · ${at}`);
     for (const section of ["team", "providers", "web", "behaviour", "integrations", "worktree", "history", "about"]) {

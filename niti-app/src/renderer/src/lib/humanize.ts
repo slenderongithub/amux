@@ -136,6 +136,10 @@ export function fmtDur(ms: number): string {
   return `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m`;
 }
 
+// A tool call's time, when it says something: a file read takes a millisecond, and a column of
+// "0.0s" beside every read looked like a bug. A local model's time is spent before the call.
+export const toolDur = (ms?: number): string => (ms !== undefined && ms >= 100 ? fmtDur(ms) : "");
+
 // One finished group of same-verb calls: "Read src/a.ts" alone, "Read 3 files" together.
 export function groupLabel(verb: string, n: number, target: string): string {
   const past = PAST_VERB[verb] ?? verb;
