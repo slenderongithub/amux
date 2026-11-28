@@ -110,6 +110,25 @@ test("a page served as written passes, whatever its markup; another page doesn't
   }
 }, 20_000);
 
+test("another app already on the port the code names isn't graded as the project's server", async () => {
+  // A dev server of the user's own on the port the code falls back to, answering a different page
+  // and 404 for the API; the project's server takes a moment to start, so the decoy answers first.
+  const decoy = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (r) => (new URL(r.url).pathname === "/" ? new Response("<!doctype html><title>Someone else's app</title>") : new Response("no", { status: 404 })) });
+  try {
+    const server = `const fs = require("fs");
+setTimeout(() => require("http").createServer((q, s) => {
+  if (q.url === "/api/menu") { s.setHeader("content-type", "application/json"); return s.end("[]"); }
+  s.end(fs.readFileSync(__dirname + "/index.html"));
+}).listen(process.env.PORT || ${decoy.port}), 700);`;
+    const root = project({ "index.html": "<!doctype html><title>Bean There</title><h1>Bean There</h1>\n", "package.json": JSON.stringify({ scripts: { start: "node server.js" } }), "server.js": server });
+    const r = await acceptWork(root, { task: "build server.js with a /api/menu endpoint", written: ["server.js", "package.json"], sandbox: true });
+    expect(r.checks.find((c) => c.name === "the server serves the site")?.ok).toBe(true);
+    expect(r.checks.filter((c) => !c.ok).map((c) => c.name)).toEqual([]);
+  } finally {
+    decoy.stop(true);
+  }
+}, 20_000);
+
 test("a server that crashes is a must-fix with its own error, and a missing module says how to fix it", async () => {
   const root = project({ "package.json": JSON.stringify({ scripts: { start: "node server.js" } }), "server.js": `const express = require("express-not-installed"); express().listen(process.env.PORT);` });
   const r = await acceptWork(root, { task: "build the API server", written: ["server.js"] });

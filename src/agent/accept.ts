@@ -10,7 +10,7 @@
 // failing at the end the task finishes with the list shown, not hidden.
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { spawn } from "node:child_process";
-import { createServer } from "node:net";
+import { createConnection, createServer } from "node:net";
 import { dirname, extname, join, normalize } from "node:path";
 import { wrap } from "../sandbox.ts";
 
@@ -261,6 +261,19 @@ const freePort = () =>
     });
   });
 
+// Whether something on this Mac already answers on a port.
+const answering = (port: number) =>
+  new Promise<boolean>((resolve) => {
+    const sock = createConnection({ port, host: "127.0.0.1" });
+    const done = (v: boolean) => {
+      sock.destroy();
+      resolve(v);
+    };
+    sock.setTimeout(300, () => done(false));
+    sock.once("connect", () => done(true));
+    sock.once("error", () => done(false));
+  });
+
 // Start it (inside the sandbox, no network but this Mac), wait for it to answer, ask it the routes
 // that matter, stop it.
 async function serverChecks(root: string, written: string[], task: string, sandbox: boolean, checks: AcceptCheck[], signal?: AbortSignal): Promise<void> {
@@ -276,8 +289,12 @@ async function serverChecks(root: string, written: string[], task: string, sandb
   }
   const port = await freePort();
   const src = read(root, start.source) ?? "";
-  const literal = [...src.matchAll(/(?:listen\(|PORT\s*\|\|\s*|port\s*[=:]\s*)(\d{4,5})/g)].map((m) => Number(m[1]));
-  const ports = [port, ...new Set(literal)].slice(0, 4);
+  const literal = [...new Set([...src.matchAll(/(?:listen\(|PORT\s*\|\|\s*|port\s*[=:]\s*)(\d{4,5})/g)].map((m) => Number(m[1])))];
+  // A port the code names (`PORT || 3000`) is tried too, for a server that ignores PORT, but only
+  // if nothing answered there before this one started: another app on 3000 (a dev server) was
+  // graded as this project's server.
+  const busy = await Promise.all(literal.map(answering));
+  const ports = [port, ...literal.filter((_, i) => !busy[i])].slice(0, 4);
   const w = sandbox ? wrap(root, start.cmd, start.args, false) : { command: start.cmd, args: start.args };
   const child = spawn(w.command, w.args, { cwd: root, env: { ...process.env, PORT: String(port), NODE_ENV: "production" }, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   let out = "";
