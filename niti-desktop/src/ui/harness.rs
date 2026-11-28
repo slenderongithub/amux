@@ -168,6 +168,9 @@ pub fn start(cx: &mut Context<Workspace>) {
         }
         let mut walk = Walk { tour: h.tour, fails: Vec::new(), checks: 0 };
         walk.front(cx);
+        // The checks skip the window's growing into a project (AppView::fit_window), so the walk
+        // sizes it to the workspace's own size: pictures at the size people use.
+        with_window(&this, cx, |_, window, _| window.resize(size(px(1360.), px(880.))));
         wait(1200, cx).await;
         let online = until(&this, cx, 8000, |w, _| w.s.online && !w.s.order.is_empty()).await;
         walk.check("core-connected", online, "no team or no connection to the core");
@@ -365,11 +368,16 @@ pub fn start(cx: &mut Context<Workspace>) {
         walk.check("models-sheet-opens", sheet, "no sheet");
         walk.shot("models-sheet", cx).await;
         update(&this, cx, |w, cx| super::models::act_for_harness(w, "close", cx));
-        // The narrowest window: the Models header must still be one line (the picture shows it).
-        with_window(&this, cx, |_, window, _| window.resize(size(px(1280.), px(760.))));
+        // The narrowest window a project can have (app::Fit::Workspace's minimum): the Models
+        // header must still be one line (the picture shows it).
+        with_window(&this, cx, |_, window, _| window.resize(size(px(1100.), px(680.))));
         wait(600, cx).await;
         walk.shot("models-narrowest-window", cx).await;
-        with_window(&this, cx, |_, window, _| window.resize(size(px(1360.), px(860.))));
+        update(&this, cx, |w, cx| w.go(Page::Session, cx));
+        wait(500, cx).await;
+        walk.shot("session-narrowest-window", cx).await;
+        update(&this, cx, |w, cx| w.go(Page::Models, cx));
+        with_window(&this, cx, |_, window, _| window.resize(size(px(1360.), px(880.))));
 
         // 11. The dashboard's inspector.
         update(&this, cx, |w, cx| {
@@ -546,7 +554,12 @@ async fn demo_walk(this: WeakEntity<Workspace>, cx: &mut AsyncApp) {
     }
     set_theme(true, cx);
 
-    // Recordings.
+    // Recordings (not with NITI_DESKTOP_DEMO=photos).
+    if std::env::var("NITI_DESKTOP_DEMO").is_ok_and(|v| v == "photos") {
+        println!("DEMO OK");
+        cx.update(super::quit);
+        return;
+    }
     update(&this, cx, |w, cx| w.go(Page::Session, cx));
     record(&walk, &this, cx, "session-live", 12, &mut beat, |_, _, _| {}).await;
     update(&this, cx, |w, cx| w.go(Page::Graph, cx));

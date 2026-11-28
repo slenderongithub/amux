@@ -489,8 +489,10 @@ impl ModelsView {
     fn filters(&self, t: &Tokens, cx: &mut Context<Self>) -> Div {
         let me = cx.entity().downgrade();
         let has_q = !self.search.read(cx).value().is_empty();
+        // A narrow window wraps the filters onto a second line rather than cutting them off.
         div()
             .flex()
+            .flex_wrap()
             .flex_1()
             .min_w_0()
             .items_center()
@@ -674,7 +676,7 @@ impl ModelsView {
                     .gap(px(10.))
                     .child(model_mark(&m.repo, 24., t))
                     .child(div().min_w_0().truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(m.name.clone()))
-                    .child(div().flex_none().text_size(px(12.)).text_color(t.muted_fg).child(m.author.clone()))
+                    .child(div().min_w_0().flex_shrink(4.).truncate().text_size(px(12.)).text_color(t.muted_fg).child(m.author.clone()))
                     .when(!m.tools, |d| d.child(div().flex_none().text_size(px(11.)).text_color(t.muted_fg).child("chat only"))),
             )
             .child(div().w(px(64.)).text_right().font_family(MONO).text_size(px(12.)).child(fmt_params(m.params)))

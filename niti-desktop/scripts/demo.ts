@@ -3,13 +3,15 @@
 // NITI_DESKTOP_DEMO in src/ui/demo.rs), on a throwaway project with a realistic codebase for the
 // graph. Pictures and recordings are of the app's own window only (screencapture -l, and
 // scripts/wincap.swift on ScreenCaptureKit), so nothing else on screen gets in. Nothing reaches a model; none of your state is touched.
-//   cargo build && bun scripts/demo.ts [out-dir]      (default ~/Downloads/niti-promo)
+//   cargo build && bun scripts/demo.ts [out-dir] [--photos]   (default ~/Downloads/niti-promo;
+//   --photos skips the recordings)
 import { mkdirSync, writeFileSync, existsSync, rmSync, renameSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { fixture } from "../../niti-app/scripts/fixture";
 
-const out = process.argv[2] ?? join(homedir(), "Downloads/niti-promo");
+const photosOnly = process.argv.includes("--photos");
+const out = process.argv.slice(2).find((a) => !a.startsWith("--")) ?? join(homedir(), "Downloads/niti-promo");
 mkdirSync(join(out, "photos"), { recursive: true });
 mkdirSync(join(out, "videos"), { recursive: true });
 const winid = join(import.meta.dir, "../target/winid");
@@ -114,7 +116,7 @@ Bun.spawnSync(["git", "-c", "user.email=demo@niti.local", "-c", "user.name=demo"
 
 const bin = join(import.meta.dir, "../target/debug/niti-desktop");
 const app = Bun.spawn([bin, project], {
-  env: { ...process.env, ...fx.env, NITI_DESKTOP_PREFS: join(fx.state, "desktop.json"), NITI_DESKTOP_DEMO: "1" },
+  env: { ...process.env, ...fx.env, NITI_DESKTOP_PREFS: join(fx.state, "desktop.json"), NITI_DESKTOP_DEMO: photosOnly ? "photos" : "1" },
   stdin: "pipe",
   stdout: "pipe",
   stderr: "pipe",

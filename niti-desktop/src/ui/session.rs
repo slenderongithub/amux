@@ -984,7 +984,9 @@ fn welcome(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl IntoElement 
         }
         rows = rows.child(row);
     }
-    div().absolute().inset_0().flex().items_center().justify_center().p(px(32.)).child(
+    // Centred when it fits; when the pane is short it scrolls instead of spilling over the tabs
+    // and under the composer.
+    div().id("welcome").absolute().inset_0().overflow_y_scroll().child(div().min_h(relative(1.)).flex().items_center().justify_center().p(px(32.)).child(
         div()
             .relative()
             .w_full()
@@ -999,7 +1001,7 @@ fn welcome(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl IntoElement 
                 d.child(div().mt(px(8.)).flex().items_center().gap(px(6.)).rounded_full().border_1().border_color(t.border).bg(t.card.opacity(0.7)).px(px(10.)).py(px(2.)).text_size(px(11.5)).text_color(t.muted_fg).child(if on_mac == agents.len() { "Runs on this Mac".to_string() } else { format!("{on_mac} of {} on this Mac", agents.len()) }))
             })
             .child(rows),
-    )
+    ))
 }
 
 pub fn local_hour() -> u32 {
@@ -1296,18 +1298,20 @@ fn composer(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>
                         .gap(px(6.))
                         .h(px(44.))
                         .px(px(10.))
-                        .child(mode_toggle)
-                        .child(target_el)
+                        .child(div().flex_none().child(mode_toggle))
+                        // A narrow pane squeezes these; each clips rather than drawing over the next.
+                        .child(div().flex_shrink(1.).min_w_0().overflow_hidden().child(target_el))
                         .child(
                             div()
                                 .ml_auto()
                                 .flex()
-                                .flex_none()
+                                .flex_shrink(1.)
+                                .min_w_0()
                                 .items_center()
                                 .gap(px(8.))
                                 .when(text.starts_with('!'), |d| d.child(div().flex().items_center().gap(px(4.)).text_size(px(11.)).text_color(t.muted_fg).child(icon("terminal", 12., t.muted_fg)).child("shell")))
                                 .when(is_planned_run, |d| d.child(div().text_size(px(11.)).text_color(t.plan).child("runs the plan above")))
-                                .child(div().flex().items_center().gap(px(4.)).text_size(px(11.)).text_color(t.muted_fg).child(kit::kbd("⏎", &t)).child("send").child(kit::kbd("⇧⏎", &t)).child("newline"))
+                                .child(div().flex().flex_shrink(1.).min_w_0().overflow_hidden().whitespace_nowrap().items_center().gap(px(4.)).text_size(px(11.)).text_color(t.muted_fg).child(kit::kbd("⏎", &t)).child("send").child(kit::kbd("⇧⏎", &t)).child("newline"))
                                 .when(active, |d| d.child(Button::new("stop").outline().small().icon(ic("square")).rounded(ButtonRounded::Large).tooltip("Stop after the current step  esc").on_click(cx.listener(|w, _, _, cx| w.cancel(cx)))))
                                 .child({
                                     let b = Button::new("send").small().icon(ic("arrow-up")).rounded(ButtonRounded::Large).disabled(!can_send).tooltip("Send  ⏎");
