@@ -9,7 +9,7 @@ terminal. It is three pieces built from this repo:
 | `niti-core` | `../src/` | The engine (Bun/TypeScript). `niti` spawns it and drives it over local HTTP + SSE. It also runs headless for scripts and CI. |
 | web dashboard | `../web/` | A browser view served by `niti-core --web`: live force-graph, tasks, messages, usage, approvals, prompts. |
 
-The desktop app (`../niti-app/`) is the same product in a window, over the same engine; the iPhone app
+The desktop app (`../niti-desktop/`, Rust and GPUI) is the same product in a window, over the same engine; the iPhone app
 (`../niti-mobile/`) controls a running core remotely. How they all fit: `../project_context.md`.
 
 ## Build and run
@@ -129,5 +129,5 @@ zsh ../scripts/e2e/run.sh      # the whole CLI end to end: core API, remote path
 ```
 
 The end-to-end run uses the repo's scripted model (`scripts/e2e/fakellm.ts`), so it needs no network
-and costs nothing. A change here has its matching change in the desktop app (`../niti-app/`); see
+and costs nothing. A change here has its matching change in the desktop app (`../niti-desktop/`); see
 `../CLAUDE.md`.

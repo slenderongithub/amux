@@ -18,8 +18,9 @@ interface FileGraph {
 }
 
 const SRC_EXT = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go"]);
-// Build output and dependencies, plus niti's own sibling products: `niti-app/` and `niti-desktop/`
-// are the desktop app (Electron, and its Rust replacement; their own product, sharing this tree), not part of the CLI, so it belongs neither in the CLI's
+// Build output and dependencies, plus niti's own sibling products: `niti-desktop/` is the desktop app
+// (`niti-app/`, the Electron app it replaced, stays listed for older checkouts), its own product
+// sharing this tree, not part of the CLI, so it belongs neither in the CLI's
 // dependency graph nor in what its agents are told the project contains. Listed by name rather
 // than inferred, because "which sibling directories are their own product" is a fact about this
 // repo that nothing in the tree states — and matched on any path segment, so the name must be one

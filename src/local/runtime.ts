@@ -44,8 +44,9 @@ export function findLlamaServer(): string[] | undefined {
   for (const p of [join(here, "llama", "llama-server"), join(here, "llama-server"), join(here, "../Resources/llama/llama-server")]) {
     if (existsSync(p)) return [p];
   }
-  // Running from a checkout: the copy the repo's fetcher left for the app (scripts/llama.ts).
-  const checkout = join(import.meta.dir, "../../niti-app/resources", process.arch === "arm64" ? "arm64" : "x64", "llama", "llama-server");
+  // Running from a checkout (the desktop app runs the engine this way): the copy `bun scripts/llama.ts`
+  // fetches into resources/<arch>/llama/ at the repo root (gitignored).
+  const checkout = join(import.meta.dir, "../../resources", process.arch === "arm64" ? "arm64" : "x64", "llama", "llama-server");
   if (existsSync(checkout)) return [checkout];
   const onPath = Bun.which("llama-server");
   return onPath ? [onPath] : undefined;

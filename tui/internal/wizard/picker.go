@@ -520,7 +520,7 @@ func (m *Picker) addRole(provider, model, role, desc string) {
 		ID: id, Provider: provider, Model: model, Role: role,
 		SystemPrompt: systemPrompt(role, desc),
 		// web: web_fetch and lookup, plus web_search once a Tavily key is saved — every call still
-		// asks. Mirrors niti-app/src/renderer/src/features/setup/team.ts.
+		// asks. Mirrors DEFAULT_TOOLS in niti-desktop/src/ui/setup.rs.
 		AllowedTools: []string{"read_file", "write_file", "edit", "shell", "web"},
 	})
 }

@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 // Overridable so a test core never reads or fills the real models directory (see scripts/e2e/*
-// and niti-app/scripts/fixture.ts, which set it for every harness).
+// and niti-desktop/scripts/fixture.ts, which set it for every harness).
 export function modelsDir(): string {
   if (process.env.NITI_LOCAL_MODELS_DIR) return process.env.NITI_LOCAL_MODELS_DIR;
   if (process.platform === "darwin") return join(homedir(), "Library/Application Support/niti/models");

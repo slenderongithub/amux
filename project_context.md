@@ -14,8 +14,7 @@ details; the top-level `README.md` is the user-facing GitHub page.
 | `README.md` | The GitHub page: what niti is, install, use. User-facing; not a design doc. |
 | **`project_context.md`** (this) | The whole repo: architecture, engine, API, data, remote control, testing, history. |
 | `tui/README.md` | The CLI: the `niti` terminal app, `niti-core`, the web dashboard. |
-| `niti-app/README.md` | The desktop app (Electron), until `niti-desktop/` replaces it. |
-| `niti-desktop/README.md` | The desktop app's native Rust rewrite (GPUI). |
+| `niti-desktop/README.md` | The desktop app, native Rust on GPUI. |
 | `niti-mobile/README.md` | The iPhone app (Expo). |
 | `niti-relay/README.md` | The relay between a Mac and a phone. |
 | `CLAUDE.md` | The rules for changing any of it. |
@@ -27,7 +26,7 @@ details; the top-level `README.md` is the user-facing GitHub page.
 | Product | Lives in | What it is |
 |---|---|---|
 | **CLI** (the main product) | `src/` (engine), `tui/` (Go TUI), `web/` (dashboard), `scripts/`, `bin/` | `niti`, a Go + Bubbletea terminal app, spawns `niti-core`, the Bun/TypeScript engine, and drives it over local HTTP + SSE. `niti-core` also runs headless for scripts and CI, and serves the web dashboard. |
-| **Desktop app** | `niti-app/` → `niti-desktop/` | The same product as a native window over the same engine. Same config, keys and sessions as the CLI. `niti-app/` is the shipping Electron + React app (it bundles `niti-core`); `niti-desktop/` is its replacement, in Rust on GPUI with a new design language, built beside it until it matches every feature (then `niti-app/` goes and what the phone imports from it moves). |
+| **Desktop app** | `niti-desktop/` | The same product as a native window over the same engine, in Rust on GPUI with its own design language. Same config, keys and sessions as the CLI. It replaced the Electron + React app (`niti-app/`) in November 2026. |
 | **Relay** | `niti-relay/` | A Cloudflare Worker + Durable Object (or Bun, self-hosted): devices register under an email (only a name), forwards end-to-end encrypted frames between a Mac's core and a phone, sends pushes. Never sees content. |
 | **Mobile app** | `niti-mobile/` | An Expo iPhone app: a remote control for a core running on a Mac. Watch, steer, approve, pause, merge. All work still runs on the Mac. |
 
@@ -35,17 +34,18 @@ The CLI and the desktop app are **one product in two packagings**; the relay and
 **companions** that control it remotely. Shared code is imported, never copied:
 
 ```
-src/  (niti-core: the engine)  ◀── bundled by niti-app/scripts/bundle-core.ts
+src/  (niti-core: the engine)  ◀── run by niti-desktop/ as `niti-core serve`
 src/remote/protocol.ts         ◀── imported by niti-relay/ and niti-mobile/
-niti-app/src/renderer/src/lib/ (reducer, types, humanize, identity, diff, format)
-                               ◀── imported by niti-mobile/
-niti-app/src/renderer/src/assets/avatars/  ◀── loaded by niti-mobile/
 ```
+
+The phone keeps its own copy of the session reducer and its helpers (`niti-mobile/src/shared/`) and
+the avatars (`niti-mobile/assets/avatars/`), which it imported from the Electron app until that app was
+retired; `niti-desktop/src/state/` is the Rust port of the same reducer.
 
 ## Architecture
 
 ```
-  niti (Go TUI)     web dashboard     niti-app / niti-desktop    iPhone (niti-mobile)
+  niti (Go TUI)     web dashboard     niti-desktop               iPhone (niti-mobile)
         │                 │                  │                           │
         └──────── HTTP + SSE, bearer token, 127.0.0.1 ────────┐          │ wss, E2E encrypted
                                                               ▼          ▼
@@ -397,8 +397,8 @@ Slash commands (`commands/registry.ts`): `/goal /cancel /awake /remote /auto /ma
 Everything runs against the repo's scripted model (`scripts/e2e/fakellm.ts`): no network, no cost.
 Test cores never touch your real files: every harness sets the isolation env (`NITI_AUTH_FILE`,
 `NITI_TRUST_FILE`, `NITI_REMOTE_FILE`, `NITI_LOCAL_MODELS_DIR`…) in `scripts/e2e/*` and
-`niti-app/scripts/fixture.ts` (which `niti-desktop/scripts/fixture.ts` reuses; the Rust app also
-takes `NITI_DESKTOP_PREFS` so a check never edits your recents). Local models are tested without a model or a GPU:
+`niti-desktop/scripts/fixture.ts` (the desktop app also takes `NITI_DESKTOP_PREFS` so a check never
+edits your recents). Local models are tested without a model or a GPU:
 `scripts/e2e/fakellama.ts` stands in for `llama-server` (`NITI_LLAMA_SERVER`), `fakemlx.ts` for the
 MLX engine (`NITI_MLX_SERVER`), the Hub is a fixture (`NITI_HF_URL`, or an injected fetch), and
 `NITI_DISCOVER_DIRS` replaces the folders "Found on this Mac" scans (empty in every harness).
@@ -438,8 +438,7 @@ lead × worker on both engines (450 runs, about 4 minutes); `--only=<lead>,<work
 | Engine and dashboard unit tests | `bun test ./src ./web` · `bun run typecheck` |
 | The whole CLI, end to end (core API, remote path, local-model matrix, CLI, TUI, a real terminal, relay) | `zsh scripts/e2e/run.sh` |
 | Every lead × worker of the fake local models, both engines | `bun scripts/e2e/local-matrix.ts --full` |
-| Desktop app (typecheck, tests, build, live, smoke, audit, perf) | `cd niti-app && npm run check` |
-| Desktop app, Rust (unit, live, the real app's smoke, lints) | `cd niti-desktop && cargo test --lib && cargo test --test live && cargo build && bun scripts/smoke.ts && cargo clippy --all-targets` |
+| Desktop app (unit, live, the real app's smoke, lints) | `cd niti-desktop && cargo test --lib && cargo test --test live && cargo build && bun scripts/smoke.ts && cargo clippy --all-targets` |
 | Relay | `cd niti-relay && bun test && bunx tsc --noEmit` |
 | Mobile | `cd niti-mobile && npm run typecheck && bun test ./src && npx expo export --platform ios` |
 | Agent quality (before and after any agent-loop or tool change) | `bun run scripts/eval/run.ts --repeat 3` (cloud) · `--provider local --model <repo>:<quant>` or `--base-url <url> --profile local` (a local model; adds the `suite: local` tasks) |
@@ -475,18 +474,14 @@ exist, and every install breaks. `.github/workflows/release.yml` runs on a `v*` 
 versions agree, tests and builds; it publishes only if the repo has an `NPM_TOKEN` secret, which it
 doesn't today, so publishing is by hand as above. Add `--otp=<code>` to `npm publish` if npm asks.
 
-**Desktop app to GitHub.**
+**Desktop app.** Not packaged yet: the Rust app runs as a bare binary (`cd niti-desktop && cargo
+build --release`, `npm run build:app` at the root), with no `.app` bundle or DMG. The `app-v*` line
+continues when it has one; the last DMG, `app-v0.1.3`, was the retired Electron app's. Run the full
+checks (`zsh scripts/e2e/run.sh` and the desktop app's row above) before a CLI release.
 
-```sh
-(cd niti-app && npm version 0.1.3 --no-git-tag-version)
-git commit -am "niti-app: version 0.1.3"
-(cd niti-app && npm run dist)        # bundles the core, builds → niti-app/release/niti-0.1.3-arm64.dmg
-git tag app-v0.1.3 && git push origin app-v0.1.3
-gh release create app-v0.1.3 niti-app/release/niti-0.1.3-arm64.dmg --title "niti desktop v0.1.3" --notes "…" --latest
-```
-
-The DMG is Apple Silicon only and not notarized; its notes say so (right-click → Open the first
-time). Run the full checks (`zsh scripts/e2e/run.sh`, `cd niti-app && npm run check`) before either.
+**llama-server in a checkout.** A packaged core finds `llama-server` beside itself; one run from the
+repo (as the desktop app runs it) uses `resources/<arch>/llama/` at the root, which
+`bun scripts/llama.ts` fetches (gitignored), or one on PATH.
 
 ## Known ceilings
 
@@ -502,10 +497,11 @@ time). Run the full checks (`zsh scripts/e2e/run.sh`, `cd niti-app && npm run ch
 
 ## History worth knowing
 
-- **November 2026:** the desktop app's rewrite in Rust began (`niti-desktop/`, GPUI and
-  gpui-component), with a new look drawn from the lisn references: paper-and-ink grounds, round
-  soft cards, pastel chips, a grainy gradient, dot-matrix meters, springs. It is a client of the
-  same core like every other front end; the engine stays TypeScript.
+- **November 2026:** the desktop app was rewritten in Rust (`niti-desktop/`, GPUI and
+  gpui-component), with its own look: soft rounded panes, a pastel accent the user picks, springs.
+  It is a client of the same core like every other front end; the engine stays TypeScript. At the
+  end of the month it replaced the Electron + React app (`niti-app/`), which was removed from the
+  repo; the phone kept the reducer and avatars it had imported from it.
 - **October 2026:** `/goal`, interrupting one agent, remote control (relay + iPhone app), and the
   pairing by code: first a code compared on both screens behind an email sign-in (commit-then-reveal,
   after a first version whose code was a hash of public keys alone, which anyone could match by trying

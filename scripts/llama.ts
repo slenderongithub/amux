@@ -1,9 +1,11 @@
 // The local-model runtime both packagings ship: llama.cpp's llama-server, from a pinned,
 // checksum-verified release, with only the libraries it links (@loader_path, so they sit beside it).
-// The npm release (scripts/build-release.ts) puts it in bin/llama/ next to niti-core; the desktop
-// app (niti-app/scripts/bundle-llama.ts) in Contents/Resources/llama. niti-core looks for ./llama
-// beside itself (src/local/runtime.ts findLlamaServer). Mac only for now; bumping the release is a
-// deliberate edit of LLAMA_TAG and the two checksums.
+// The npm release (scripts/build-release.ts) puts it in bin/llama/ next to niti-core, where niti-core
+// looks (src/local/runtime.ts findLlamaServer). Run directly, it fetches this machine's copy into
+// resources/<arch>/llama/ at the repo root (gitignored), which a checkout's engine uses, as the desktop
+// app runs it. Mac only for now; bumping the release is a deliberate edit of LLAMA_TAG and the two
+// checksums.
+//   bun scripts/llama.ts
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -67,4 +69,9 @@ export async function fetchLlamaServer(arch: "arm64" | "x64", out: string, log: 
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
+}
+
+if (import.meta.main) {
+  const host = process.arch === "arm64" ? "arm64" : "x64";
+  await fetchLlamaServer(host, join(import.meta.dir, "..", "resources", host, "llama"));
 }
