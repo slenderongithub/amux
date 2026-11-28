@@ -63,6 +63,8 @@ pub struct ModelsView {
     epoch: Option<usize>,
     snap: Snapshot,
     grid_w: Rc<Cell<f32>>,
+    /// Demo mode's catalogue is showing; fetched results don't replace it.
+    demo: bool,
     _sub: Subscription,
 }
 
@@ -124,6 +126,7 @@ impl ModelsView {
             epoch: None,
             snap: Snapshot::default(),
             grid_w: Rc::new(Cell::new(900.)),
+            demo: false,
             _sub: sub,
         }
     }
@@ -170,6 +173,11 @@ impl ModelsView {
         self.error = None;
         let k = key.clone();
         self.run(cx, move |api| api.catalog(&k), move |m, r, _| {
+            // A stale answer, or the demo's catalogue is showing (it must not be replaced).
+            if m.demo {
+                m.loading = false;
+                return;
+            }
             if m.query() != key {
                 return;
             }
@@ -1141,6 +1149,7 @@ pub fn demo_catalog(ws: &mut Workspace, result: CatalogResult, cx: &mut Context<
             m.tab = saved;
         }
         m.result = Some(result);
+        m.demo = true;
         m.loading = false;
         m.error = None;
         m.shown_key = None;
