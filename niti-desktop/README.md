@@ -27,7 +27,9 @@ stacked token bars, the context windows as dot grids, task progress. Tokens in
 Icons are [Solar](https://github.com/480-Design/Solar-Icon-Set) Bold (CC BY 4.0,
 `assets/icons/LICENSE.txt`), referred to by meaning (`icon("trash", …)`), so swapping a glyph is
 one file; each SVG's viewBox is cropped to its glyph (at most 2 units a side) so they read at
-full size. There is no logo in the app until niti's own exists; the name is set in type. Models
+full size. niti's logo is its web, light blue on ink and anchored in the tile's lower-left corner
+(`assets/brand/logo.svg`, the repo's `assets/logo.svg`): beside the name on the welcome, starting and
+about screens, and on the Dock (`brand/dock.png`, set at launch since the app runs unbundled). Models
 wear their family's mark: two letters on a solid tint in the family's colour, never a maker's logo.
 
 Springs on everything spatial (GPUI's `with_spring`, keyed so velocity carries across changes):

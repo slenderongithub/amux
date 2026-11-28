@@ -1,4 +1,4 @@
-// Embeds assets/{icons,avatars,fonts} into the binary as one lookup table, so the app is
+// Embeds assets/{icons,avatars,fonts,brand} into the binary as one lookup table, so the app is
 // a single file and adding an icon is just adding an SVG.
 use std::{env, fs, path::Path};
 
@@ -6,7 +6,7 @@ fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
     println!("cargo:rerun-if-changed=assets");
     let mut entries = Vec::new();
-    for dir in ["icons", "avatars", "fonts"] {
+    for dir in ["icons", "avatars", "fonts", "brand"] {
         let Ok(rd) = fs::read_dir(root.join(dir)) else { continue };
         let mut files: Vec<_> = rd.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.is_file()).collect();
         files.sort();

@@ -62,6 +62,23 @@ pub fn fit(view: usize, size: (f64, f64), min: (f64, f64)) {
     let _ = (view, size, min);
 }
 
+/// niti's logo on the Dock: run unbundled, the app would otherwise wear the generic binary's icon.
+pub fn set_dock_icon(png: &'static [u8]) {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::{AllocAnyThread, MainThreadMarker};
+        use objc2_app_kit::{NSApplication, NSImage};
+        use objc2_foundation::NSData;
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        let data = NSData::with_bytes(png);
+        if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
+            unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image)) };
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = png;
+}
+
 /// A system notification. Unbundled, it goes through AppleScript; a bundled app will use
 /// UserNotifications.
 pub fn notify(title: &str, body: &str) {

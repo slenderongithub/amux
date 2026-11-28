@@ -24,6 +24,11 @@ impl AssetSource for Assets {
     }
 }
 
+/// An embedded file's bytes.
+pub fn bytes(path: &str) -> Option<&'static [u8]> {
+    ASSETS.iter().find(|(p, _)| *p == path).map(|(_, b)| *b)
+}
+
 /// Registers Inter and JetBrains Mono for this process only.
 pub fn load_fonts(cx: &mut App) {
     let fonts: Vec<Cow<'static, [u8]>> = ASSETS.iter().filter(|(p, _)| p.starts_with("fonts/") && p.ends_with(".ttf")).map(|(_, b)| Cow::Borrowed(*b)).collect();

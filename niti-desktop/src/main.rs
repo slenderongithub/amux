@@ -16,6 +16,9 @@ fn main() {
         cx.on_app_quit(|_| async { niti_desktop::core::process::stop_all() }).detach();
         cx.on_action(|_: &workspace::NewWindow, cx| app::open_window(None, cx));
         workspace::set_menus(cx);
+        if let Some(png) = assets::bytes("brand/dock.png") {
+            ui::platform::set_dock_icon(png);
+        }
         app::open_window(initial.clone(), cx);
         cx.activate(true);
     });

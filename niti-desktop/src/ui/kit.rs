@@ -107,9 +107,14 @@ pub fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> A
 
 // --- brand ---------------------------------------------------------------------------------
 
-/// The wordmark: the name, set in type. No mark (the owner: none until niti's own exists).
+/// The wordmark: niti's logo (the web in the corner, assets/brand) beside the name.
 pub fn wordmark(size: f32, t: &Tokens) -> Div {
-    div().text_size(px(size)).font_weight(FontWeight::SEMIBOLD).text_color(t.foreground).child("niti")
+    div()
+        .flex()
+        .items_center()
+        .gap(px(size * 0.4))
+        .child(img("brand/logo.svg").flex_none().size(px(size * 1.3)))
+        .child(div().text_size(px(size)).font_weight(FontWeight::SEMIBOLD).text_color(t.foreground).child("niti"))
 }
 
 // --- avatars -------------------------------------------------------------------------------

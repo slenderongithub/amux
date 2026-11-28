@@ -656,8 +656,8 @@ impl AppView {
                         .flex_col()
                         .px(px(32.))
                         .pb(px(40.))
-                        .pt(px(96.))
-                        .child(div().text_size(px(34.)).font_weight(FontWeight::MEDIUM).child("niti"))
+                        .pt(px(48.))
+                        .child(kit::wordmark(30., &t))
                         .child(div().mt(px(28.)).flex().items_center().gap(px(14.)).child(open).child(kit::muted("or drop a folder here", 13., &t)))
                         .child(div().mt(px(48.)).ml(px(-12.)).mr(px(-12.)).child(recent_card))
                         .child(div().mt(px(40.)).text_size(px(11.)).text_color(t.muted_fg.opacity(0.6)).child({ let _ = process::core_label; format!("niti desktop {}", env!("CARGO_PKG_VERSION")) })),
