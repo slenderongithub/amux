@@ -2,13 +2,11 @@
 
 The desktop app for niti, rewritten natively in Rust on [GPUI](https://gpui.rs) (Zed's GPU UI
 framework, as the `gpui-pre` snapshot) with [gpui-component](https://gpui-kit.com) for text input
-and Markdown. It replaces the Electron app in `../niti-app/`. Both live side by side until this one
-does everything the Electron app does; then `niti-app/` goes, and the files the phone imports
-from it move here.
+and Markdown. It replaced the Electron app (`niti-app/`, retired in November 2026); the phone took
+the code it shared with that app.
 
 It runs the same engine as the terminal app (`niti-core serve`) and shares its config, keys,
-trust list and sessions, exactly like the Electron app: same handshake, same routes, same event
-stream. How the whole repo fits together: `../project_context.md`.
+trust list and sessions: same handshake, same routes, same event stream. How the whole repo fits together: `../project_context.md`.
 
 ## The look
 
@@ -42,7 +40,7 @@ Reduce Motion (Settings) settles them at once.
 
 ## Features
 
-Everything the Electron app does, page for page:
+Everything the retired Electron app did, page for page:
 
 - **Open a folder:** recents, a trust prompt, a clear error with the core's log when it won't
   start; the team builder (providers, keys, local models, roles) on first run and from
@@ -55,7 +53,7 @@ Everything the Electron app does, page for page:
 - **Tasks:** the board and the dependency graph, a sheet per task with reassigning.
 - **Tokens:** this session (per agent, context windows, rate limits, runs) and all time
   (heatmap, 90-day chart, per model).
-- **Graph:** the project's import graph or the team's message graph, on the Electron engine
+- **Graph:** the project's import graph or the team's message graph, on the Electron app's engine
   ported exactly (`state/physics.rs`: Barnes–Hut, collisions, a 60Hz step that freezes when
   still): eased camera, zoom to the cursor, flick to pan, drag to pin, search, hover and
   selection cards, a minimap, the layout sliders, message pulses.
@@ -103,8 +101,8 @@ bun scripts/demo.ts [out] --photos  # the same pictures, without the recordings
 bun scripts/demo.ts --live           # the filled app, still moving, to use and record by hand
 ```
 
-The live and smoke checks use the repo's scripted model (`scripts/e2e/fakellm.ts`) and the
-Electron app's fixture (`scripts/fixture.ts` reuses it), with the isolation env, plus
+The live and smoke checks use the repo's scripted model (`scripts/e2e/fakellm.ts`) and this app's
+fixture (`scripts/fixture.ts`, which holds the isolation env beside `scripts/e2e/*`), plus
 `NITI_DESKTOP_PREFS` for this app's own recents. No network, no cost, none of your state.
 
 ## Layout
@@ -112,11 +110,12 @@ Electron app's fixture (`scripts/fixture.ts` reuses it), with the isolation env,
 ```
 src/core/    niti-core: process + handshake + trust (process.rs), routes (api.rs),
              the event stream (sse.rs), wire types (types.rs)
-src/state/   the session reducer and its helpers, ported from niti-app's lib/
+src/state/   the session reducer and its helpers, ported from the Electron app's lib/
 src/ui/      theme (tokens), kit (components, motion), app (launch → trust → setup →
              workspace), workspace + shell, one file per page and overlay, harness (the
              app driving itself for smoke and tour)
 assets/      fonts, Solar icons, avatars (embedded by build.rs)
-scripts/     fixture.ts, smoke.ts, tour.ts (+ winid.c, the window finder it builds)
+scripts/     fixture.ts (a throwaway project on the scripted model, with the test isolation env),
+             smoke.ts, tour.ts, demo.ts (+ winid.c, the window finder they build)
 tests/       live.rs
 ```

@@ -9,7 +9,7 @@
 import { mkdirSync, writeFileSync, existsSync, rmSync, renameSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
-import { fixture } from "../../niti-app/scripts/fixture";
+import { fixture } from "./fixture";
 
 const photosOnly = process.argv.includes("--photos");
 const live = process.argv.includes("--live");

@@ -5,7 +5,7 @@
 // No network, no cost; never touches your state.
 //   cargo build && bun scripts/smoke.ts
 import { join } from "node:path";
-import { fixture } from "../../niti-app/scripts/fixture";
+import { fixture } from "./fixture";
 
 // Every check the walk must report; a new step in harness.rs gets its name here too.
 const pages = ["session", "tasks", "tokens", "graph", "dashboard", "models", "settings"];

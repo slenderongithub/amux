@@ -5,7 +5,7 @@
 //   cargo build && bun scripts/tour.ts [out-dir]
 import { mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { fixture } from "../../niti-app/scripts/fixture";
+import { fixture } from "./fixture";
 
 const out = process.argv[2] ?? "/tmp/niti-tour";
 mkdirSync(out, { recursive: true });
