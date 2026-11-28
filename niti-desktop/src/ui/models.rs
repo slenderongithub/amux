@@ -230,6 +230,13 @@ impl ModelsView {
     }
 
     fn load_detail(&mut self, repo: &str, cx: &mut Context<Self>) {
+        if self.demo {
+            if let Some(m) = self.result.as_ref().and_then(|r| r.models.iter().find(|m| m.repo == repo)).cloned() {
+                let readme = format!("# {}\n\n{} is an open-weights model by {}, tuned for tool use and long coding sessions.\n\n## Intended use\n\nAgentic coding: reading a codebase, planning changes, editing files and running tests.\n\n## Quantizations\n\nGGUF files from Q2 to Q8; Q4_K_M is the usual balance of size and quality.", m.name, m.name, m.author);
+                self.details.insert(repo.to_string(), ModelDetail { model: m, readme, fits: HashMap::new() });
+            }
+            return;
+        }
         let r2 = repo.to_string();
         self.run(cx, move |api| api.model_detail(&r2), |m, r, _| match r {
             Ok(d) => {
@@ -898,7 +905,8 @@ impl ModelsView {
                     Some(d) if !d.readme.is_empty() => div().rounded(px(R_LG)).border_1().border_color(t.border).bg(t.card.opacity(0.6)).px(px(16.)).py(px(12.)).child(TextView::markdown("sheet-readme", d.readme.clone()).text_size(px(13.)).selectable(true)).into_any_element(),
                     Some(_) => div().text_size(px(12.5)).text_color(t.muted_fg).child("This repo has no model card.").into_any_element(),
                     None => match &self.detail_err {
-                        Some(e) => div().text_size(px(12.5)).text_color(t.destructive).child(e.clone()).into_any_element(),
+                        // The card is extra; a failure to fetch it is a quiet line, not an alarm.
+                        Some(_) => div().text_size(px(12.5)).text_color(t.muted_fg).child("The model card couldn't be loaded.").into_any_element(),
                         None => div().flex().flex_col().gap(px(8.)).child(div().h(px(16.)).w(relative(0.75)).rounded(px(6.)).bg(t.muted)).child(div().h(px(16.)).w_full().rounded(px(6.)).bg(t.muted)).child(div().h(px(16.)).w(relative(0.83)).rounded(px(6.)).bg(t.muted)).into_any_element(),
                     },
                 };
@@ -1011,7 +1019,7 @@ impl ModelsView {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(div().flex().items_baseline().justify_between().gap(px(12.)).child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("Quantization")).child(div().text_size(px(11.5)).text_color(t.muted_fg).child(if m.format == "mlx" { "An MLX repo holds one quantization; other sizes are other repos." } else { "Smaller is faster and lighter; larger is closer to the original." })))
+            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("Quantization"))
             .child(grid)
             .child(
                 kit::card(t)
