@@ -1,7 +1,8 @@
 //! niti's design tokens (the November 2026 revamp): quiet warm neutrals for the chrome, a tinted rail
 //! with the page set into it as a raised panel, large soft cards, and all the colour spent on data:
 //! a vivid palette for agents, swimlanes, stacked bars and the context grid. Primary actions are
-//! ink (black on light, white on dark); violet stays niti's accent for focus, links and the brand.
+//! ink (black on light, white on dark). niti's accent is lime (November 2026): a solid fill with
+//! dark ink on it for the current page, and a deeper lime for focus, links and live state.
 //!
 //! Every colour in the UI comes from here; components never hold raw colours (CLAUDE.md, UI
 //! rule 4). A new colour is a new token, in both appearances. No gradients (the owner).
@@ -12,11 +13,11 @@ use gpui_component::theme::{Theme, ThemeMode};
 pub const FONT: &str = "Inter";
 pub const MONO: &str = "JetBrains Mono";
 
-/// shadcn's radius scale on niti's 0.75rem base.
-pub const R_SM: f32 = 8.0;
-pub const R_MD: f32 = 10.0;
-pub const R_LG: f32 = 10.0;
-pub const R_XL: f32 = 13.0;
+/// The radius scale: soft and generous (the owner's reference, November 2026).
+pub const R_SM: f32 = 10.0;
+pub const R_MD: f32 = 12.0;
+pub const R_LG: f32 = 16.0;
+pub const R_XL: f32 = 20.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -39,6 +40,9 @@ pub struct Tokens {
     pub popover: Hsla,
     pub primary: Hsla,
     pub primary_fg: Hsla,
+    /// niti's accent as a fill (the current page in the rail), and the ink set on it.
+    pub brand: Hsla,
+    pub brand_fg: Hsla,
     pub secondary: Hsla,
     pub muted: Hsla,
     pub muted_fg: Hsla,
@@ -64,6 +68,8 @@ pub struct Tokens {
     /// Primary actions: ink on light, paper on dark.
     pub ink: Hsla,
     pub ink_fg: Hsla,
+    /// The agents' eyes, drawn over their bodies, in both appearances.
+    pub eye: Hsla,
     /// The dark tooltip pill, in both appearances.
     pub tip: Hsla,
     pub tip_fg: Hsla,
@@ -80,7 +86,7 @@ fn ca(hex: u32) -> Hsla {
 }
 
 impl Tokens {
-    /// The TUI's "obsidian light" neutrals with niti's violet.
+    /// The TUI's "obsidian light" neutrals with niti's lime.
     pub fn light() -> Tokens {
         Tokens {
             dark: false,
@@ -88,8 +94,10 @@ impl Tokens {
             foreground: c(0x141414),
             card: c(0xffffff),
             popover: c(0xffffff),
-            primary: c(0x5b47e0),
+            primary: c(0x4d7c0f),
             primary_fg: c(0xffffff),
+            brand: c(0xb5ec52),
+            brand_fg: c(0x172405),
             secondary: c(0xf2f2ef),
             muted: c(0xf1f1ee),
             muted_fg: c(0x6b6b66),
@@ -98,7 +106,7 @@ impl Tokens {
             destructive_fg: c(0xffffff),
             border: c(0xe7e7e4),
             input: c(0xdcdcd7),
-            ring: c(0x5b47e0),
+            ring: c(0x65a30d),
             sidebar: c(0xf2f2f0),
             sidebar_border: c(0xe3e3de),
             sidebar_accent: c(0xe6e6e1),
@@ -112,6 +120,7 @@ impl Tokens {
             panel: c(0xfcfcfb),
             ink: c(0x141414),
             ink_fg: c(0xffffff),
+            eye: c(0x141414),
             tip: c(0x141414),
             tip_fg: c(0xfafafa),
             grid: ca(0x1414140c),
@@ -120,7 +129,7 @@ impl Tokens {
         }
     }
 
-    /// The TUI's "obsidian" neutrals with niti's violet.
+    /// The TUI's "obsidian" neutrals with niti's lime.
     pub fn dark() -> Tokens {
         Tokens {
             dark: true,
@@ -128,8 +137,10 @@ impl Tokens {
             foreground: c(0xf2f2f0),
             card: c(0x1b1b1b),
             popover: c(0x1c1c1c),
-            primary: c(0xa594ff),
-            primary_fg: c(0x0d0b1f),
+            primary: c(0xc2f25e),
+            primary_fg: c(0x172405),
+            brand: c(0xc2f25e),
+            brand_fg: c(0x172405),
             secondary: c(0x202020),
             muted: c(0x222222),
             muted_fg: c(0x8c8c8c),
@@ -138,7 +149,7 @@ impl Tokens {
             destructive_fg: c(0x111111),
             border: c(0x2a2a2a),
             input: c(0x323232),
-            ring: c(0xa594ff),
+            ring: c(0xc2f25e),
             sidebar: c(0x111111),
             sidebar_border: c(0x222222),
             sidebar_accent: c(0x1d1d1d),
@@ -152,6 +163,7 @@ impl Tokens {
             panel: c(0x161616),
             ink: c(0xf5f5f3),
             ink_fg: c(0x111111),
+            eye: c(0x141414),
             tip: c(0x2c2c2c),
             tip_fg: c(0xf5f5f3),
             grid: ca(0xededed09),
@@ -221,7 +233,7 @@ pub fn apply(dark: bool, window: Option<&mut Window>, cx: &mut App) {
         let th = Theme::global_mut(cx);
         th.font_family = SharedString::from(FONT);
         th.mono_font_family = SharedString::from(MONO);
-        th.font_size = px(13.);
+        th.font_size = px(14.);
         th.mono_font_size = px(12.5);
         th.radius = px(R_SM);
         th.radius_lg = px(R_LG);
@@ -235,7 +247,7 @@ pub fn apply(dark: bool, window: Option<&mut Window>, cx: &mut App) {
         k.muted_foreground = t.muted_fg;
         k.accent = t.accent;
         k.accent_foreground = t.foreground;
-        // gpui-component's primary is the ink button (Approve, Send, Run); violet stays ours.
+        // gpui-component's primary is the ink button (Approve, Send, Run); lime stays ours.
         k.primary = t.ink;
         k.primary_foreground = t.ink_fg;
         k.primary_hover = t.ink.opacity(0.86);

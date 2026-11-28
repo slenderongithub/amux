@@ -1,5 +1,5 @@
 //! niti's own components, on top of gpui-component's shadcn set: Solar icons, the TUI's braille
-//! spinner, the agents' avatars (they blink and bob), the wordmark, and the layout system every
+//! spinner, the agents' avatars (they blink, glance and bob), the wordmark, and the layout system every
 //! page is built from: page gutter 28 · section gap 16 · card padding 20 · radius 20.
 //!
 //! The revamp's vocabulary (the owner's references): soft raised cards, mono uppercase micro-labels,
@@ -114,35 +114,61 @@ pub fn wordmark(size: f32, t: &Tokens) -> Div {
 
 // --- avatars -------------------------------------------------------------------------------
 
-const BLINK_PERIOD: f32 = 5200.0;
-const BLINK_LENGTH: f32 = 160.0;
+/// One loop of an agent's face: a blink, a glance left, a glance right, another blink.
+const FACE_PERIOD: f32 = 8000.0;
 
 fn avatar_index(slot: usize) -> usize {
     slot % 6
 }
 
-/// An agent's identity mark: its character, on nothing. It blinks every few seconds (staggered by
-/// slot) and bobs while working; the lead wears a ★; a status dot sits on the corner.
+/// Where each character's eyes sit, in its 256-unit drawing (scripts make the PNGs): the centre
+/// line's height. Eyes are 22×40 pills, centred 28 units either side of the middle.
+const EYE_Y: [f32; 6] = [124., 124., 160., 128., 128., 138.];
+
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The eyes at `ms` into the loop: how far they look sideways (-1 left, 1 right) and how open
+/// they are (1 open, ~0.2 shut).
+fn gaze(ms: f32) -> (f32, f32) {
+    let glance = |from: f32, to: f32| smooth(from, from + 220., ms) * (1.0 - smooth(to - 220., to, ms));
+    let dx = -glance(2200., 3400.) + glance(5000., 6200.);
+    let blink = |at: f32| 1.0 - (1.0 - ((ms - at) / 90.).abs()).max(0.0);
+    let open = blink(90.).min(blink(6690.)).max(0.0);
+    (dx, 0.2 + 0.8 * open)
+}
+
+/// An agent's identity mark: its character, on nothing. Its eyes blink and glance left and right
+/// every few seconds (staggered by slot), and it bobs while working; the lead wears a ★; a status
+/// dot sits on the corner. Under Reduce Motion the eyes hold still.
 pub fn avatar(slot: usize, size: f32, working: bool, lead: bool, status: Option<crate::state::reducer::AgentStatus>, cx: &App) -> Div {
     use crate::state::reducer::AgentStatus;
     let t = tokens(cx);
     let i = avatar_index(slot);
-    let open = SharedString::from(format!("avatars/niti{}.png", i + 1));
     let still = reduced(cx);
-    let mut face = div().relative().size(px(size)).child(img(open).absolute().top_0().left_0().size(px(size)));
-    if i != 3 && !still {
-        let offset = (i as f32 * 1700.0) % BLINK_PERIOD;
-        let blink = SharedString::from(format!("avatars/niti{}-blink.png", i + 1));
-        face = face.child(
-            img(blink).absolute().top_0().left_0().size(px(size)).with_animation(
-                SharedString::from(format!("blink-{slot}-{size}")),
-                Animation::new(Duration::from_millis(BLINK_PERIOD as u64)).repeat(),
-                move |e, p| {
-                    let ms = (p * BLINK_PERIOD + offset) % BLINK_PERIOD;
-                    e.opacity(if ms < BLINK_LENGTH { 1.0 } else { 0.0 })
-                },
-            ),
-        );
+    let body = SharedString::from(format!("avatars/niti{}-body.png", i + 1));
+    let k = size / 256.;
+    let (ew, eh, ey) = (22. * k, 40. * k, EYE_Y[i] * k);
+    let offset = (slot as f32 * 2300.0) % FACE_PERIOD;
+    let mut face = div().relative().size(px(size)).child(img(body).absolute().top_0().left_0().size(px(size)));
+    for (n, cx_units) in [100.0f32, 156.0].into_iter().enumerate() {
+        let x = cx_units * k;
+        let eye = div().absolute().w(px(ew)).rounded_full().bg(t.eye);
+        let place = move |e: Div, dx: f32, open: f32| {
+            let h = eh * open;
+            e.left(px(x - ew / 2. + dx * 11. * k)).top(px(ey - h / 2.)).h(px(h))
+        };
+        face = face.child(if still {
+            place(eye, 0., 1.).into_any_element()
+        } else {
+            eye.with_animation(SharedString::from(format!("eye-{slot}-{size}-{n}")), Animation::new(Duration::from_millis(FACE_PERIOD as u64)).repeat(), move |e, p| {
+                let (dx, open) = gaze((p * FACE_PERIOD + offset) % FACE_PERIOD);
+                place(e, dx, open)
+            })
+            .into_any_element()
+        });
     }
     let face: AnyElement = if working && !still {
         face.with_animation(SharedString::from(format!("bob-{slot}-{size}")), Animation::new(Duration::from_millis(1100)).repeat().with_easing(ease_in_out), |d, p| {
@@ -553,21 +579,21 @@ where
     let widths: Vec<f32> = if width > 0. {
         vec![(width - 6.) / n; options.len()]
     } else {
-        options.iter().map(|(text, ic)| text.chars().count() as f32 * 6.9 + if ic.is_some() { 18. } else { 0. } + 28.).collect()
+        options.iter().map(|(text, ic)| text.chars().count() as f32 * 7.6 + if ic.is_some() { 22. } else { 0. } + 32.).collect()
     };
     let width = if width > 0. { width } else { widths.iter().sum::<f32>() + 6. };
     let left: f32 = 3. + widths.iter().take(selected).sum::<f32>();
     let seg = widths.get(selected).copied().unwrap_or(0.);
-    let mut track = div().id(SharedString::from(format!("{id}-track"))).relative().flex().flex_none().w(px(width)).h(px(30.)).p(px(3.)).rounded(px(R_SM + 1.)).bg(t.muted).child(
+    let mut track = div().id(SharedString::from(format!("{id}-track"))).relative().flex().flex_none().w(px(width)).h(px(36.)).p(px(3.)).rounded_full().bg(t.muted).child(
         div()
             .absolute()
             .top(px(3.))
-            .h(px(24.))
+            .h(px(30.))
             .with_spring(SharedString::from(format!("{id}-tile")), spring(motion::SNAPPY, px(left), cx), |d, x| d.left(x))
             .child(
                 div()
                     .h_full()
-                    .rounded(px(R_SM - 2.))
+                    .rounded_full()
                     .bg(if t.dark { t.input } else { t.card })
                     .shadow(soft_shadow(&t))
                     .with_spring(SharedString::from(format!("{id}-tile-w")), spring(motion::SNAPPY, px(seg), cx), |d, w| d.w(w)),
@@ -586,12 +612,12 @@ where
                 .w(px(widths[i]))
                 .items_center()
                 .justify_center()
-                .gap(px(5.))
-                .text_size(px(12.))
+                .gap(px(6.))
+                .text_size(px(13.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(color)
                 .cursor_pointer()
-                .when_some(*ic_name, |d, n| d.child(icon(n, 13., color)))
+                .when_some(*ic_name, |d, n| d.child(icon(n, 16., color)))
                 .child(text.to_string())
                 .on_click(move |_, w, cx| f(i, w, cx)),
         );
@@ -644,3 +670,17 @@ pub fn spark(id: &str, values: &[f64], color: Hsla, w: f32, h: f32, cx: &App) ->
 
 #[allow(dead_code)]
 pub const RADII: (f32, f32) = (R_SM, R_MD);
+
+#[cfg(test)]
+mod face_tests {
+    use super::gaze;
+
+    #[test]
+    fn eyes_blink_and_glance_then_rest() {
+        assert_eq!(gaze(1000.), (0.0, 1.0));
+        assert!((gaze(90.).1 - 0.2).abs() < 1e-4, "shut mid-blink");
+        assert!((gaze(2800.).0 + 1.0).abs() < 1e-4, "looking left");
+        assert!((gaze(5600.).0 - 1.0).abs() < 1e-4, "looking right");
+        assert_eq!(gaze(7500.), (0.0, 1.0));
+    }
+}

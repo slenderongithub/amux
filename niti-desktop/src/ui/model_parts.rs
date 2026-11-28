@@ -5,7 +5,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 
 use super::kit;
-use super::theme::{MONO, R_SM, Tokens, tint, tokens};
+use super::theme::{MONO, Tokens, tint, tokens};
 use crate::core::types::{DownloadProgress, Fit, ModelProbe, RuntimeStatus};
 use crate::state::format::{fmt_bytes, fmt_eta};
 
@@ -112,9 +112,8 @@ pub fn model_name(id: &str) -> String {
     re.replace(name, "").to_string()
 }
 
-/// The author's monogram, tinted from the name so the same uploader always has the same colour.
-/// Whose model a repo is, by its maker's mark (assets/brands, from lobe-icons): matched on the
-/// family in the repo's name, so re-uploads (unsloth/Qwen3-8B-GGUF) wear the family's mark.
+/// Which family a repo's model is, matched on the family in the repo's name, so re-uploads
+/// (unsloth/Qwen3-8B-GGUF) count as the family's.
 pub fn brand_of(repo: &str) -> Option<&'static str> {
     let r = repo.to_lowercase();
     let has = |k: &str| r.contains(k);
@@ -147,46 +146,76 @@ pub fn brand_of(repo: &str) -> Option<&'static str> {
     })
 }
 
-/// A model's mark: its maker's logo on a light tile, or, for makers without one, a monogram.
+/// A family's mark: two letters of the family's name and its colour from the data palette. Drawn,
+/// not a logo, so it stays sharp at every size (the owner: no makers' logos).
+fn family_mark(family: &str) -> (&'static str, usize) {
+    match family {
+        "deepseek" => ("Ds", 0),
+        "qwen" => ("Qw", 1),
+        "meta" => ("Ll", 0),
+        "gemma" => ("Ge", 4),
+        "mistral" => ("Mi", 3),
+        "microsoft" => ("Ph", 5),
+        "ibm" => ("Gr", 0),
+        "nvidia" => ("Ne", 4),
+        "liquid" => ("Lf", 5),
+        "openai" => ("Gp", 7),
+        "zhipu" => ("Gl", 1),
+        "moonshot" => ("Ki", 2),
+        "ai2" => ("Ol", 6),
+        "huggingface" => ("Sm", 7),
+        "minimax" => ("Mm", 2),
+        "baidu" => ("Er", 0),
+        "tencent" => ("Hy", 5),
+        "cohere" => ("Co", 6),
+        "xai" => ("Gk", 1),
+        "stepfun" => ("St", 3),
+        "internlm" => ("In", 0),
+        "yi" => ("Yi", 4),
+        _ => ("Go", 0),
+    }
+}
+
+/// A model's mark: its family's letters on a solid tint, or the uploader's for families we don't
+/// know.
 pub fn model_mark(repo: &str, size: f32, t: &Tokens) -> Div {
     match brand_of(repo) {
-        Some(b) => div()
-            .flex_none()
-            .size(px(size))
-            .rounded(px((size * 0.26).max(5.)))
-            .bg(gpui::white())
-            .border_1()
-            .border_color(t.border)
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(img(SharedString::from(format!("brands/{b}.svg"))).size(px(size * 0.6))),
+        Some(b) => {
+            let (letters, i) = family_mark(b);
+            mark_tile(letters.to_string(), t.data(i), size)
+        }
         None => monogram(repo.split('/').next().unwrap_or(repo), size, t),
     }
 }
 
+/// The uploader's monogram, tinted from the name so the same uploader always has the same colour.
 pub fn monogram(name: &str, size: f32, t: &Tokens) -> Div {
     let mut h: u32 = 0;
     for c in name.chars() {
         h = h.wrapping_mul(31).wrapping_add(c as u32);
     }
-    let letters: String = name.chars().filter(|c| c.is_ascii_alphanumeric()).take(2).collect::<String>().to_uppercase();
-    let c = t.agent(h as usize % 6);
+    let letters: String = name.chars().filter(|c| c.is_ascii_alphanumeric()).take(2).collect::<String>();
+    let mut cs = letters.chars();
+    let letters = match cs.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + &cs.as_str().to_lowercase(),
+        None => "?".to_string(),
+    };
+    mark_tile(letters, t.data(h as usize % 8), size)
+}
+
+fn mark_tile(letters: String, c: Hsla, size: f32) -> Div {
     div()
         .flex_none()
         .size(px(size))
-        .rounded(px(R_SM))
-        .bg(tint(c, 15.))
-        .border_1()
-        .border_color(t.border)
+        .rounded(px((size * 0.3).max(6.)))
+        .bg(tint(c, 18.))
         .flex()
         .items_center()
         .justify_center()
-        .font_family(MONO)
-        .text_size(px(size * 0.36))
+        .text_size(px((size * 0.4).max(10.)))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(c)
-        .child(if letters.is_empty() { "?".to_string() } else { letters })
+        .child(letters)
 }
 
 pub fn is_active(d: Option<&DownloadProgress>) -> bool {

@@ -146,6 +146,27 @@ pub struct AppView {
     dragging: bool,
     focus: FocusHandle,
     _appearance: Subscription,
+    /// The size the window was last fitted to; a project grows it once, the welcome shrinks it.
+    fitted: Option<Fit>,
+}
+
+/// The window's sizes: small for the welcome, trust and error screens, a little larger for team
+/// setup, and the full workspace once a project is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fit {
+    Welcome,
+    Setup,
+    Workspace,
+}
+
+impl Fit {
+    pub fn size(self) -> ((f64, f64), (f64, f64)) {
+        match self {
+            Fit::Welcome => ((780., 560.), (640., 460.)),
+            Fit::Setup => ((1040., 720.), (880., 600.)),
+            Fit::Workspace => ((1360., 880.), (1100., 680.)),
+        }
+    }
 }
 
 actions!(niti_launch, [OpenFolder, TrustOnce, TrustRemember, TrustCancel]);
@@ -160,7 +181,7 @@ impl AppView {
         });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let mut v = AppView { phase: Phase::Launch, root: None, core: None, info: None, dragging: false, focus, _appearance: sub };
+        let mut v = AppView { phase: Phase::Launch, root: None, core: None, info: None, dragging: false, focus, _appearance: sub, fitted: Some(Fit::Welcome) };
         if let Some(root) = initial {
             v.open(root, window, cx);
         }
@@ -355,6 +376,31 @@ impl AppView {
         cx.notify();
     }
 
+    /// The size this phase wants, or None to stay put: starting keeps the screen it came from,
+    /// and rebuilding the team over an open project doesn't shrink the window.
+    fn wanted_fit(&self) -> Option<Fit> {
+        match &self.phase {
+            Phase::Launch | Phase::Trust(_) | Phase::Error(_) => Some(Fit::Welcome),
+            Phase::Starting { .. } => None,
+            Phase::Setup(_) if self.fitted == Some(Fit::Workspace) => None,
+            Phase::Setup(_) => Some(Fit::Setup),
+            Phase::Session(_) => Some(Fit::Workspace),
+        }
+    }
+
+    /// Fits the window to its phase after this frame: AppKit calls back into GPUI as it resizes.
+    fn fit_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(want) = self.wanted_fit().filter(|w| Some(*w) != self.fitted) else { return };
+        self.fitted = Some(want);
+        // The checks size the window themselves.
+        if super::harness::Harness::from_env().is_some() {
+            return;
+        }
+        let Some(view) = super::platform::native(window) else { return };
+        let (size, min) = want.size();
+        cx.spawn_in(window, async move |_, _| super::platform::fit(view, size, min)).detach();
+    }
+
     pub fn retry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let root = self.root.clone();
         self.close_project(window, cx);
@@ -375,9 +421,10 @@ impl Drop for AppView {
 /// A new window, optionally straight into a project.
 pub fn open_window(root: Option<PathBuf>, cx: &mut App) {
     let options = WindowOptions {
-        titlebar: Some(TitlebarOptions { title: Some("niti".into()), appears_transparent: true, traffic_light_position: Some(point(px(16.), px(15.))) }),
-        window_bounds: Some(WindowBounds::centered(None, size(px(1360.), px(880.)), cx)),
-        window_min_size: Some(size(px(1280.), px(720.))),
+        titlebar: Some(TitlebarOptions { title: Some("niti".into()), appears_transparent: true, traffic_light_position: Some(point(px(18.), px(19.))) }),
+        // Every window starts at the welcome's size; opening a project grows it (AppView::fit_window).
+        window_bounds: Some(WindowBounds::centered(None, size(px(Fit::Welcome.size().0.0 as f32), px(Fit::Welcome.size().0.1 as f32)), cx)),
+        window_min_size: Some(size(px(Fit::Welcome.size().1.0 as f32), px(Fit::Welcome.size().1.1 as f32))),
         app_id: Some("app.niti.desktop".into()),
         ..Default::default()
     };
@@ -391,6 +438,7 @@ pub fn open_window(root: Option<PathBuf>, cx: &mut App) {
 
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.fit_window(window, cx);
         let t = tokens(cx).clone();
         let key: &'static str = match &self.phase {
             Phase::Launch => "launch",
@@ -460,8 +508,8 @@ pub fn window_chrome(right: Option<AnyElement>) -> Div {
         .flex_none()
         .items_center()
         .justify_end()
-        .h(px(44.))
-        .pl(px(84.))
+        .h(px(52.))
+        .pl(px(88.))
         .pr(px(10.))
         .child(drag_area())
         .when_some(right, |d, r| d.child(div().relative().child(r)))
@@ -487,7 +535,7 @@ pub fn theme_toggle(id: &str, cx: &App) -> impl IntoElement {
         _ if t.dark => "moon",
         _ => "sun",
     };
-    Button::new(SharedString::from(id.to_string())).ghost().small().icon(ic(name)).tooltip("Theme").dropdown_menu(move |menu, _, _| {
+    Button::new(SharedString::from(id.to_string())).ghost().icon(ic(name).size(px(18.))).tooltip("Theme").dropdown_menu(move |menu, _, _| {
         let pick = |a: Appearance| move |_: &ClickEvent, w: &mut Window, cx: &mut App| set_appearance(a, Some(w), cx);
         menu.label("Appearance")
             .separator()

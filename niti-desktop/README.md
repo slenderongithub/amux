@@ -13,18 +13,22 @@ stream. How the whole repo fits together: `../project_context.md`.
 ## The look
 
 Its own design language (the owner's revamp, November 2026), not the Electron app's. A tinted
-rail runs the window's full height (the workspace switcher with niti's mark, Search ⌘K, the
-pages with live counts, the team, this session's spend) and collapses to an icon column with
-dark tooltips; each page sits in a raised panel set into it. Pages are minimal: a title and no
-subtitle, lists and tables over decorated cards, nothing shown twice, 13px Inter with JetBrains
+rail runs the window's full height (the sidebar toggle, Search ⌘K, the pages with live counts,
+the team, this session's spend) and collapses to an icon column with dark tooltips; each page
+sits in a raised panel set into it. The project is the first step of the title bar's breadcrumb
+(project › page) and opens the project's menu. niti's accent is lime: the current page is a lime
+pill with dark ink. Corners are soft and large (10–20px). Pages are minimal: a title and no
+subtitle, lists and tables over decorated cards, nothing shown twice, 14px Inter with JetBrains
 Mono for data. Labels are text on a solid tint (no icons, dots or outlines); primary buttons are
-ink (black or white). Colour goes to data: agents,
+ink (black or white). The welcome, trust and team-setup screens are a small window; opening a
+project grows it to the workspace. Colour goes to data: agents,
 stacked token bars, the context windows as dot grids, task progress. Tokens in
 `src/ui/theme.rs` (light and dark), components in `src/ui/kit.rs`; no gradients, no glow.
 Icons are [Solar](https://github.com/480-Design/Solar-Icon-Set) Bold (CC BY 4.0,
 `assets/icons/LICENSE.txt`), referred to by meaning (`icon("trash", …)`), so swapping a glyph is
-one file. There is no logo in the app until niti's own exists; the name is set in type. Models wear their
-makers' marks (`assets/brands`, from [lobe-icons](https://github.com/lobehub/lobe-icons), MIT).
+one file; each SVG's viewBox is cropped to its glyph (at most 2 units a side) so they read at
+full size. There is no logo in the app until niti's own exists; the name is set in type. Models
+wear their family's mark: two letters on a solid tint in the family's colour, never a maker's logo.
 
 Springs on everything spatial (GPUI's `with_spring`, keyed so velocity carries across changes):
 the rail's width and its fading labels, the active page tile, segmented controls, bars growing in.

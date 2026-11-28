@@ -9,7 +9,7 @@ use gpui_component::Sizable as _;
 
 use super::app::{OpenFolder, drag_area, open_window, prefs, theme_toggle};
 use super::kit::{self, ic, icon, motion, spring};
-use super::theme::{MONO, R_LG, R_MD, R_SM, tint, tokens};
+use super::theme::{MONO, R_LG, R_MD, tint, tokens};
 use super::workspace::*;
 use crate::core::types::AwakeState;
 use crate::state::format::{basename, fmt_cost, fmt_tokens, short_path};
@@ -122,10 +122,6 @@ impl Render for Workspace {
                             .child(self.status_bar(cx)),
                     ),
             );
-        // The sidebar's toggle never moves: just right of the window's buttons, open or collapsed.
-        if !self.focus_mode {
-            root = root.child(div().absolute().top(px(8.)).left(px(80.)).child(self.collapse_button(cx)));
-        }
         root = root.children(super::approvals::render(self, window, cx));
         if self.palette_open {
             root = root.child(super::palette::render(self, window, cx));
@@ -178,7 +174,6 @@ impl Workspace {
 
     fn titlebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
-        let root = self.s.root.clone();
         let c = self.s.task_counts();
         let approvals = self.s.approvals.len();
         let plan = self.mode == Mode::Plan;
@@ -191,23 +186,23 @@ impl Workspace {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .h(px(28.))
+                .h(px(32.))
                 .max_w(px(520.))
                 .px(px(12.))
                 .rounded_full()
                 .border_1()
                 .border_color(t.border)
                 .bg(t.card)
-                .text_size(px(12.))
+                .text_size(px(13.))
                 .cursor_pointer()
                 .hover(|s| s.bg(t.accent))
                 .child(kit::spinner("title-spin", t.info, cx))
                 .child(div().truncate().child(goal))
-                .when(c.total > 0, |d| d.child(div().flex().items_center().gap(px(4.)).font_family(MONO).text_size(px(11.)).text_color(t.muted_fg).child(icon("list-checks", 12., t.muted_fg)).child(format!("{}/{}", c.done, c.total))))
+                .when(c.total > 0, |d| d.child(div().flex().items_center().gap(px(4.)).font_family(MONO).text_size(px(11.)).text_color(t.muted_fg).child(icon("list-checks", 14., t.muted_fg)).child(format!("{}/{}", c.done, c.total))))
                 .on_click(cx.listener(|w, _, _, cx| w.go(Page::Tasks, cx)))
                 .into_any_element()
         } else if !self.s.status.is_empty() {
-            div().relative().truncate().text_size(px(12.)).text_color(t.muted_fg).child(self.s.status.clone()).into_any_element()
+            div().relative().truncate().text_size(px(13.)).text_color(t.muted_fg).child(self.s.status.clone()).into_any_element()
         } else {
             div().into_any_element()
         };
@@ -218,8 +213,8 @@ impl Workspace {
             .flex_none()
             .items_center()
             .gap(px(8.))
-            .h(px(44.))
-            .pl(px(if self.focus_mode { 84. } else if self.sidebar_collapsed { 56. } else { 16. }))
+            .h(px(52.))
+            .pl(px(if self.focus_mode { 88. } else { 12. }))
             .pr(px(10.))
             .child(drag_area())
             .child(
@@ -228,10 +223,11 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .text_size(px(13.))
-                    .child(div().text_color(t.muted_fg).child(basename(&root)))
-                    .child(icon("chevron-right", 12., t.muted_fg.opacity(0.6)))
-                    .child(div().font_weight(FontWeight::MEDIUM).child(self.page.title())),
+                    .gap(px(4.))
+                    .text_size(px(14.))
+                    .child(self.switcher(cx))
+                    .child(icon("chevron-right", 16., t.muted_fg.opacity(0.6)))
+                    .child(div().pl(px(6.)).font_weight(FontWeight::MEDIUM).child(self.page.title())),
             )
             .child(div().flex().flex_1().min_w_0().justify_center().child(center))
             .child(
@@ -247,18 +243,18 @@ impl Workspace {
                                 .flex()
                                 .items_center()
                                 .gap(px(6.))
-                                .h(px(28.))
-                                .px(px(11.))
+                                .h(px(32.))
+                                .px(px(13.))
                                 .rounded_full()
                                 .border_1()
                                 .border_color(t.warning)
                                 .bg(tint(t.warning, 10.))
-                                .text_size(px(12.))
+                                .text_size(px(13.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(t.warning)
                                 .cursor_pointer()
                                 .hover(|s| s.bg(tint(t.warning, 15.)))
-                                .child(icon("bell", 14., t.warning))
+                                .child(icon("bell", 16., t.warning))
                                 .child(format!("{approvals} waiting"))
                                 .on_click(cx.listener(|w, _, _, cx| w.show_approvals(cx))),
                         )
@@ -269,12 +265,12 @@ impl Workspace {
                             .flex()
                             .items_center()
                             .gap(px(6.))
-                            .h(px(28.))
-                            .px(px(11.))
+                            .h(px(32.))
+                            .px(px(13.))
                             .rounded_full()
                             .border_1()
                             .border_color(t.sidebar_border)
-                            .text_size(px(12.))
+                            .text_size(px(13.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(if plan { t.plan } else { t.primary })
                             .cursor_pointer()
@@ -291,28 +287,28 @@ impl Workspace {
             )
     }
 
-    /// The sidebar's toggle, right of the window's buttons.
+    /// The sidebar's toggle, at the rail's top above Search.
     fn collapse_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
         let collapsed = self.sidebar_collapsed;
         div()
             .id("collapse")
             .flex_none()
-            .size(px(28.))
+            .size(px(36.))
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(R_SM))
+            .rounded(px(R_MD))
             .cursor_pointer()
             .hover(|s| s.bg(t.sidebar_accent))
             .active(|s| s.opacity(0.7))
-            .child(icon(if collapsed { "panel-left-open" } else { "panel-left-close" }, 16., t.muted_fg))
+            .child(icon(if collapsed { "panel-left-open" } else { "panel-left-close" }, 20., t.muted_fg))
             .tooltip(kit::tip(if collapsed { "Expand sidebar  ⌘B" } else { "Collapse sidebar  ⌘B" }))
             .on_click(cx.listener(|w, _, _, cx| w.toggle_sidebar(cx)))
     }
 
-    /// The project at the top of the open rail: its name, the team, and a menu of the project's
-    /// actions and the recent ones. Collapsed, the rail has no room for it and it's hidden.
+    /// The project in the title bar's breadcrumb: its name opens a menu of the project's actions,
+    /// the team's size and the recent projects.
     fn switcher(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
         let root = self.s.root.clone();
@@ -320,18 +316,11 @@ impl Workspace {
         let me = cx.entity().downgrade();
         let n = self.s.order.len();
         let sub = if !self.s.online { "offline".to_string() } else if n == 1 { "1 agent".to_string() } else { format!("{n} agents") };
-        let trigger = div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .min_w_0()
-            .child(div().w_full().truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(t.foreground).child(basename(&root)))
-            .child(div().w_full().truncate().text_size(px(11.5)).text_color(t.muted_fg).child(sub));
-        let trigger = div().flex().items_center().gap(px(10.)).w_full().pl(px(4.)).child(trigger).child(icon("chevrons-up-down", 14., t.muted_fg));
+        let trigger = div().flex().items_center().gap(px(6.)).text_size(px(14.)).text_color(t.muted_fg).child(basename(&root)).child(icon("chevron-down", 14., t.muted_fg.opacity(0.7)));
         let (root2, me2) = (root.clone(), me.clone());
-        Button::new("project-menu").ghost().w_full().h(px(44.)).px(px(6.)).child(trigger).dropdown_menu(move |menu, _, _| {
+        Button::new("project-menu").ghost().h(px(32.)).px(px(8.)).rounded(px(R_MD)).child(trigger).dropdown_menu(move |menu, _, _| {
             let (r1, me3, me4) = (root2.clone(), me2.clone(), me2.clone());
-            let mut m = menu.label(short_path(&root2)).item(PopupMenuItem::new("Reveal in Finder").icon(ic("folder")).on_click(move |_, _, cx| cx.reveal_path(std::path::Path::new(&r1)))).separator().item(PopupMenuItem::new("Open folder…").icon(ic("folder-open")).on_click(move |_, w, cx| {
+            let mut m = menu.label(format!("{} · {sub}", short_path(&root2))).item(PopupMenuItem::new("Reveal in Finder").icon(ic("folder")).on_click(move |_, _, cx| cx.reveal_path(std::path::Path::new(&r1)))).separator().item(PopupMenuItem::new("Open folder…").icon(ic("folder-open")).on_click(move |_, w, cx| {
                 let _ = me3.update(cx, |ws, cx| {
                     let app = ws.app.clone();
                     let _ = app.update(cx, |a, cx| a.pick_folder(w, cx));
@@ -359,9 +348,9 @@ impl Workspace {
         let running = self.s.task_counts().running;
         let approvals = self.s.approvals.len();
         let downloading = self.s.downloads.values().filter(|d| matches!(d.state.as_str(), "downloading" | "queued" | "verifying")).count();
-        // Collapsed, every icon's centre sits on the rail's centre line: 10 (rail) + 14 (item) + 8.
-        let width = if collapsed { 64. } else { 232. };
-        let item_h = 32.;
+        // Collapsed, every icon's centre sits on the rail's centre line: 10 (rail) + 12 (item) + 10.
+        let width = if collapsed { 64. } else { 240. };
+        let item_h = 38.;
         let gap = 2.;
         let active_i = NAV.iter().position(|(p, ..)| *p == self.page);
 
@@ -371,20 +360,20 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(px(10.))
-            .h(px(32.))
-            .px(px(14.))
-            .mb(px(10.))
-            .rounded(px(R_SM + 1.))
+            .h(px(38.))
+            .px(px(12.))
+            .mb(px(12.))
+            .rounded(px(R_MD))
             .bg(if t.dark { t.sidebar_accent } else { t.card })
             .border_1()
             .border_color(t.sidebar_border)
-            .text_size(px(13.))
+            .text_size(px(14.))
             .text_color(t.muted_fg)
             .cursor_pointer()
             .hover(|s| s.border_color(t.input).text_color(t.foreground))
-            .child(icon("search", 16., t.muted_fg))
+            .child(icon("search", 20., t.muted_fg))
             .child(self.rail_label("search", "Search", cx))
-            .child(self.rail_fade("search-k", div().ml_auto().font_family(MONO).text_size(px(11.)).text_color(t.muted_fg.opacity(0.8)).child("⌘K"), cx))
+            .child(self.rail_fade("search-k", div().ml_auto().font_family(MONO).text_size(px(12.)).text_color(t.muted_fg.opacity(0.8)).child("⌘K"), cx))
             .when(collapsed, |d| d.tooltip(kit::tip("Search or run  ⌘K")))
             .on_click(cx.listener(|w, _, window, cx| super::palette::toggle(w, None, window, cx)));
 
@@ -397,8 +386,7 @@ impl Workspace {
                     .right_0()
                     .h(px(item_h))
                     .rounded(px(R_MD))
-                    .bg(if t.dark { t.sidebar_accent } else { t.card })
-                    .when(!t.dark, |d| d.border_1().border_color(t.sidebar_border.opacity(0.7)).shadow(kit::soft_shadow(&t)))
+                    .bg(t.brand)
                     .with_spring("nav-active", spring(motion::SNAPPY, px(i as f32 * (item_h + gap)), cx), |d, y| d.top(y)),
             );
         }
@@ -430,14 +418,14 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .h(px(32.))
-                    .px(px(12.))
+                    .h(px(38.))
+                    .px(px(11.))
                     .rounded(px(R_MD))
                     .cursor_pointer()
                     .hover(|s| s.bg(t.sidebar_accent))
-                    .child(kit::avatar(a.index, 20., a.status == AgentStatus::Working, lead, Some(a.status), cx))
-                    .child(self.rail_fade(SharedString::from(format!("agent-l-{}", a.id)), div().flex_1().min_w_0().truncate().text_size(px(13.)).child(a.cfg.role.clone()), cx))
-                    .child(self.rail_fade(SharedString::from(format!("agent-s-{}", a.id)), div().flex_none().font_family(MONO).text_size(px(10.)).text_color(sc).child(status), cx))
+                    .child(kit::avatar(a.index, 22., a.status == AgentStatus::Working, lead, Some(a.status), cx))
+                    .child(self.rail_fade(SharedString::from(format!("agent-l-{}", a.id)), div().flex_1().min_w_0().truncate().text_size(px(14.)).child(a.cfg.role.clone()), cx))
+                    .child(self.rail_fade(SharedString::from(format!("agent-s-{}", a.id)), div().flex_none().font_family(MONO).text_size(px(11.)).text_color(sc).child(status), cx))
                     .when(collapsed, |d| d.tooltip(kit::tip(tip.clone())))
                     .on_click(cx.listener(move |w, _, _, cx| {
                         w.page = Page::Session;
@@ -456,16 +444,17 @@ impl Workspace {
             .pb(px(10.))
             .with_spring("nav-width", spring(motion::RAIL, px(width), cx), |d, w| d.w(w))
             .child(
-                // The window's buttons' row, which the window drags from (the toggle floats over it).
+                // The window's buttons' row, which the window drags from.
                 div()
                     .relative()
                     .flex()
                     .flex_none()
                     .items_center()
-                    .h(px(44.))
+                    .h(px(52.))
                     .child(drag_area()),
             )
-            .when(!collapsed, |d| d.child(div().mb(px(8.)).child(self.switcher(cx))))
+            // The sidebar's toggle, right above Search and on its icon's line, so it never moves.
+            .child(div().flex().flex_none().items_center().mb(px(8.)).pl(px(4.)).child(self.collapse_button(cx)))
             .child(search)
             .child(items)
             .when(has_team, |d| {
@@ -523,21 +512,21 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(px(10.))
-            .h(px(32.))
-            .px(px(14.))
+            .h(px(38.))
+            .px(px(12.))
             .rounded(px(R_MD))
-            .text_size(px(13.))
+            .text_size(px(14.))
             .font_weight(if on { FontWeight::MEDIUM } else { FontWeight::NORMAL })
-            .text_color(if on { t.foreground } else { t.muted_fg })
+            .text_color(if on { t.brand_fg } else { t.muted_fg })
             .cursor_pointer()
             .when(!on, |d| d.hover(|s| s.bg(t.sidebar_accent).text_color(t.foreground)))
-            .when(settings_on, |d| d.bg(if t.dark { t.sidebar_accent } else { t.card }).when(!t.dark, |d| d.border_1().border_color(t.sidebar_border.opacity(0.7)).shadow(kit::soft_shadow(&t))))
-            .child(icon(ic_name, 16., if on { t.foreground } else { t.muted_fg }))
+            .when(settings_on, |d| d.bg(t.brand))
+            .child(icon(ic_name, 20., if on { t.brand_fg } else { t.muted_fg }))
             .child(self.rail_label(p.title(), p.title(), cx))
             .when(badge > 0, |d| {
                 let live = if p == Page::Session { t.warning } else { t.success };
-                let b = div().flex().items_center().gap(px(6.)).text_size(px(12.)).text_color(t.muted_fg).child(div().size(px(6.)).rounded_full().bg(live)).child(badge.to_string());
-                if collapsed { d.child(div().absolute().left(px(26.)).top(px(5.)).size(px(7.)).rounded_full().bg(live).border_1().border_color(t.sidebar)) } else { d.child(div().flex_none().child(b)) }
+                let b = div().flex().items_center().gap(px(6.)).text_size(px(12.)).text_color(if on { t.brand_fg } else { t.muted_fg }).child(div().size(px(6.)).rounded_full().bg(live)).child(badge.to_string());
+                if collapsed { d.child(div().absolute().left(px(30.)).top(px(6.)).size(px(8.)).rounded_full().bg(live).border_1().border_color(t.sidebar)) } else { d.child(div().flex_none().child(b)) }
             })
             .when(collapsed, |d| d.tooltip(kit::tip(format!("{}  ⌘{key}", p.title()))))
             .on_click(cx.listener(move |w, _, _, cx| w.go(p, cx)))
@@ -549,21 +538,21 @@ impl Workspace {
         let lost = !s.online;
         let auto = s.auto;
         let ctx = s.deepest_context().filter(|(_, p)| *p > 0.0).map(|(id, p)| (s.agent(&id).map(|a| (a.cfg.role.clone(), a.ctx_limit)).unwrap_or_default(), p));
-        let small = |id: &'static str| div().id(id).flex().items_center().gap(px(4.)).h(px(20.)).px(px(6.)).rounded(px(4.)).cursor_pointer().hover(|st| st.bg(t.accent));
+        let small = |id: &'static str| div().id(id).flex().items_center().gap(px(4.)).h(px(24.)).px(px(7.)).rounded(px(7.)).cursor_pointer().hover(|st| st.bg(t.accent));
         let total = s.totals.input_tokens + s.totals.output_tokens;
         let mut bar = div()
             .flex()
             .flex_none()
             .items_center()
             .gap(px(4.))
-            .h(px(30.))
+            .h(px(34.))
             .px(px(14.))
-            .text_size(px(11.))
+            .text_size(px(12.))
             .text_color(t.muted_fg)
-            .child(div().flex().items_center().gap(px(6.)).px(px(6.)).when(lost, |d| d.text_color(t.destructive)).child(if lost { icon("wifi-off", 12., t.destructive).into_any_element() } else { div().size(px(6.)).rounded_full().bg(t.success).into_any_element() }).child(if lost { "reconnecting…" } else { "connected" }))
+            .child(div().flex().items_center().gap(px(6.)).px(px(6.)).when(lost, |d| d.text_color(t.destructive)).child(if lost { icon("wifi-off", 14., t.destructive).into_any_element() } else { div().size(px(6.)).rounded_full().bg(t.success).into_any_element() }).child(if lost { "reconnecting…" } else { "connected" }))
             .child(
                 small("auto")
-                    .child(icon(if auto { "zap" } else { "shield-check" }, 12., if auto { t.warning } else { t.muted_fg }))
+                    .child(icon(if auto { "zap" } else { "shield-check" }, 14., if auto { t.warning } else { t.muted_fg }))
                     .child(if auto { "auto-approve" } else { "manual" })
                     .tooltip(kit::tip(if auto { "Writes and shell run without asking (risky ones still confirm). Click for manual." } else { "Writes and shell ask first. Click for auto-approve." }))
                     .on_click(cx.listener(move |w, _, _, cx| w.set_auto(!auto, cx))),
@@ -574,7 +563,7 @@ impl Workspace {
             bar = bar.child(
                 small("goal")
                     .text_color(if running { t.primary } else { t.muted_fg })
-                    .child(icon("target", 12., if running { t.primary } else { t.muted_fg }))
+                    .child(icon("target", 14., if running { t.primary } else { t.muted_fg }))
                     .child(if running { format!("goal {}/{}", g.round, g.max_rounds) } else { format!("goal {}", g.state) })
                     .tooltip(kit::tip(tip))
                     .on_click(cx.listener(|w, _, _, cx| {
@@ -596,7 +585,7 @@ impl Workspace {
                     .gap(px(4.))
                     .px(px(6.))
                     .text_color(if up { t.success } else { t.muted_fg })
-                    .child(icon("smartphone", 12., if up { t.success } else { t.muted_fg }))
+                    .child(icon("smartphone", 14., if up { t.success } else { t.muted_fg }))
                     .child(if up { if watching > 0 { format!("{watching} watching") } else { "remote".into() } } else { "remote · connecting".into() })
                     .tooltip(kit::tip("Phones paired with this Mac can control this project. /remote lists them, /remote pair adds one, /remote revoke signs one out.")),
             );
@@ -606,7 +595,7 @@ impl Workspace {
             bar = bar.child(
                 small("awake")
                     .text_color(t.warning)
-                    .child(icon("coffee", 12., t.warning))
+                    .child(icon("coffee", 14., t.warning))
                     .child(if lid { "awake" } else { "awake · lid open" })
                     .tooltip(kit::tip(if lid { "The Mac stays awake, lid closed too, until the run finishes. Click to restore normal sleep now." } else { "The Mac stays awake until the run finishes, but closing the lid will still sleep it. Click to restore normal sleep now." }))
                     .on_click(cx.listener(|w, _, _, cx| {
@@ -619,20 +608,20 @@ impl Workspace {
         }
         if let Some(((role, limit), pct)) = ctx {
             let c = if pct >= 80.0 { t.destructive } else if pct >= 60.0 { t.warning } else { t.muted_fg };
-            bar = bar.child(div().id("ctx").flex().items_center().gap(px(4.)).px(px(6.)).text_color(c).child(icon("gauge", 12., c)).child(format!("ctx {}%", pct.round())).tooltip(kit::tip(format!("Deepest context: {role} at {}% of {}", pct.round(), fmt_tokens(limit)))));
+            bar = bar.child(div().id("ctx").flex().items_center().gap(px(4.)).px(px(6.)).text_color(c).child(icon("gauge", 14., c)).child(format!("ctx {}%", pct.round())).tooltip(kit::tip(format!("Deepest context: {role} at {}% of {}", pct.round(), fmt_tokens(limit)))));
         }
         let mcp = self.info.mcp.len();
         let lsp = self.info.lsp.iter().filter(|l| l.running).count();
         if mcp + lsp > 0 {
             let parts: Vec<String> = [(mcp > 0).then(|| format!("{mcp} mcp")), (lsp > 0).then(|| format!("{lsp} lsp"))].into_iter().flatten().collect();
-            bar = bar.child(div().flex().items_center().gap(px(4.)).px(px(6.)).child(icon("cpu", 12., t.muted_fg)).child(parts.join(" · ")));
+            bar = bar.child(div().flex().items_center().gap(px(4.)).px(px(6.)).child(icon("cpu", 14., t.muted_fg)).child(parts.join(" · ")));
         }
         let cost_known = s.cost_known;
         bar.child(
             div().ml_auto().child(
                 small("tokens")
                     .gap(px(6.))
-                    .child(icon("chart", 12., t.muted_fg))
+                    .child(icon("chart", 14., t.muted_fg))
                     .child(kit::rolling("status-tokens", total, fmt_tokens, cx))
                     .child("tok")
                     .child(div().text_color(t.border).child("·"))

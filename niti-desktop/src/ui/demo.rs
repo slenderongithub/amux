@@ -322,7 +322,7 @@ pub fn fill(w: &mut Workspace, cx: &mut Context<Workspace>) {
     };
     w.tok.stats = Some(Ok(stats));
 
-    // A catalogue of local models, with their makers' marks.
+    // A catalogue of local models, with their families' marks.
     super::models::demo_catalog(w, catalog(), cx);
     cx.notify();
 }
