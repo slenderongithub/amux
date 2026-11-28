@@ -7,6 +7,7 @@ import type { TaskNode } from "./task.ts";
 import type { OrchestrationEvent } from "./scheduler.ts";
 import { makePlan, type Exchange, type RoleInfo } from "./planner.ts";
 import { schedule, planEvent } from "./scheduler.ts";
+import { teamFitOf } from "../local/runtime.ts";
 
 
 export interface RunnerDeps {
@@ -75,7 +76,10 @@ export async function runProject(
     bus.publish({ agentId: lead.config.id, type: "thought", payload: `thinking about: ${prompt}`, time: Date.now() });
     const unfinished = orch.all.filter((t) => t.status !== "done").map((t) => `${t.id} (${t.assignedTo ?? "?"}, ${t.status}): ${t.description}`);
     if (planner !== lead) bus.publish({ agentId: planner.config.id, type: "thought", payload: `planning for ${lead.config.id} (its model couldn't split work in its check)`, time: Date.now() });
-    const plan = await makePlan(planner, prompt, roles, deps.history, unfinished);
+    // Two or more local models that don't fit in memory together take turns: the plan runs in order.
+    const local = agents.filter((a) => a.config.provider === "local").map((a) => a.config.model);
+    const turns = new Set(local).size > 1 && !teamFitOf(local).together;
+    const plan = await makePlan(planner, prompt, roles, deps.history, unfinished, turns);
     // Not work: say it and stop. "hi" used to be forced into 2-6 invented tasks here.
     if (plan.reply !== undefined) {
       bus.publish({ agentId: lead.config.id, type: "message", payload: plan.reply, time: Date.now() });

@@ -217,19 +217,30 @@ const ROLE_WORDS: [RegExp, RegExp][] = [
   [/doc|writer/i, /\b(readme|docs|documentation)\b/i],
 ];
 
-// "frontend: build index.html…" lines → { frontend: "build index.html…" }. Tolerates bullets, bold,
-// backticks, quotes and numbering. A teammate given "-" or "none" gets nothing.
-export function parsePlanLines(text: string, ids: string[]): Record<string, string> {
-  const out: Record<string, string> = {};
+// "frontend: build index.html…" lines → [{ id: "frontend", task: "build index.html…" }], in the order
+// written: a teammate may have several, one step each. Tolerates bullets, bold, backticks, quotes and
+// numbering. A teammate given "-" or "none" gets nothing; the same step twice counts once.
+export function parsePlanLines(text: string, ids: string[]): { id: string; task: string }[] {
+  const out: { id: string; task: string }[] = [];
   for (const raw of text.split("\n")) {
     const line = raw.replace(/^[\s>*\-•\d.)]*/, "").replace(/\*\*/g, "").replace(/`/g, "").trim();
     const m = /^([\w-]+)\s*[:—–-]\s*(.+)$/.exec(line);
     if (!m) continue;
     const id = ids.find((x) => x.toLowerCase() === m[1]!.toLowerCase());
     const task = m[2]!.trim().replace(/^["']|["']$/g, "");
-    if (id && !out[id] && task && !/^(-|none|nothing|n\/a)\.?$/i.test(task)) out[id] = task;
+    if (id && task && !/^(-|none|nothing|n\/a)\.?$/i.test(task) && !out.some((s) => s.id === id && s.task === task)) out.push({ id, task });
   }
-  return out;
+  return out.slice(0, 12);
+}
+
+// "GET /api/menu — the menu items" lines: the API a server part and a page part are built against.
+export function parseApiLines(text: string): string[] {
+  const out: string[] = [];
+  for (const raw of text.split("\n")) {
+    const m = /^(GET|POST|PUT|PATCH|DELETE)\s+(\/[\w\-/:{}]+)\s*(?:[—–:-]+\s*)?(.*)$/i.exec(raw.replace(/^[\s>*\-•\d.)]*/, "").replace(/[`*]/g, "").trim());
+    if (m && !out.some((l) => l.startsWith(`${m[1]!.toUpperCase()} ${m[2]} `) || l === `${m[1]!.toUpperCase()} ${m[2]}`)) out.push(`${m[1]!.toUpperCase()} ${m[2]}${m[3] ? ` — ${m[3].trim()}` : ""}`);
+  }
+  return out.slice(0, 8);
 }
 
 // What kind of message it is, said by a small model in one line (the local planner's first stage).
@@ -266,8 +277,12 @@ export function rolePlan(goal: string, roles: RoleInfo[], leadId: string): TaskN
   const deploy = GOAL_DEPLOY.test(goal);
   const hasDevops = ready.some((r) => kindOf(r) === 3);
   const parts: { id: string; part: string }[] = [];
+  // One part per kind: a second UI-ish teammate (a designer beside a frontend) given the same part
+  // wrote the same files at the same time.
+  const taken = new Set<number>();
   for (const r of ready) {
     const k = kindOf(r);
+    if (taken.has(k)) continue;
     let part = "";
     if (k === 0 && GOAL_UI.test(goal)) part = "the pages and their look: the HTML, a stylesheet with the design, and any client-side JavaScript";
     else if (k === 1 && (GOAL_SERVER.test(goal) || (deploy && !hasDevops)))
@@ -275,7 +290,9 @@ export function rolePlan(goal: string, roles: RoleInfo[], leadId: string): TaskN
     else if (k === 2 && ROLE_WORDS[2]![1].test(goal)) part = "tests for what the team builds";
     else if (k === 3 && deploy) part = "making it deployable: a start script, the server or config it needs, and a README with how to run and deploy it";
     else if (k === 4 && ROLE_WORDS[4]![1].test(goal)) part = "the README and docs";
-    if (part) parts.push({ id: r.id, part });
+    if (!part) continue;
+    parts.push({ id: r.id, part });
+    taken.add(k);
   }
   // The lead keeps what nobody's role covers — unless it's a chat-only teammate itself.
   const owner = roles.some((r) => r.id === leadId && r.ready === false) ? (ready[0]?.id ?? leadId) : leadId;
@@ -290,8 +307,8 @@ export function rolePlan(goal: string, roles: RoleInfo[], leadId: string): TaskN
 // Two or more parts built side by side by small models rarely fit on the first try (a stylesheet the
 // page links under another name, a fetch to a route the server doesn't have). A last task checks the
 // seams and fixes them — real work with tools, unlike the integrate pass, which only summarises.
-function withIntegration(tasks: TaskNode[], owner: string, goal: string): TaskNode[] {
-  if (tasks.length < 2) return tasks;
+function withIntegration(tasks: TaskNode[], owner: string, goal: string, api: string[] = []): TaskNode[] {
+  if (new Set(tasks.map((t) => t.assignedTo)).size < 2) return tasks;
   const id = `t${tasks.length + 1}`;
   return [
     ...tasks,
@@ -299,7 +316,9 @@ function withIntegration(tasks: TaskNode[], owner: string, goal: string): TaskNo
       id,
       description:
         "Check that the parts your teammates built fit together, and fix what doesn't: every file a page links (stylesheets, scripts, images) exists under that name, " +
-        `the page's requests match the server's routes, and the run steps in the README work.\n\n(Part of the request: ${goal})`,
+        `the page's requests match the server's routes, and the run steps in the README work.` +
+        (api.length ? `\n\nThe API the team agreed on:\n${api.join("\n")}` : "") +
+        `\n\n(Part of the request: ${goal})`,
       status: "pending",
       role: owner,
       assignedTo: owner,
@@ -320,8 +339,10 @@ const linesPrompt = (goal: string, ready: RoleInfo[], history: Exchange[], unfin
   `You lead a small team of coding agents on this computer. Split the user's request between the teammates.\n\n` +
   `Teammates:\n${ready.map((r) => `  ${r.id} — ${r.role}${r.description ? ` (${r.description.slice(0, 80)})` : ""}`).join("\n")}\n\n` +
   `Rules:\n` +
-  `- Write one line per teammate, exactly in the form  <id>: <their task>\n` +
-  `- Each task names the files to create or change and what goes in them, e.g. "frontend: create index.html (hero, menu, contact) and styles.css (palette, fonts, responsive layout)".\n` +
+  `- Write one line per step, exactly in the form  <id>: <the step>\n` +
+  `- Each step names the files to create or change and what goes in them, e.g. "frontend: create index.html (hero, menu, contact) and styles.css (palette, fonts, responsive layout)".\n` +
+  `- A small request is one line per teammate. A big one ("every feature", a whole app) gets more steps, one to three files each, so nothing it asks for is left out.\n` +
+  `- Put the lines in the order the work should happen: what the others build on comes first.\n` +
   `- Give each teammate the part that matches their role. Write "<id>: -" for a teammate with nothing to do.\n` +
   `- Only what the user asked for: no research, review or testing tasks unless asked. If they want it deployment-ready, someone writes the server, a package.json start script and a README with run steps.\n` +
   `- A website's pages go in the project's root folder (index.html, styles.css, script.js), and a server serves them from there.\n\n` +
@@ -331,16 +352,30 @@ const linesPrompt = (goal: string, ready: RoleInfo[], history: Exchange[], unfin
   (correction ? `Your previous answer couldn't be used: ${correction}. Use the exact form above.\n\n` : "") +
   `Your lines:`;
 
+const apiPrompt = (goal: string, server: string, pages: string) =>
+  `Your team is building: ${goal}\n\n${server}\n${pages}\n\n` +
+  `Before they start, write the API between the server and the pages, one route per line, exactly in the form  METHOD /api/path — what it takes and returns. For example:\n` +
+  `GET /api/menu — the menu: [{name, price, description}]\nPOST /api/contact — {name, email, message} → {ok: true}\n\n` +
+  `Only the routes the request needs. Your lines:`;
+
+// Which steps build the server and which the pages, by what they name.
+const SERVER_STEP = /\b(server|api|apis|endpoints?|backend|routes?|express|flask|fastapi)\b|\b(server|app|main)\.(m?js|ts|py)\b/i;
+const PAGE_STEP = /\.(html?|css)\b|\b(page|pages|frontend|ui|landing)\b/i;
+
 export const NO_BUILDERS =
   "None of this team's models can change files: their check found they don't call tools, so they can answer questions and review, not build. " +
   "To build this, give a teammate a model marked Ready on the Models page (or `niti-core models check <id>` to see why).";
 
 // The planner for a lead on a small local model, in the stages such a model can do: say what kind of
-// message it is (one line), then give each ready teammate one line of work. niti builds the task graph
-// from the lines itself — parallel parts, then an integration task — instead of asking a 7B model for
-// a JSON DAG it gets wrong half the time. When the lines still don't come, the deterministic role plan
-// splits the goal by role: never the whole goal on the lead while the team waits.
-async function makeLocalPlan(lead: PlannerAgent, goal: string, roles: RoleInfo[], history: Exchange[], unfinished: string[]): Promise<Plan> {
+// message it is (one line), then write the steps, one line each, in order. When one teammate builds
+// the server and another the pages, the lead then writes the API between them, so both build to it.
+// niti builds the task graph from the lines itself — instead of asking a 7B model for a JSON DAG it
+// gets wrong half the time: a teammate's steps run in order, teammates side by side, then an
+// integration task. A team whose models take turns in memory (`turns`) runs every step in the
+// written order instead, so no step stops halfway for a model swap and each sees what came before.
+// When the lines still don't come, the deterministic role plan splits the goal by role: never the
+// whole goal on the lead while the team waits.
+async function makeLocalPlan(lead: PlannerAgent, goal: string, roles: RoleInfo[], history: Exchange[], unfinished: string[], turns: boolean): Promise<Plan> {
   const route = parseRoute(await lead.ask(routePrompt(goal, history), { plan: true }), goal);
   if (route.kind === "chat") return { goal, tasks: [], reply: route.reply };
   if (route.kind === "question") return { goal, tasks: [], question: route.question };
@@ -352,27 +387,41 @@ async function makeLocalPlan(lead: PlannerAgent, goal: string, roles: RoleInfo[]
   let correction: string | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
     const raw = await lead.ask(linesPrompt(goal, ready, history, unfinished, correction), { plan: true });
-    const lines = parsePlanLines(raw, ready.map((r) => r.id));
-    const ids = Object.keys(lines);
-    if (ids.length === 0) {
+    const steps = parsePlanLines(raw, ready.map((r) => r.id));
+    if (steps.length === 0) {
       correction = `no line started with a teammate id (${ready.map((r) => r.id).join(", ")})`;
       continue;
     }
-    const owners = ready.filter((r) => lines[r.id]);
-    // Deployment asked for and nobody's line has it: it goes with the server, else the lead.
-    if (GOAL_DEPLOY.test(goal) && !owners.some((r) => /readme|deploy/i.test(lines[r.id]!))) {
-      const who = owners.find((r) => /server|api|backend|package\.json/i.test(lines[r.id]!)) ?? owners.find((r) => r.id === leadId) ?? owners[0];
-      if (who) lines[who.id] += ". Also make it deployable: a package.json with a start script, and a README.md with how to run and deploy it";
+    const owners = [...new Set(steps.map((s) => s.id))];
+    // Deployment asked for and no step has it: it goes with the server's last step, else the lead's.
+    if (GOAL_DEPLOY.test(goal) && !steps.some((s) => /readme|deploy/i.test(s.task))) {
+      const who = steps.filter((s) => /server|api|backend|package\.json/i.test(s.task)).pop() ?? steps.filter((s) => s.id === leadId).pop() ?? steps[steps.length - 1]!;
+      who.task += ". Also make it deployable: a package.json with a start script, and a README.md with how to run and deploy it";
     }
-    // Each part carries the whole request (the shop's name, the look it should have, what "done"
-    // means) and says which files are the teammates' — writes to those are refused (agent.ts).
-    const filesOf = (line: string) => [...new Set([...line.matchAll(new RegExp(FILE_NAME.source, "gi"))].map((m) => m[1]!))];
-    const tasks: TaskNode[] = owners.map((r, i) => {
-      const others = owners.filter((o) => o !== r).map((o) => ({ id: o.id, files: filesOf(lines[o.id]!).filter((f) => !filesOf(lines[r.id]!).includes(f)) })).filter((o) => o.files.length);
+    // The API first, when the server and the pages are different teammates' work.
+    const serverBy = owners.filter((id) => steps.some((s) => s.id === id && SERVER_STEP.test(s.task)));
+    const pagesBy = owners.filter((id) => !serverBy.includes(id) && steps.some((s) => s.id === id && PAGE_STEP.test(s.task)));
+    const say = (id: string) => `${id}: ${steps.filter((s) => s.id === id).map((s) => s.task).join("; then ")}`;
+    const api = serverBy.length && pagesBy.length ? parseApiLines(await lead.ask(apiPrompt(goal, serverBy.map(say).join("\n"), pagesBy.map(say).join("\n")), { plan: true })) : [];
+    // Each step carries the whole request (the shop's name, the look it should have, what "done"
+    // means), says which files are the teammates' — writes to those are refused (agent.ts) — and,
+    // for the server's and the pages' builders, the API they meet at.
+    const filesIn = (task: string) => [...task.matchAll(new RegExp(FILE_NAME.source, "gi"))].map((m) => m[1]!);
+    const filesOf = (id: string) => [...new Set(steps.filter((s) => s.id === id).flatMap((s) => filesIn(s.task)))];
+    const tasks: TaskNode[] = steps.map((s, i) => {
+      const mine = filesOf(s.id);
+      const others = owners.filter((o) => o !== s.id).map((o) => ({ id: o, files: filesOf(o).filter((f) => !mine.includes(f)) })).filter((o) => o.files.length);
       const lane = others.length ? `\n\nTeammates' files: ${others.map((o) => `${o.id} owns ${o.files.join(", ")}`).join("; ")}` : "";
-      return { id: `t${i + 1}`, description: `${lines[r.id]}${lane}\n\n(Part of the request: ${goal})`, status: "pending", role: r.id, assignedTo: r.id, dependsOn: [], handoffTo: [] };
+      const contract = api.length && (serverBy.includes(s.id) || pagesBy.includes(s.id)) ? `\n\nThe API between the server and the pages (the server answers exactly these; the pages call exactly these):\n${api.join("\n")}` : "";
+      const prev = turns ? i - 1 : steps.slice(0, i).map((p) => p.id).lastIndexOf(s.id);
+      // A file two teammates' steps both name (a frontend and a designer both on styles.css) is worked
+      // on one after the other: side by side, each overwrote the other's.
+      const mineNow = filesIn(s.task);
+      const shared = turns ? -1 : steps.slice(0, i).findLastIndex((p) => p.id !== s.id && filesIn(p.task).some((f) => mineNow.includes(f)));
+      const dependsOn = [...new Set([prev, shared].filter((x) => x >= 0).map((x) => `t${x + 1}`))];
+      return { id: `t${i + 1}`, description: `${s.task}${lane}${contract}\n\n(Part of the request: ${goal})`, status: "pending", role: s.id, assignedTo: s.id, dependsOn, handoffTo: [] };
     });
-    return { goal, tasks: withIntegration(tasks, leadId, goal) };
+    return { goal, tasks: withIntegration(tasks, leadId, goal, api) };
   }
   return { goal, tasks: rolePlan(goal, roles, leadId), fallback: `${lead.config.id} couldn't split the work (${correction}) — split by role instead` };
 }
@@ -396,14 +445,15 @@ export function keepOffChatOnly(plan: Plan, roles: RoleInfo[]): Plan {
 // falls back to a single task (the whole goal on the lead) — a bad plan never crashes the run. A
 // provider that cannot answer at all (a bad key, no network, an interrupt) is not a bad plan: it
 // throws out of here, rather than handing the whole goal to the same failing model as a task.
-export async function makePlan(lead: PlannerAgent, goal: string, roles: RoleInfo[], history: Exchange[] = [], unfinished: string[] = []): Promise<Plan> {
+// `turns`: the team's local models don't fit in memory together, so they take turns (runtime.ts).
+export async function makePlan(lead: PlannerAgent, goal: string, roles: RoleInfo[], history: Exchange[] = [], unfinished: string[] = [], turns = false): Promise<Plan> {
   // An Agent's config carries its provider; a bare PlannerAgent (tests) has none and plans as standard.
   const cfg = lead.config as { provider?: string; profile?: "local" | "standard" };
   const profile = profileFor({ provider: cfg.provider ?? "", profile: cfg.profile });
   const local = profile.name === "local";
   if (local) {
     try {
-      return await makeLocalPlan(lead, goal, roles, history, unfinished);
+      return await makeLocalPlan(lead, goal, roles, history, unfinished, turns);
     } catch (err) {
       // A lead that can't answer at all is the provider failing, not a bad plan (see below); but a
       // half-made local plan still has a deterministic answer.

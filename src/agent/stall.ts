@@ -171,6 +171,9 @@ export class RepeatGuard {
     let verdict: StallVerdict = "ok";
     for (const c of calls) {
       const key = `${c.name}\u0000${stable(c.input)}`;
+      // A write changes what the calls before it return: read, edit, read is checking the edit, not a
+      // loop. Only the write itself keeps counting, so rewriting one file over and over still is.
+      if (c.name === "write_file" || c.name === "edit") this.recent = this.recent.filter((k) => k === key);
       this.recent.push(key);
       if (this.recent.length > WINDOW) this.recent.shift();
       const n = this.recent.filter((k) => k === key).length;

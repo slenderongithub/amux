@@ -126,7 +126,7 @@ export async function probeModel(id: string, deps: ProbeDeps = {}): Promise<Prob
   const lines = parsePlanLines(planReply.text, ["frontend", "backend"]);
   // Speed from a call made with the model already loaded (the first one includes loading it).
   const tokensPerSec = planSeconds > 0 && planReply.usage?.outputTokens ? Math.round(planReply.usage.outputTokens / planSeconds) : undefined;
-  const planMode: ProbeResult["planMode"] = lines.frontend && lines.backend ? "lines" : "none";
+  const planMode: ProbeResult["planMode"] = ["frontend", "backend"].every((id) => lines.some((l) => l.id === id)) ? "lines" : "none";
   if (planMode === "none") notes.push("couldn't split work into one line per teammate — niti plans for teams it leads by role instead");
 
   // Both engines pull a thinking model's reasoning out of the answer (llama.cpp's reasoning-format,

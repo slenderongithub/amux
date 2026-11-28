@@ -54,6 +54,15 @@ test("the business name is read from the request however it's put", () => {
   expect(businessName('build a site called "Moon & Mug"')).toBe("Moon & Mug");
   expect(businessName("make a coffee shop landing page")).toBeUndefined();
   expect(businessName("create index.html\n\n(Part of the request: a site for Ridge Roasters, deployment ready)")).toBe("Ridge Roasters");
+  // A teammate's output, appended by the scheduler, is not the request (a real run: the integration
+  // task was told to name a shop the frontend had made up).
+  expect(businessName('Check the seams.\n\n(Part of the request: make me a coffee shop landing page)\n\nContext from completed prerequisites:\n--- Output from frontend ---\nbusiness name "Ember & Oak"')).toBeUndefined();
+});
+
+test("the name check reads the page as a browser shows it", async () => {
+  const root = project({ "index.html": '<!doctype html><html lang="en"><head><title>Moon &amp; Mug</title><style>body{color:#123}</style></head><body><h1>Moon &amp; Mug</h1></body></html>' });
+  const r = await acceptWork(root, { task: 'build a landing page called "Moon & Mug"', written: ["index.html"] });
+  expect(r.checks.find((c) => c.name.includes("names"))?.ok).toBe(true);
 });
 
 test("a server that starts in the sandbox, serves the site and answers the routes the task names passes", async () => {
@@ -72,6 +81,33 @@ http.createServer((req, res) => {
   const r = await acceptWork(root, { task: "build server.js with a /api/menu endpoint and a start script, deployment ready", written: ["server.js", "package.json"], sandbox: true });
   expect(failing(r)).toEqual([]);
   expect(r.checks.map((c) => c.name)).toEqual(["the server starts", "the server serves the site", "the routes the task names answer", "run and deploy steps in the README"]);
+}, 20_000);
+
+test("a task that asks for an API isn't done by a server that only serves files", async () => {
+  const root = project({
+    "index.html": page("<h1>Bean There</h1>"),
+    "package.json": JSON.stringify({ scripts: { start: "node server.js" } }),
+    "server.js": `const http = require("http"); const fs = require("fs"); const path = require("path");
+http.createServer((req, res) => fs.readFile(path.join(__dirname, req.url === "/" ? "index.html" : req.url), (e, b) => { res.statusCode = e ? 404 : 200; res.end(b); })).listen(process.env.PORT || 3000);`,
+  });
+  const r = await acceptWork(root, { task: "create server.js (APIs for menu, contact) and package.json (start script)", written: ["server.js", "package.json"], sandbox: true });
+  expect(failing(r)).toEqual(["the API the task asks for"]);
+}, 20_000);
+
+test("a page task isn't checked for a server its teammate owns, even when its words mention the API", async () => {
+  const root = project({ "index.html": page("<h1>Bean There</h1><script src=\"script.js\"></script>"), "styles.css": RICH_CSS, "script.js": `fetch("/api/menu")` });
+  const task = "create index.html and script.js that loads the menu from the API\n\nTeammates' files: backend owns server.js, package.json\n\n(Part of the request: a site for Bean There, deployment ready)";
+  const r = await acceptWork(root, { task, written: ["index.html", "script.js"] });
+  expect(r.checks.some((c) => /server/.test(c.name))).toBe(false);
+});
+
+test("a page served as written passes, whatever its markup; another page doesn't", async () => {
+  const server = (body: string) => `require("http").createServer((q, s) => s.end(${JSON.stringify(body)})).listen(process.env.PORT || 3000);`;
+  for (const [served, ok] of [["<h1>Bean There</h1>\n", true], ["<!doctype html><title>It works</title>", false]] as const) {
+    const root = project({ "index.html": "<h1>Bean There</h1>\n", "package.json": JSON.stringify({ scripts: { start: "node server.js" } }), "server.js": server(served) });
+    const r = await acceptWork(root, { task: "build server.js", written: ["server.js"], sandbox: true });
+    expect(r.checks.find((c) => c.name === "the server serves the site")?.ok).toBe(ok);
+  }
 }, 20_000);
 
 test("a server that crashes is a must-fix with its own error, and a missing module says how to fix it", async () => {
@@ -112,6 +148,8 @@ test("briefs: a task gets the ones its own part calls for, and a project can rew
   expect(briefsFor(`create index.html and styles.css\n\n(Part of the request: ${goal})`).map((b) => b.name)).toEqual(["web-page"]);
   expect(briefsFor(`build server.js with the menu API and package.json\n\n(Part of the request: ${goal})`).map((b) => b.name)).toEqual(["server-api"]);
   expect(briefsFor(`${goal}\n\nYour part: making it deployable: a start script, the server`).map((b) => b.name)).toEqual(["server-api", "deploy"]);
+  // The pages' builder gets no server brief when the server is a teammate's, however it mentions the API.
+  expect(briefsFor(`create script.js that loads the menu from the API\n\nTeammates' files: backend owns server.js\n\n(Part of the request: ${goal})`).map((b) => b.name)).toEqual([]);
   expect(briefsFor("rename the variable x to count")).toEqual([]);
   const root = project({ ".niti/skills/web-page/SKILL.md": "---\nname: web-page\ndescription: ours\n---\nUse our brand kit: --ink #111, Söhne." });
   expect(withBriefs("restyle the landing page", root)).toContain("Use our brand kit");

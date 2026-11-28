@@ -126,6 +126,13 @@ test("RepeatGuard nudges at the third identical call, stops at the fifth, and ca
   const verdicts = ["a", "b", "a", "b", "a", "b"].map((p) => ab.observe(call("read_file", { path: p })));
   expect(verdicts).toContain("nudge");
   expect(new RepeatGuard(3, 5).observe([...call("grep", { pattern: "x" }), ...call("grep", { pattern: "y" })])).toBe("ok");
+  // Reading a file again after editing it is checking the edit; rewriting the same file isn't.
+  const fix = new RepeatGuard(3, 5);
+  const read = () => fix.observe(call("read_file", { path: "index.html" }));
+  const edit = (n: number) => fix.observe(call("edit", { path: "index.html", oldString: `v${n}`, newString: `v${n + 1}` }));
+  expect([read(), edit(1), read(), edit(2), read(), edit(3), read(), edit(4), read()]).not.toContain("nudge");
+  const same = new RepeatGuard(3, 5);
+  expect([1, 2, 3].map(() => same.observe(call("write_file", { path: "a", content: "x" })))).toContain("nudge");
 });
 
 // ---- the agent loop under each profile ---------------------------------------------------------

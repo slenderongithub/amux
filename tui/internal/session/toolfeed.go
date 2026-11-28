@@ -32,7 +32,8 @@ func fmtDur(d time.Duration) string {
 }
 
 func durSuffix(show bool, d time.Duration) string {
-	if !show {
+	// A file read takes a millisecond: "(0.0s)" on every read said nothing.
+	if !show || d < 100*time.Millisecond {
 		return ""
 	}
 	return " (" + fmtDur(d) + ")"

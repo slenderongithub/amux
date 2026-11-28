@@ -1,19 +1,24 @@
-// The local-models matrix: a real niti core runs the coffee-shop goal with a two-agent team on models
-// from the fake zoo (fakezoo.ts) — every kind of lead against every kind of worker, on both engines —
-// and each run is held to what "works" means for local models:
-//   1. a plan with work for every teammate that can build, published before any task starts;
+// The local-models matrix: a real niti core runs the coffee-shop goal with teams of models from the
+// fake zoo (fakezoo.ts) — every kind of lead against every kind of worker, on both engines, and teams
+// of every shape (one agent to six; all on one model, five and one, three and two, three pairs, six
+// different; a chat-only or bad-planning lead; both engines in one team) — and each run is held to
+// what "works" means for local models:
+//   1. a plan with work for the server's and the pages' builders, published before any task starts;
 //   2. every task done and the project passing niti's acceptance checks — or, where nobody can
 //      build, a reply that says so (never a silent "done");
 //   3. no prose dumps, template tokens or thinking in the chat;
 //   4. chat-only models never get a task;
-//   5. two models that don't fit in memory together are never loaded at once.
-// No network, no model, no cost. Default: each persona leads once and works once, per engine (24
-// runs, plus all-chat-only). --full: every lead × every worker (450). --only=<lead>,<worker>.
-//   bun scripts/e2e/local-matrix.ts [--full] [--only=fence,lazy] [--engine=gguf|mlx] [--jobs=4]
+//   5. two models that don't fit in memory together are never loaded at once;
+//   6. a team whose models take turns runs one task at a time (none stops halfway for a swap);
+//   7. no file is written by two agents at once.
+// No network, no model, no cost. Default: each persona leads once and works once, per engine, plus
+// every team shape. --full: every lead × every worker (450) and the shapes. --only=<lead>,<worker>
+// runs one pair, --team=<shape> one shape, --team=all the shapes alone.
+//   bun scripts/e2e/local-matrix.ts [--full] [--only=fence,lazy] [--team=5+1] [--engine=gguf|mlx] [--jobs=4]
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PERSONAS, type Persona } from "./fakezoo.ts";
+import { PERSONAS, installZoo as install, zooModel as modelId, type Persona } from "./fakezoo.ts";
 
 const NITI = join(import.meta.dir, "../..");
 const HERE = import.meta.dir;
@@ -24,47 +29,60 @@ const full = process.argv.includes("--full");
 const jobs = Number(arg("jobs") ?? 4);
 const engines = (arg("engine") ? [arg("engine")] : ["gguf", "mlx"]) as ("gguf" | "mlx")[];
 
-type Scenario = { lead: Persona; worker: Persona; engine: "gguf" | "mlx" };
+type Engine = "gguf" | "mlx";
+type Member = { persona: Persona; engine: Engine };
+type Scenario = { name: string; team: Member[] }; // team[0] leads
+// Teammates in the order a team grows: two UI-ish roles and two that ship it, as people build teams.
+const ROLES: [string, string, string][] = [
+  ["backend", "Backend", "You build the server side."],
+  ["frontend", "Frontend", "You build the pages and their look."],
+  ["tester", "Tester", "You write and run the tests."],
+  ["docs", "Docs", "You write the README and docs."],
+  ["designer", "Designer", "You design the look: palette, type and layout."],
+  ["devops", "DevOps", "You make it deployable."],
+];
+const of = (n: number, persona: Persona, engine: Engine = "gguf"): Member[] => Array.from({ length: n }, () => ({ persona, engine }));
+const SHAPES: Record<string, Member[]> = {
+  solo: of(1, "native"),
+  "same×3": of(3, "native"),
+  "same×6": of(6, "native"),
+  "same×6 mlx": of(6, "native", "mlx"),
+  "5+1": [...of(5, "native"), ...of(1, "jsonline")],
+  "1+5": [...of(1, "jsonline"), ...of(5, "native")],
+  "3+2": [...of(3, "native"), ...of(2, "qwen3xml")],
+  "2+2+2": [...of(2, "native"), ...of(2, "jsonline"), ...of(2, "fence")],
+  "6 different": (["native", "jsonline", "qwen3xml", "fence", "lazy", "todo"] as Persona[]).map((p) => ({ persona: p, engine: "gguf" as Engine })),
+  "chat-only lead ×4": [...of(1, "chatty"), ...of(3, "native")],
+  "bad planner ×6": [...of(1, "badplanner"), ...of(5, "native")],
+  "both engines": [{ persona: "native", engine: "gguf" }, { persona: "native", engine: "mlx" }, { persona: "jsonline", engine: "gguf" }],
+  "rough ×4": [...of(1, "native"), ...of(1, "wanderer"), ...of(1, "overreach"), ...of(1, "needsforce", "mlx")],
+};
+
 const pairs: [Persona, Persona][] = arg("only")
   ? [arg("only")!.split(",") as [Persona, Persona]]
-  : full
-    ? PERSONAS.flatMap((l) => PERSONAS.map((w) => [l, w] as [Persona, Persona]))
-    : [...PERSONAS.map((p, i) => [p, PERSONAS[(i + 3) % PERSONAS.length]!] as [Persona, Persona]), ["chatty", "chatty"]];
-const scenarios: Scenario[] = engines.flatMap((engine) => pairs.map(([lead, worker]) => ({ lead, worker, engine })));
-
-const modelId = (p: Persona, engine: "gguf" | "mlx") => (engine === "gguf" ? `zoo/${p}-GGUF:Q4_K_M` : `zoo/${p}-MLX-4bit:mlx`);
-
-// Installs a zoo model straight into a models folder: its manifest and stand-in files.
-function install(models: string, p: Persona, engine: "gguf" | "mlx") {
-  const id = modelId(p, engine);
-  const [repo, quant] = id.split(":") as [string, string];
-  const dir = join(models, repo.replace("/", "__"));
-  mkdirSync(dir, { recursive: true });
-  const base = { id, repo, quant, bytes: 6 * GB, params: 7e9, contextLength: 32_768, installedAt: Date.now(), tools: p !== "chatty", ...(p === "thinker" ? { thinking: true } : {}) };
-  if (engine === "gguf") {
-    writeFileSync(join(dir, "m.gguf"), "GGUF");
-    writeFileSync(join(dir, `manifest.${quant}.json`), JSON.stringify({ ...base, files: ["m.gguf"] }));
-  } else {
-    writeFileSync(join(dir, "config.json"), JSON.stringify({ model_type: "qwen2", max_position_embeddings: 32768 }));
-    writeFileSync(join(dir, "tokenizer_config.json"), JSON.stringify({ chat_template: "{% if tools %}<tool_call>{{ tools }}</tool_call>{% endif %}" }));
-    writeFileSync(join(dir, "model.safetensors"), "weights");
-    writeFileSync(join(dir, `manifest.${quant}.json`), JSON.stringify({ ...base, format: "mlx", files: ["config.json", "tokenizer_config.json", "model.safetensors"] }));
-  }
-}
+  : arg("team")
+    ? []
+    : full
+      ? PERSONAS.flatMap((l) => PERSONAS.map((w) => [l, w] as [Persona, Persona]))
+      : [...PERSONAS.map((p, i) => [p, PERSONAS[(i + 3) % PERSONAS.length]!] as [Persona, Persona]), ["chatty", "chatty"]];
+const shapes = arg("only") ? [] : Object.entries(SHAPES).filter(([name]) => !arg("team") || arg("team") === "all" || name === arg("team"));
+const scenarios: Scenario[] = [
+  ...engines.flatMap((engine) => pairs.map(([lead, worker]) => ({ name: `${engine.padEnd(4)} lead=${lead.padEnd(10)} worker=${worker}`, team: [{ persona: lead, engine }, { persona: worker, engine }] }))),
+  ...shapes.map(([name, team]) => ({ name: `team ${name}`, team })),
+];
 
 async function run(s: Scenario): Promise<{ s: Scenario; fails: string[]; dir: string }> {
   const P = realpathSync(mkdtempSync(join(tmpdir(), "niti-matrix-")));
   const state = realpathSync(mkdtempSync(join(tmpdir(), "niti-matrix-state-")));
   const models = join(state, "local-models");
-  install(models, s.lead, s.engine);
-  if (s.worker !== s.lead) install(models, s.worker, s.engine);
+  const ids = s.team.map((m) => modelId(m.persona, m.engine));
+  s.team.forEach((m, i) => ids.indexOf(ids[i]!) === i && install(models, m.persona, m.engine));
   mkdirSync(join(P, ".niti"));
   const tools = "[read_file, write_file, edit, shell, grep, glob]";
   writeFileSync(
     join(P, ".niti/agents.yaml"),
     `agents:\n` +
-      `  - id: backend\n    provider: local\n    model: ${modelId(s.lead, s.engine)}\n    role: Backend\n    systemPrompt: You build the server side.\n    lead: true\n    allowedTools: ${tools}\n` +
-      `  - id: frontend\n    provider: local\n    model: ${modelId(s.worker, s.engine)}\n    role: Frontend\n    systemPrompt: You build the pages and their look.\n    allowedTools: ${tools}\n` +
+      s.team.map((m, i) => `  - id: ${ROLES[i]![0]}\n    provider: local\n    model: ${ids[i]}\n    role: ${ROLES[i]![1]}\n    systemPrompt: ${JSON.stringify(ROLES[i]![2])}\n${i === 0 ? "    lead: true\n" : ""}    allowedTools: ${tools}\n`).join("") +
       `verify: false\n`,
   );
   const env = {
@@ -135,8 +153,11 @@ async function run(s: Scenario): Promise<{ s: Scenario; fails: string[]; dir: st
     const agentEvents = events.filter((e) => e.kind === "agent_event").map((e) => e.event);
     const plan = orch.find((e) => e.type === "plan");
     const firstStart = orch.findIndex((e) => e.type === "task_started");
-    const chatOnly = new Set([s.lead === "chatty" && "backend", s.worker === "chatty" && "frontend"].filter(Boolean) as string[]);
-    const builders = ["backend", "frontend"].filter((a) => !chatOnly.has(a));
+    const agentIds = s.team.map((_, i) => ROLES[i]![0]);
+    const chatOnly = new Set(agentIds.filter((_, i) => s.team[i]!.persona === "chatty"));
+    const builders = agentIds.filter((a) => !chatOnly.has(a));
+    // The coffee-shop goal is pages and a server: whoever of those two builds must get work.
+    const required = builders.filter((a) => a === "backend" || a === "frontend");
 
     if (!builders.length) {
       // 2. nobody can build: said so, nothing started.
@@ -149,7 +170,7 @@ async function run(s: Scenario): Promise<{ s: Scenario; fails: string[]; dir: st
       else {
         if (firstStart >= 0 && orch.indexOf(plan) > firstStart) fail("the plan was published after work started");
         const owners = new Set(plan.tasks.map((t: any) => t.role));
-        for (const b of builders) if (!owners.has(b)) fail(`${b} got no task (plan: ${plan.tasks.map((t: any) => `${t.role}: ${t.description.split("\n")[0].slice(0, 50)}`).join(" | ")})`);
+        for (const b of required) if (!owners.has(b)) fail(`${b} got no task (plan: ${plan.tasks.map((t: any) => `${t.role}: ${t.description.split("\n")[0].slice(0, 50)}`).join(" | ")})`);
         // 4. chat-only models get no tasks.
         for (const c of chatOnly) if (owners.has(c)) fail(`chat-only ${c} was given a task`);
       }
@@ -173,15 +194,36 @@ async function run(s: Scenario): Promise<{ s: Scenario; fails: string[]; dir: st
         break;
       }
     }
-    // 5. never two models that don't fit loaded at once.
-    if (s.lead !== s.worker) {
-      let loaded = 0;
+    // 5. never two models that don't fit loaded at once (every zoo model is 6 GB, the Mac has 10).
+    const distinct = new Set(ids).size;
+    if (distinct > 1) {
+      const loaded = new Set<string>();
       let most = 0;
       for (const e of events.filter((x) => x.kind === "local_runtime")) {
-        if (e.runtime.state === "loading") most = Math.max(most, ++loaded);
-        if (e.runtime.state === "stopped" || e.runtime.state === "error") loaded = Math.max(0, loaded - 1);
+        if (e.runtime.state === "loading") most = Math.max(most, loaded.add(e.runtime.model).size);
+        if (e.runtime.state === "stopped" || e.runtime.state === "error") loaded.delete(e.runtime.model);
       }
       if (most > 1) fail(`${most} models were loaded at once on a Mac with room for one`);
+      // 6. models that take turns run one task at a time.
+      const running = new Set<string>();
+      let overlap = 0;
+      for (const e of orch) {
+        if (e.type === "task_started") overlap = Math.max(overlap, running.add(e.taskId).size);
+        if (e.type === "task_done") running.delete(e.taskId);
+      }
+      if (overlap > 1) fail(`${overlap} tasks ran at once on models that take turns`);
+    }
+    // 7. no file written by two agents at once: each write's agent, and whether another agent's task
+    // that wrote the same file was running at the time.
+    const writers = new Map<string, Set<string>>();
+    for (const e of agentEvents.filter((x) => x.type === "file_edit" && x.path)) (writers.get(e.path) ?? writers.set(e.path, new Set()).get(e.path)!).add(e.agentId);
+    const owners = (plan?.tasks ?? []) as { id: string; role: string; dependsOn: string[] }[];
+    const after = (a: string, b: string): boolean => owners.find((t) => t.id === a)?.dependsOn.some((d) => d === b || after(d, b)) ?? false;
+    for (const [path, who] of writers) {
+      if (who.size < 2) continue;
+      const tasks = owners.filter((t) => who.has(t.role));
+      const racing = tasks.some((a) => tasks.some((b) => a !== b && a.role !== b.role && !after(a.id, b.id) && !after(b.id, a.id)));
+      if (racing) fail(`${path} was written by ${[...who].join(" and ")}, whose tasks ran side by side`);
     }
   } catch (err) {
     fail(`harness: ${(err as Error).stack ?? err}`);
@@ -191,7 +233,13 @@ async function run(s: Scenario): Promise<{ s: Scenario; fails: string[]; dir: st
     // Servers the core started, if it didn't get to stop them.
     const pids = join(models, "runtime.pids");
     if (existsSync(pids)) {
-      for (const pid of readFileSync(pids, "utf8").split(/\s+/).map(Number).filter((n) => n > 0)) {
+      let listed: number[] = [];
+      try {
+        listed = (JSON.parse(readFileSync(pids, "utf8")) as { pids: number[] }).pids;
+      } catch {
+        // unreadable: nothing to stop
+      }
+      for (const pid of listed) {
         try {
           process.kill(pid, "SIGKILL");
         } catch {
@@ -205,7 +253,7 @@ async function run(s: Scenario): Promise<{ s: Scenario; fails: string[]; dir: st
 
 const queue = [...scenarios];
 const results: Awaited<ReturnType<typeof run>>[] = [];
-const label = (s: Scenario) => `${s.engine.padEnd(4)} lead=${s.lead.padEnd(10)} worker=${s.worker.padEnd(10)}`;
+const label = (s: Scenario) => s.name;
 await Promise.all(
   Array.from({ length: Math.min(jobs, queue.length) }, async () => {
     for (let s = queue.shift(); s; s = queue.shift()) {

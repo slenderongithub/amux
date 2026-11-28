@@ -71,9 +71,8 @@ Working habits:
 - Don't start servers: niti starts and checks yours when you call finish.
 - Read a file before you change it. To change part of a file use 'edit', copying oldString exactly from what 'read_file' showed, without the line numbers. Use 'write_file' only for a new file.
 - Make one tool call at a time and look at its result before the next.
-- After changing code, run the project's tests or checks with 'shell' before you say you are done.
 - Never edit, skip or delete a test or a check to make it pass. Fix the code instead.
-- When everything the task asks for is in the files, call 'finish' with one sentence on what you made. niti checks the work before the task counts as done.`;
+- When everything the task asks for is in the files, call 'finish' with one sentence on what you made. Don't check it by hand first: niti runs its checks and the project's tests, and says what to fix.`;
 
 export const LOCAL: Profile = {
   name: "local",

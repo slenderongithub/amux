@@ -9,6 +9,10 @@
 // reply started with an MLX prefill is continued as that call. Only `chatty` can't be forced, like a
 // model whose template has no tools.
 
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { ownPart } from "../../src/agent/accept.ts";
+
 export const PERSONAS = [
   "native", // calls tools through the API — the good case
   "jsonline", // writes the call as a JSON line after a sentence
@@ -108,16 +112,8 @@ function content(file: string, persona: Persona, attempt: number): string {
 
 const textOf = (m: any): string => (typeof m?.content === "string" ? m.content : Array.isArray(m?.content) ? m.content.map((p: any) => p.text ?? "").join("") : "");
 
-// The task's own part, as the planner wrote it (see src/agent/accept.ts ownPart).
-function own(task: string): string {
-  const i = task.indexOf("\n\nYour part: ");
-  if (i >= 0) return task.slice(i + 13);
-  const j = task.indexOf("\n\n(Part of the request: ");
-  return (j >= 0 ? task.slice(0, j) : task).replace(/\n\nTeammates' files: .*$/m, "");
-}
-
 function filesFor(task: string): string[] {
-  const part = own(task).toLowerCase();
+  const part = ownPart(task).toLowerCase();
   const front = /index\.html|styles?\.css|page|pages|html|look|frontend|ui\b|landing/.test(part);
   const back = /server|package\.json|api|backend|deploy|start script|readme/.test(part);
   if (front && !back) return FRONT;
@@ -229,6 +225,10 @@ export function zooReply(persona: Persona, body: any): Reply {
     if (/^(hi|hello)\b/i.test(goal)) return { text: wrap("chat: Hello! What should we build?") };
     return { text: wrap("work") };
   }
+  // The API between the server and the pages, which the lead writes before anyone builds.
+  if (lastText.includes("METHOD /api/path")) {
+    return { text: wrap(persona === "badplanner" ? "The server should have whatever endpoints the page needs." : "GET /api/menu — the menu: [{name, price}]") };
+  }
   if (lastText.endsWith("Your lines:")) {
     if (persona === "badplanner") return { text: wrap("First, someone should design the page. Then the server can be built, and we deploy it.") };
     const ids = [...lastText.matchAll(/^ {2}([\w-]+) — /gm)].map((m) => m[1]!);
@@ -259,4 +259,26 @@ export function zooReply(persona: Persona, body: any): Reply {
 export function personaOf(idOrPath: string): Persona | undefined {
   const m = /zoo(?:\/|__)([a-z0-9]+)-(?:GGUF|MLX)/i.exec(idOrPath);
   return m && (PERSONAS as readonly string[]).includes(m[1]!) ? (m[1] as Persona) : undefined;
+}
+
+// A zoo model's id on either engine, and installing one straight into a models folder (its manifest
+// and stand-in files), as the matrix and the app's fixture do. Every zoo model is a 6 GB 7B.
+export const zooModel = (p: Persona, engine: "gguf" | "mlx") => (engine === "gguf" ? `zoo/${p}-GGUF:Q4_K_M` : `zoo/${p}-MLX-4bit:mlx`);
+
+export function installZoo(models: string, p: Persona, engine: "gguf" | "mlx"): string {
+  const id = zooModel(p, engine);
+  const [repo, quant] = id.split(":") as [string, string];
+  const dir = join(models, repo.replace("/", "__"));
+  mkdirSync(dir, { recursive: true });
+  const base = { id, repo, quant, bytes: 6 * 1024 ** 3, params: 7e9, contextLength: 32_768, installedAt: Date.now(), tools: p !== "chatty", ...(p === "thinker" ? { thinking: true } : {}) };
+  if (engine === "gguf") {
+    writeFileSync(join(dir, "m.gguf"), "GGUF");
+    writeFileSync(join(dir, `manifest.${quant}.json`), JSON.stringify({ ...base, files: ["m.gguf"] }));
+  } else {
+    writeFileSync(join(dir, "config.json"), JSON.stringify({ model_type: "qwen2", max_position_embeddings: 32768 }));
+    writeFileSync(join(dir, "tokenizer_config.json"), JSON.stringify({ chat_template: "{% if tools %}<tool_call>{{ tools }}</tool_call>{% endif %}" }));
+    writeFileSync(join(dir, "model.safetensors"), "weights");
+    writeFileSync(join(dir, `manifest.${quant}.json`), JSON.stringify({ ...base, format: "mlx", files: ["config.json", "tokenizer_config.json", "model.safetensors"] }));
+  }
+  return id;
 }

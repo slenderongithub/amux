@@ -38,7 +38,9 @@ const SHELL_OPERATORS = new Set(["&&", "||", "|", ";", ">", ">>", "<", "&", "2>&
 
 // The teammate who owns `path` in a split task, from its "Teammates' files:" line (planner.ts), if
 // it isn't this task's to write. The integration task may touch anything.
-export function teammateFile(task: string, path: string): { owner: string; path: string } | undefined {
+// `self`: the agent now running the task. A task that failed over to a teammate still names that
+// teammate as an owner, and it would have been refused its own files.
+export function teammateFile(task: string, path: string, self?: string): { owner: string; path: string } | undefined {
   if (isIntegration(task)) return undefined;
   const line = /^Teammates' files: (.+)$/m.exec(task)?.[1];
   if (!line) return undefined;
@@ -48,7 +50,7 @@ export function teammateFile(task: string, path: string): { owner: string; path:
     const m = /^([\w-]+) owns (.+)$/.exec(part.trim());
     // A file named without a folder is that file wherever it would go: a backend copying the page
     // into public/ is writing the frontend's page all the same.
-    if (m && m[2]!.split(/,\s*/).some((f) => f === p || (!f.includes("/") && f === base))) return { owner: m[1]!, path: p };
+    if (m && m[1] !== self && m[2]!.split(/,\s*/).some((f) => f === p || (!f.includes("/") && f === base))) return { owner: m[1]!, path: p };
   }
   return undefined;
 }
@@ -1656,7 +1658,7 @@ export class Agent {
     }
     // A split task's teammates own their files (planner.ts names them): a local agent writing them
     // undid the other's work, twice over, on a real run.
-    const lane = ctx.protocol && (call.name === "write_file" || call.name === "edit") ? teammateFile(ctx.task ?? "", String(call.input.path ?? "")) : undefined;
+    const lane = ctx.protocol && (call.name === "write_file" || call.name === "edit") ? teammateFile(ctx.task ?? "", String(call.input.path ?? ""), this.config.id) : undefined;
     if (lane) return refuse(`error: ${lane.path} is ${lane.owner}'s part of this request — don't write it (or a copy of it elsewhere). Do your own part: if your code needs their file, use it where they put it (serve it from there, link it as it is); if you need something from ${lane.owner}, use send_message.`, `${lane.path} belongs to ${lane.owner}`);
     try {
       canonicalizeShellCall(call);
@@ -1683,7 +1685,7 @@ export class Agent {
       if (op && !(op === ";" && cmd === "find")) return refuse(`error: shell runs one program with its arguments, not a shell line — "${op}" would reach ${cmd} as a literal argument. Make one call per command (and read output in full; there are no pipes or redirects). To check your work, call finish: niti then checks the pages, starts the server and tries its routes, and tells you what's wrong.`, `shell: "${op}" isn't shell syntax here`);
       // Removing or moving a teammate's file is taking it away from them.
       if (/^(rm|mv|unlink|trash)$/.test(cmd) || (cmd === "git" && args[0] === "rm") || (cmd === "find" && args.includes("-delete"))) {
-        const theirs = args.map((a) => teammateFile(ctx.task ?? "", a)).find(Boolean);
+        const theirs = args.map((a) => teammateFile(ctx.task ?? "", a, this.config.id)).find(Boolean);
         if (theirs) return refuse(`error: ${theirs.path} is ${theirs.owner}'s part of this request — don't delete or move it. If it's wrong, tell ${theirs.owner} with send_message.`, `${theirs.path} belongs to ${theirs.owner}`);
         if (cmd === "find" && /Teammates' files:/.test(ctx.task ?? "")) return refuse("error: find -delete can remove teammates' files; delete your own files by name with rm.", "find -delete refused in a split task");
       }

@@ -1,6 +1,6 @@
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { lstatSync, realpathSync } from "node:fs";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { spawn, spawnSync } from "node:child_process";
 import type { ToolSpec, ToolCall as ProviderCall } from "../providers/provider.ts";
 import { buildRepoMap } from "../agent/repomap.ts";
@@ -417,8 +417,12 @@ async function grepFiles(
     return `error: invalid regular expression ${JSON.stringify(pattern)}: ${(err as Error).message}`;
   }
   const base = safePath(root, opts.path || ".", opts.allowLink);
+  // A path names a folder to search or the one file to search: grep x index.html is how every model
+  // asks, and walking a file as a folder found nothing ("no files to search") on a real run, 8 times.
+  const st = await stat(base).catch(() => undefined);
+  if (!st) return `error: ${opts.path} doesn't exist — leave path out to search the whole project`;
   // Credential files are never scanned: a match line is file content, and it would go to the model.
-  let candidates = (await listFiles(root, base)).filter((p) => !isSecretPath(p, root));
+  let candidates = (st.isFile() ? [relative(root, base).split(sep).join("/")] : await listFiles(root, base)).filter((p) => !isSecretPath(p, root));
   if (opts.glob) {
     const g = new Bun.Glob(opts.glob);
     // Match the basename too, so `*.ts` means what everyone means by it rather than only matching

@@ -33,15 +33,26 @@ export interface AcceptInput {
   signal?: AbortSignal;
 }
 
+// The task as planned: what the scheduler appends after it (teammates' outputs) is not this task's
+// words. A teammate's summary quoting "Ember & Oak" made niti demand a name the user never gave.
+const ownText = (task: string) => task.split("\n\nContext from completed prerequisites:")[0]!;
+
 // A split task's own part: "<line>\n\n(Part of the request: …)" or "<goal>\n\nYour part: …" (planner.ts).
 // The whole request decides the look and the name; only the own part decides who builds the server.
 // The teammates' files line (what this task must not write) is no part of its own.
-export function ownPart(task: string): string {
+export function ownPart(full: string): string {
+  const task = ownText(full);
   const i = task.indexOf("\n\nYour part: ");
   if (i >= 0) return task.slice(i + 13);
   const j = task.indexOf("\n\n(Part of the request: ");
-  return (j >= 0 ? task.slice(0, j) : task).replace(/\n\nTeammates' files: .*$/m, "");
+  // Nor is the API the planner agreed for it and a teammate (planner.ts): the pages call it, the
+  // server answers it, and only the server's builder is checked for answering it.
+  return (j >= 0 ? task.slice(0, j) : task).replace(/\n\nTeammates' files: .*$/m, "").replace(/\n\nThe API between the server and the pages[\s\S]*$/, "");
 }
+
+// A split task whose teammate owns the server (planner.ts names their files): the server, its checks
+// and its brief are the teammate's part, however this task's own words mention the API.
+export const serverIsTheirs = (task: string) => /^Teammates' files: .*\b(package\.json|(server|app|main)\.(m?js|cjs|ts|py))\b/m.test(ownText(task));
 
 // The integration task the local planner adds (planner.ts withIntegration) checks the whole project.
 export const isIntegration = (task: string) => task.startsWith("Check that the parts your teammates built fit together");
@@ -107,7 +118,8 @@ function projectFiles(root: string, exts: string[], max = 400): string[] {
 
 // The business or product the request names: "for Bean There", "called Bean There", "named …", or
 // a quoted name. Undefined when it names none — then there is nothing to look for.
-export function businessName(task: string): string | undefined {
+export function businessName(full: string): string | undefined {
+  const task = ownText(full);
   const request = task.includes("(Part of the request: ") ? task.slice(task.indexOf("(Part of the request: ")) : task;
   const word = "[A-Z][\\w'’&.-]*";
   const name = `(${word}(?:\\s+(?:${word}|&|and|of|the|de|la)){0,3})`;
@@ -122,7 +134,7 @@ export function businessName(task: string): string | undefined {
 const tags = (html: string, tag: string) => [...html.matchAll(new RegExp(`<${tag}\\b[^>]*>`, "gi"))].map((m) => m[0]);
 const attr = (tagText: string, name: string) => new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i").exec(tagText)?.slice(1).find((x) => x !== undefined);
 const isLocalRef = (u: string) => !!u && !/^(https?:|\/\/|data:|mailto:|tel:|javascript:|#|\{\{|\$\{|blob:)/i.test(u.trim());
-const textOf = (html: string) => html.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ");
+const textOf = (html: string) => html.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#0*39;|&apos;/g, "'").replace(/\s+/g, " ");
 
 interface Page {
   rel: string;
@@ -312,9 +324,13 @@ async function serverChecks(root: string, written: string[], task: string, sandb
     // The site's front page, when there is one to serve.
     const site = ["index.html", "public/index.html"].find((f) => existsSync(join(root, f)));
     if (site) {
+      // The page itself (its <title>, else its first line), not any HTML: a page that's a fragment
+      // is still the page, and a server's own placeholder HTML isn't.
       const r = await fetch(`http://127.0.0.1:${live}/`, { signal: AbortSignal.timeout(3000) }).catch(() => undefined);
-      const ok = !!r && r.status < 400 && /<html|<!doctype/i.test(await r.text());
-      checks.push({ name: "the server serves the site", ok, grade: "must", detail: ok ? undefined : `\`${start.label}\` is up, but GET / answers ${r ? r.status : "nothing"} instead of ${site}. Serve the site's files (e.g. express.static, or read and send ${site}).` });
+      const body = r && r.status < 400 ? await r.text() : "";
+      const html = read(root, site) ?? "";
+      const ok = body.includes(/<title>[^<]*<\/title>/i.exec(html)?.[0] ?? html.trim().split("\n")[0]!.trim());
+      checks.push({ name: "the server serves the site", ok, grade: "must", detail: ok ? undefined : `\`${start.label}\` is up, but GET / ${r ? (r.status < 400 ? `answers something other than ${site}` : `answers ${r.status}`) : "doesn't answer"}. Serve the site's files (e.g. express.static, or read and send ${site}).` });
     }
     // The routes the task names ("a /menu endpoint", "GET /api/orders") answer.
     const named = [...new Set([...task.matchAll(/(?:^|[\s"'`(])(\/(?:api\/)?[a-z][\w-]*(?:\/[\w-]+)*)(?=$|[\s"'`),.])/gi)].map((m) => m[1]!).filter((p) => !/\.\w+$/.test(p)))].slice(0, 6);
@@ -324,6 +340,9 @@ async function serverChecks(root: string, written: string[], task: string, sandb
       if (!r || r.status === 404 || r.status >= 500) broken.push(`${p} → ${r ? r.status : "no answer"}`);
     }
     if (named.length) checks.push({ name: "the routes the task names answer", ok: !broken.length, grade: "must", detail: broken.length ? `GET ${broken.join(", ")}. Add ${broken.length > 1 ? "these routes" : "this route"} to ${start.source}.` : undefined });
+    // An API asked for by name ("APIs for menu, contact") but none written: a file server passed as one.
+    else if (/\b(apis?|endpoints?)\b/i.test(own) && !src.includes("/api") && !routePaths(src).some((r) => r !== "/"))
+      checks.push({ name: "the API the task asks for", ok: false, grade: "must", detail: `The task asks for an API, but ${start.source} only serves files. Add JSON routes under /api/ for what the task names (e.g. GET /api/menu) returning real data, and 404 for the rest.` });
   } finally {
     stop();
   }
@@ -357,7 +376,7 @@ export async function acceptWork(root: string, input: AcceptInput): Promise<Acce
   // the request was for something deployable and this run wrote code.
   const own = ownPart(task);
   const wroteServer = written.some((f) => f === "package.json" || (CODE_FILE.test(f) && SERVES.test(read(root, f) ?? "")));
-  if (wroteServer || integration || (/\b(server|api|backend|deploy\w*)\b/i.test(own) && written.some((f) => /\.(m?js|cjs|ts|py|json)$/.test(f)))) {
+  if (wroteServer || integration || (!serverIsTheirs(task) && /\b(server|api|backend|deploy\w*)\b/i.test(own) && written.some((f) => /\.(m?js|cjs|ts|py|json)$/.test(f)))) {
     await serverChecks(root, written, task, input.sandbox ?? false, checks, input.signal);
   }
 

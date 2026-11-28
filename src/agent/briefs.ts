@@ -8,7 +8,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { frontmatter } from "../skills/skills.ts";
-import { isIntegration, ownPart } from "./accept.ts";
+import { isIntegration, ownPart, serverIsTheirs } from "./accept.ts";
 
 interface Brief {
   name: string;
@@ -69,7 +69,8 @@ export const BRIEFS: Brief[] = [
 // ones the whole request calls for, since it checks every part.
 export function briefsFor(task: string, root?: string): { name: string; text: string }[] {
   const words = isIntegration(task) ? task : ownPart(task);
-  return BRIEFS.filter((b) => b.when.test(words)).map((b) => ({ name: b.name, text: override(root, b.name) ?? b.text }));
+  const theirs = serverIsTheirs(task);
+  return BRIEFS.filter((b) => b.when.test(words) && !(theirs && (b.name === "server-api" || b.name === "deploy"))).map((b) => ({ name: b.name, text: override(root, b.name) ?? b.text }));
 }
 
 function override(root: string | undefined, name: string): string | undefined {

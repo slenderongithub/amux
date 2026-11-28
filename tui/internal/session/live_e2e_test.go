@@ -151,6 +151,10 @@ func TestLiveTUI(t *testing.T) {
 	step("auto", "/auto", shown("auto-approve on"))
 	step("manual again", "/manual", shown("manual mode"))
 	step("unknown command", "/definitely-not-a-command", shown("unknown command"))
+	step("status", "/status", shown("tasks"))
+	step("goal status", "/goal status", shown("no goal"))
+	step("local models", "/models list", shown("zoo/native-GGUF"))
+	step("export", "/export", shown("reports"))
 	d.closeOverlays()
 
 	// A real run: prompt → plan → approvals answered with "y" in the TUI → files written.
@@ -483,5 +487,52 @@ func TestLiveTUI(t *testing.T) {
 	d.typeLine("/quit")
 	if !d.m.quitting {
 		t.Errorf("/quit did not quit")
+	}
+}
+
+// A local team on two models that take turns in memory (scripts/e2e/tui.sh starts that core on the
+// fake zoo): the run finishes in the TUI, niti's checks reach a transcript, and the plan ran in order.
+// Skipped unless NITI_E2E_LOCAL_URL / NITI_E2E_LOCAL_TOKEN are set.
+func TestLiveTUILocalTeam(t *testing.T) {
+	url, token := os.Getenv("NITI_E2E_LOCAL_URL"), os.Getenv("NITI_E2E_LOCAL_TOKEN")
+	if url == "" {
+		t.Skip("set NITI_E2E_LOCAL_URL/NITI_E2E_LOCAL_TOKEN (scripts/e2e/tui.sh) to run against a local team")
+	}
+	client := api.New(url, token)
+	sess, err := client.Session()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	events := make(chan api.Event, 256)
+	go func() { _ = client.StreamEvents(ctx, 0, events) }()
+	d := &liveDriver{t: t, m: New(client, sess, events, cancel), msgs: make(chan tea.Msg, 1024)}
+	d.feed(tea.WindowSizeMsg{Width: 140, Height: 44})
+	d.exec(d.m.Init())
+	d.settle(3*time.Second, func(m Model) bool { return len(m.commands) > 0 })
+
+	d.typeLine("/auto")
+	d.settle(2*time.Second, func(m Model) bool { return m.autoApprove })
+	d.typeLine("make me a stunning coffee shop landing page for Bean There, end-to-end deployment ready")
+	if !d.settle(120*time.Second, func(m Model) bool { return !m.active && m.card != nil }) {
+		t.Fatalf("the local run never finished: status %q, tasks %v", d.m.status, d.m.tasks)
+	}
+	for _, task := range d.m.tasks {
+		if task.Status != "done" {
+			t.Errorf("task %s is %s", task.ID, task.Status)
+		}
+	}
+	checked := false
+	for _, a := range d.m.agents {
+		for _, l := range a.log {
+			checked = checked || strings.Contains(l, "niti checked the work")
+		}
+	}
+	if !checked {
+		t.Errorf("niti's checks never reached a transcript")
+	}
+	if len(d.m.tasks) < 3 || len(d.m.tasks[1].DependsOn) == 0 {
+		t.Errorf("models that take turns didn't run the plan in order: %+v", d.m.tasks)
 	}
 }

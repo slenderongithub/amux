@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import type { Subprocess } from "bun";
 import { getInstalled, modelPath, modelsDir, updateManifest, formatOf, type InstalledModel } from "./store.ts";
 import { ensureMlxEngine } from "./mlx.ts";
-import { fitModel, device, MIN_CONTEXT } from "./fit.ts";
+import { fitModel, device, teamFit, MIN_CONTEXT } from "./fit.ts";
 import { learnContext } from "../providers/catalog.ts";
 
 // "waiting": this model doesn't fit beside the ones in use; it loads when they're idle (`waitingFor`).
@@ -98,8 +98,9 @@ export function mlxServerArgs(m: InstalledModel, opts: { port: number; concurren
     // Agents on one model decode together when there's room (see start), else one at a time.
     "--decode-concurrency", String(opts.concurrency ?? 1),
     "--prompt-concurrency", String(opts.concurrency ?? 1),
-    // Cached conversation prefixes are kept within what the weights leave free; unbounded, they
-    // grew until the GPU ran out of memory.
+    // Cached conversation prefixes are kept within what the weights and the live conversations leave
+    // free (start: the budget less fit.need). Unbounded, or sized from the weights alone, they grew
+    // until the GPU ran out of memory: a 14B model on a 16 GB Mac, 21 minutes into one turn.
     ...(opts.cacheBytes ? ["--prompt-cache-bytes", String(Math.round(opts.cacheBytes))] : []),
     "--log-level", "WARNING",
   ];
@@ -271,7 +272,7 @@ export class LocalRuntime {
     const port = await freePort();
     mkdirSync(modelsDir(), { recursive: true });
     const apiKey = crypto.randomUUID();
-    const cmd = mlx ? [...mlxCmd!, ...mlxServerArgs(m, { port, concurrency: slots, cacheBytes: Math.max(256 * 1024 ** 2, Math.min(4 * 1024 ** 3, dev.gpuBudget - m.bytes - 1.5 * 1024 ** 3)) })] : [...bin!, ...serverArgs(m, { port, slots, ctx, apiKey, log: join(modelsDir(), "llama-server.log") })];
+    const cmd = mlx ? [...mlxCmd!, ...mlxServerArgs(m, { port, concurrency: slots, cacheBytes: Math.max(256 * 1024 ** 2, Math.min(4 * 1024 ** 3, dev.gpuBudget - fit.need)) })] : [...bin!, ...serverArgs(m, { port, slots, ctx, apiKey, log: join(modelsDir(), "llama-server.log") })];
     const s: Server = { model: m.id, port, slots, ctx, apiKey, state: "loading", inFlight: 0, lastUsed: Date.now(), slotOf: new Map(), ready: Promise.resolve(), need: fit.need };
     this.servers.set(m.id, s);
     this.onStatus({ model: m.id, engine: mlx ? "mlx" : "llama.cpp", state: "loading", ctx, slots });
@@ -430,6 +431,18 @@ function collect(stream: ReadableStream<Uint8Array> | undefined, log?: string): 
 
 function lastLines(s: string): string {
   return s.trim().split("\n").slice(-4).join(" | ") || "no output";
+}
+
+// Whether a team's local models (one id per agent) fit in memory together, or take turns: installed
+// models only, each sized for the agents that share it.
+export function teamFitOf(ids: string[]): ReturnType<typeof teamFit> {
+  const counts = new Map<string, number>();
+  for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1);
+  const list = [...counts].flatMap(([id, agents]) => {
+    const m = getInstalled(id);
+    return m ? [{ id, params: m.params, bytes: m.bytes, quant: m.quant, contextLength: m.contextLength, agents, mlx: formatOf(m) === "mlx" }] : [];
+  });
+  return teamFit(list);
 }
 
 // One runtime per core: every local agent's provider shares it.
