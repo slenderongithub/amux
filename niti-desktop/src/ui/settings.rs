@@ -291,12 +291,12 @@ fn heading(title: &str, description: Option<&str>, t: &Tokens) -> Div {
 fn row(title: &str, description: Option<AnyElement>, icon_name: Option<&str>, control: impl IntoElement, first: bool, t: &Tokens) -> Div {
     div()
         .flex()
-        .min_h(px(64.))
+        .min_h(px(56.))
         .items_center()
         .gap(px(16.))
-        .py(px(12.))
+        .py(px(10.))
         .when(!first, |d| d.border_t_1().border_color(t.border))
-        .when_some(icon_name, |d, n| d.child(div().size(px(32.)).flex_none().rounded(px(R_LG - 2.)).bg(t.muted).flex().items_center().justify_center().child(icon(n, 16., t.muted_fg))))
+        .when(icon_name.is_some() && false, |d| d)
         .child(div().flex_1().min_w_0().child(div().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).child(title.to_string())).when_some(description, |d, s| d.child(div().text_size(px(12.)).line_height(px(18.)).text_color(t.muted_fg).child(s))))
         .child(div().flex_none().child(control))
 }
@@ -509,7 +509,7 @@ impl SettingsView {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(div().flex().items_center().gap(px(8.)).child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(a.cfg.role.clone())).when(is_lead, |d| d.child(div().h(px(20.)).px(px(6.)).flex().items_center().rounded(px(6.)).border_1().border_color(t.warning.opacity(0.4)).text_size(px(10.5)).text_color(t.warning).child("lead"))).child(div().font_family(MONO).text_size(px(11.)).text_color(t.muted_fg).child(a.id.clone())))
+                            .child(div().flex().items_center().gap(px(8.)).child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(a.cfg.role.clone())).when(is_lead, |d| d.child(kit::dot_chip("Lead", t.warning, t))).child(div().font_family(MONO).text_size(px(11.)).text_color(t.muted_fg).child(a.id.clone())))
                             .child(div().font_family(MONO).text_size(px(12.)).text_color(t.muted_fg).child(format!("{}/{}{}", a.cfg.provider, a.cfg.model, a.cfg.base_url.as_ref().map(|u| format!(" · {u}")).unwrap_or_default())))
                             .child(div().mt(px(6.)).text_size(px(12.)).line_height(px(18.)).text_color(t.muted_fg).line_clamp(2).child(a.cfg.system_prompt.clone()))
                             .when(has_tools, |d| d.child(tools)),
@@ -851,9 +851,11 @@ impl SettingsView {
             None => kit::spinner("cp-load", t.muted_fg, cx),
             Some(c) if c.is_empty() => div().min_h(px(128.)).child(kit::empty_state("undo", "No checkpoints yet", Some("Every agent write records one.".into()), true, t)).into_any_element(),
             Some(c) => {
+                let root = self.ws.upgrade().map(|w| w.read(cx).core.root.display().to_string()).unwrap_or_default();
+                let rel = |p: &str| p.strip_prefix(&root).map(|r| r.trim_start_matches('/').to_string()).unwrap_or(p.to_string());
                 let mut l = div().id("cp-list").max_h(px(256.)).overflow_y_scroll().rounded(px(R_LG - 2.)).border_1().border_color(t.border);
                 for (i, cp) in c.iter().enumerate() {
-                    l = l.child(div().flex().items_center().gap(px(12.)).px(px(12.)).py(px(8.)).text_size(px(12.)).when(i > 0, |d| d.border_t_1().border_color(t.border)).child(div().w(px(24.)).text_right().text_color(t.muted_fg).child((i + 1).to_string())).child(div().flex_1().min_w_0().truncate().font_family(MONO).child(cp.path.clone())).child(div().flex_none().text_color(t.muted_fg).child(fmt_ago(cp.created_at, now))));
+                    l = l.child(div().flex().items_center().gap(px(12.)).px(px(12.)).py(px(8.)).text_size(px(12.)).when(i > 0, |d| d.border_t_1().border_color(t.border)).child(div().w(px(24.)).text_right().text_color(t.muted_fg).child((i + 1).to_string())).child(div().flex_1().min_w_0().truncate().font_family(MONO).child(rel(&cp.path))).child(div().flex_none().text_color(t.muted_fg).child(fmt_ago(cp.created_at, now))));
                 }
                 l.into_any_element()
             }

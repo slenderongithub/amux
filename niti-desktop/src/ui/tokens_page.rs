@@ -72,7 +72,7 @@ pub fn render(w: &mut Workspace, _window: &mut Window, cx: &mut Context<Workspac
 }
 
 fn tiles(row: Vec<Div>) -> Div {
-    let mut d = div().flex().gap(px(16.));
+    let mut d = div().flex().w_full().gap(px(14.));
     for x in row {
         d = d.child(x);
     }
@@ -139,12 +139,12 @@ fn session(w: &mut Workspace, inner: Div, cx: &mut Context<Workspace>) -> Div {
         );
     }
 
-    let mut inner = inner.child(tiles(vec![]).child(row)).child(
+    let mut inner = inner.child(row).child(
         div()
             .flex()
             .gap(px(16.))
-            .child(kit::section("By agent", None, Some("users"), None, by_agent, false, &t).flex_1().h(px(340.)))
-            .child(kit::section("Context windows", Some("Each dot is 2% of a window · compaction starts past the line".into()), Some("gauge"), None, div().id("ctx-scroll").size_full().overflow_y_scroll().child(ctx), false, &t).flex_1().h(px(340.))),
+            .child(kit::section("By agent", None, Some("users"), None, by_agent, false, &t).flex_1().min_w_0().min_h(px(200.)))
+            .child(kit::section("Context windows", Some("Each dot is 2% of a window · compaction starts past the line".into()), Some("gauge"), None, div().id("ctx-scroll").size_full().overflow_y_scroll().child(ctx), false, &t).flex_1().min_w_0().min_h(px(200.))),
     );
 
     if !s.rate_limits.is_empty() {
@@ -185,9 +185,9 @@ fn session(w: &mut Workspace, inner: Div, cx: &mut Context<Workspace>) -> Div {
                     .border_color(t.border)
                     .hover(|st| st.bg(t.muted.opacity(0.5)))
                     .child(div().flex().flex_col().flex_1().min_w_0().child(div().truncate().text_size(px(12.5)).child(truncate(&sm.goal, 90))).child(div().text_size(px(11.)).text_color(t.muted_fg).child(fmt_ago(r.at, now))))
-                    .child(div().w(px(100.)).child(match tone {
-                        Some(c) => kit::badge(label, kit::BadgeKind::Outline, &t).border_color(c.opacity(0.4)).text_color(c),
-                        None => kit::badge(label, kit::BadgeKind::Outline, &t),
+                    .child(div().w(px(100.)).flex().child(match tone {
+                        Some(c) => kit::dot_chip(label, c, &t),
+                        None => kit::dot_chip(label, t.muted_fg, &t),
                     }))
                     .child(div().w(px(80.)).text_right().text_size(px(12.)).child(fmt_dur(sm.duration_ms)))
                     .child(div().w(px(80.)).text_right().font_family(MONO).text_size(px(12.)).child(fmt_tokens(sm.tokens)))
@@ -426,10 +426,10 @@ fn unused(t: &Tokens) -> Hsla {
 /// colour, and the ones past 80% (where compaction starts) tinted warm while still free.
 fn ctx_dots(pct: f32, color: Hsla, t: &super::theme::Tokens) -> Div {
     let used = ((pct / 2.0).round() as usize).min(50);
-    let mut row = div().flex().flex_wrap().gap(px(3.));
+    let mut row = div().flex().w_full().gap(px(3.));
     for i in 0..50 {
         let c = if i < used { color } else if i >= 40 { t.warning.opacity(0.16) } else { t.foreground.opacity(if t.dark { 0.07 } else { 0.06 }) };
-        row = row.child(div().size(px(8.)).rounded(px(2.)).bg(c));
+        row = row.child(div().flex_1().h(px(10.)).rounded(px(2.)).bg(c));
     }
     row
 }

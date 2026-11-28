@@ -377,12 +377,9 @@ pub fn render_model_picker(w: &mut Workspace, window: &mut Window, cx: &mut Cont
                                         d.child(Button::new("mp-back").ghost().xsmall().icon(ic("arrow-left")).on_click(cx.listener(|w, _, window, cx| picker_stage(w, None, window, cx))))
                                     })
                                     .when_some(a.clone(), |d, a| d.child(kit::avatar(a.index, 20., false, false, None, cx)).child(format!("Model for {}", a.cfg.role)))
-                                    .when(a.is_none(), |d| d.child("Switch a model — which agent?")),
+                                    .when(a.is_none(), |d| d.child("Switch a model")),
                             )
-                            .child(kit::muted(match &a {
-                                Some(a) => format!("Now {}/{}. Takes effect on its next call.", a.cfg.provider, a.cfg.model),
-                                None => "Each agent can run a different provider and model.".into(),
-                            }, 12., &t)),
+                            .when_some(a.as_ref().map(|a| format!("Now {}/{}", a.cfg.provider, a.cfg.model)), |d, now| d.child(kit::mono(now, 11.5, t.muted_fg))),
                     )
                     .child(div().flex_1().min_h_0().child(w.pal.picker.clone()))
                     .with_animation("mp-in", Animation::new(std::time::Duration::from_millis(140)).with_easing(ease_out_quint()), |d, p| d.opacity(p).mt(px((1.0 - p) * -8.))),

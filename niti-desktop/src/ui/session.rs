@@ -974,7 +974,7 @@ fn welcome(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl IntoElement 
                     .text_left()
                     .cursor_pointer()
                     .hover(|s| s.border_color(t.primary.opacity(0.35)))
-                    .child(div().flex_none().size(px(28.)).rounded(px(R_SM)).bg(t.muted).flex().items_center().justify_center().group_hover(SharedString::from(format!("starter-{i}")), |s| s.bg(tint(t.primary, 12.))).child(icon(ic_name, 14., t.muted_fg)))
+                    .when(ic_name.is_empty(), |d| d)
                     .child(div().flex_1().min_w_0().text_size(px(13.)).line_height(relative(1.4)).child(*text))
                     .on_click(cx.listener(move |w, _, window, cx| w.set_composer(&tx, window, cx)))
                     .with_animation(SharedString::from(format!("starter-in-{i}")), Animation::new(std::time::Duration::from_millis(240 + i as u64 * 40)).with_easing(ease_out_quint()), |d, p| d.opacity(p).mt(px((1.0 - p) * 6.))),
@@ -993,9 +993,8 @@ fn welcome(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl IntoElement 
             .text_center()
             .child(team)
             .child(div().text_size(px(24.)).font_weight(FontWeight::SEMIBOLD).child(format!("{}.", greeting(local_hour()))))
-            .child(div().mt(px(8.)).text_size(px(14.)).text_color(t.muted_fg).child(format!("{} agent{} ready · {} · tell the team what to do below", agents.len(), if agents.len() == 1 { "" } else { "s" }, if ws.s.auto { "auto-approve" } else { "manual approvals" })))
             .when(on_mac > 0, |d| {
-                d.child(div().mt(px(8.)).flex().items_center().gap(px(6.)).rounded_full().border_1().border_color(t.border).bg(t.card.opacity(0.7)).px(px(10.)).py(px(2.)).text_size(px(11.5)).text_color(t.muted_fg).child(icon("cpu", 12., t.primary)).child(if on_mac == agents.len() { "Runs entirely on this Mac — private and offline".to_string() } else { format!("{on_mac} of {} run on this Mac", agents.len()) }))
+                d.child(div().mt(px(8.)).flex().items_center().gap(px(6.)).rounded_full().border_1().border_color(t.border).bg(t.card.opacity(0.7)).px(px(10.)).py(px(2.)).text_size(px(11.5)).text_color(t.muted_fg).child(if on_mac == agents.len() { "Runs on this Mac".to_string() } else { format!("{on_mac} of {} on this Mac", agents.len()) }))
             })
             .child(rows),
     )

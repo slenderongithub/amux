@@ -214,6 +214,16 @@ pub fn start(cx: &mut Context<Workspace>) {
         shot("tokens-all-time", tour, cx).await;
         let _ = this.update(cx, |w, cx| {
             w.tok.all_time = false;
+            if !w.sidebar_collapsed {
+                w.toggle_sidebar(cx);
+            }
+            cx.notify();
+        });
+        shot("rail-collapsed", tour, cx).await;
+        let _ = this.update(cx, |w, cx| {
+            if w.sidebar_collapsed {
+                w.toggle_sidebar(cx);
+            }
             cx.notify();
         });
         // Every settings section.

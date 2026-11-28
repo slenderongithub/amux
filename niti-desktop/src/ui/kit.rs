@@ -261,7 +261,8 @@ pub fn badge(text: impl Into<SharedString>, kind: BadgeKind, t: &Tokens) -> Div 
     let base = match kind {
         BadgeKind::Default => base.bg(t.primary).border_color(transparent_black()).text_color(t.primary_fg),
         BadgeKind::Secondary => base.bg(t.secondary).border_color(transparent_black()).text_color(t.foreground),
-        BadgeKind::Outline => base.border_color(t.border).text_color(t.foreground),
+        // Labels are solid (the owner): "outline" is the neutral tint.
+        BadgeKind::Outline => base.bg(t.muted).border_color(transparent_black()).text_color(t.foreground),
         BadgeKind::Tone(tn) => {
             let c = t.tone(tn);
             base.bg(tint(c, 12.)).border_color(transparent_black()).text_color(c)

@@ -96,7 +96,8 @@ pub fn render(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace
         ("circle-dashed", t.muted_fg, "Idle")
     };
     let run_sub = if s.active && s.run_started_at > 0 { format!("{} · {working} working", fmt_dur(now - s.run_started_at)) } else if let Some(sm) = &s.summary { format!("took {}", fmt_dur(sm.duration_ms)) } else { "waiting for a goal".into() };
-    let run_value = div().flex().items_center().gap(px(8.)).text_size(px(20.)).child(if s.active { kit::spinner("dash-run", t.info, cx) } else { icon(run_ic, 20., run_c).into_any_element() }).child(run_label).into_any_element();
+    let _ = run_ic;
+    let run_value = div().flex().items_center().gap(px(8.)).when(s.active, |d| d.child(kit::spinner("dash-run", t.info, cx))).child(div().text_color(run_c).child(run_label)).into_any_element();
     let tasks_value = div().flex().child(c.done.to_string()).child(div().text_color(t.muted_fg).child(format!("/{}", c.total))).into_any_element();
     let n_appr = s.approvals.len();
     let mut tiles = div().flex().gap(px(16.));
