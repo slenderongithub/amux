@@ -312,7 +312,7 @@ fn conversations(w: &mut Workspace, cx: &mut Context<Workspace>) -> Div {
                     Some(i) => kit::avatar(i, 20., false, false, None, cx).into_any_element(),
                     None => div().size(px(20.)).rounded(px(6.)).bg(t.muted).into_any_element(),
                 }))
-                .child(div().absolute().right_0().bottom_0().rounded(px(6.)).border_2().border_color(t.card).child(match ib {
+                .child(div().absolute().right_0().bottom_0().child(match ib {
                     Some(i) => kit::avatar(i, 20., false, false, None, cx).into_any_element(),
                     None => div().size(px(20.)).rounded(px(6.)).bg(t.muted).flex().items_center().justify_center().text_size(px(9.)).text_color(t.muted_fg).child("all").into_any_element(),
                 }));

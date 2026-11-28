@@ -39,6 +39,9 @@ pub struct SessionUi {
     pub limits: HashMap<String, usize>,
     pub scrolls: HashMap<String, ScrollHandle>,
     pub follow: HashMap<String, bool>,
+    /// Where each transcript was scrolled to at the last frame, to tell the reader's scrolling up
+    /// from the content growing.
+    pub last_off: HashMap<String, f32>,
     pub seen: HashMap<String, usize>,
     pub summary_hidden: Option<i64>,
     pub menu_sel: usize,
@@ -63,6 +66,7 @@ impl SessionUi {
             limits: HashMap::new(),
             scrolls: HashMap::new(),
             follow: HashMap::new(),
+            last_off: HashMap::new(),
             seen: HashMap::new(),
             summary_hidden: None,
             files_w: FILES_W,
@@ -348,16 +352,23 @@ fn agent_panel(ws: &mut Workspace, id: &str, compact: bool, can_toggle: bool, fo
     let ctx = a.ctx_pct();
     let tokens_n = a.usage.input_tokens + a.usage.output_tokens;
     let scroll = ws.sess.scrolls.entry(id.to_string()).or_default().clone();
-    // Follows the bottom while you're there; once you scroll up it holds still and counts.
+    // Follows the bottom until you scroll up, however little; then it holds still and counts
+    // until you scroll back to the very bottom. (Judging by distance from the bottom pulled a
+    // small scroll straight back down, since a live transcript redraws every frame.)
     let at_bottom = {
-        let off = scroll.offset();
-        let max = scroll.max_offset();
-        max.y <= px(1.) || -off.y >= max.y - px(48.)
+        let off = f32::from(-scroll.offset().y);
+        let max = f32::from(scroll.max_offset().y);
+        let mut follow = *ws.sess.follow.get(id).unwrap_or(&true);
+        if ws.sess.last_off.get(id).is_some_and(|prev| off < prev - 0.5) {
+            follow = false;
+        }
+        if max <= 1. || off >= max - 2. {
+            follow = true;
+        }
+        ws.sess.follow.insert(id.to_string(), follow);
+        ws.sess.last_off.insert(id.to_string(), if follow { max } else { off });
+        follow
     };
-    let follow = *ws.sess.follow.get(id).unwrap_or(&true);
-    if at_bottom != follow {
-        ws.sess.follow.insert(id.to_string(), at_bottom);
-    }
     let n_items = a.items.len();
     if at_bottom {
         scroll.scroll_to_bottom();
