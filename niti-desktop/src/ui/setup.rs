@@ -262,8 +262,8 @@ impl TeamSetup {
             _subs: subs,
         };
         window.focus(&s.focus, cx);
-        // The checks keep the existing team on open, as the Electron app's harness does.
-        let keep = std::env::var("NITI_DESKTOP_SMOKE").is_ok() || std::env::var("NITI_DESKTOP_TOUR").is_ok_and(|v| !v.contains("setup"));
+        // The checks and the demo keep the existing team on open, as the Electron app's harness does.
+        let keep = std::env::var("NITI_DESKTOP_SMOKE").is_ok() || std::env::var("NITI_DESKTOP_DEMO").is_ok() || std::env::var("NITI_DESKTOP_TOUR").is_ok_and(|v| !v.contains("setup"));
         let task = cx.background_executor().spawn(async move { Ok::<_, anyhow::Error>((api.providers()?, api.credentials()?)) });
         cx.spawn_in(window, async move |this, cx| {
             let res = task.await;

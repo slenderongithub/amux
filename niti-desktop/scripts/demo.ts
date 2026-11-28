@@ -134,7 +134,7 @@ for (;;) {
   while ((i = buf.indexOf("\n")) >= 0) {
     const line = buf.slice(0, i).trim();
     buf = buf.slice(i + 1);
-    if (line.startsWith("DEMO")) console.log(line);
+    if (process.env.DEMO_DEBUG || line.startsWith("DEMO")) console.log(line);
     if (line === "SHOT" || line.startsWith("SHOT ")) {
       if (recording) await recording;
       recording = null;
