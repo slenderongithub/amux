@@ -59,7 +59,7 @@ pub fn render(w: &mut Workspace, _window: &mut Window, cx: &mut Context<Workspac
         cx,
     );
     let (outer, inner) = kit::page("tokens-page", false);
-    let inner = inner.child(kit::page_header("Tokens", None, Some("coins"), Some(tabs.into_any_element()), &t));
+    let inner = inner.child(kit::page_header("Tokens", None, Some("chart"), Some(tabs.into_any_element()), &t));
     let inner = if all {
         if w.tok.stats.is_none() && !w.tok.loading {
             load(w, cx);

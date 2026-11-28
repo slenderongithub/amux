@@ -92,7 +92,7 @@ fn palette_items(w: &Workspace, cx: &App) -> Vec<Item> {
     for (p, label, ic_name, k) in [
         (Page::Session, "Session", "messages", "⌘1"),
         (Page::Tasks, "Tasks", "list-todo", "⌘2"),
-        (Page::Tokens, "Tokens", "coins", "⌘3"),
+        (Page::Tokens, "Tokens", "chart", "⌘3"),
         (Page::Graph, "Graph", "waypoints", "⌘4"),
         (Page::Dashboard, "Dashboard", "layout-dashboard", "⌘5"),
         (Page::Models, "Models", "boxes", "⌘6"),

@@ -623,7 +623,7 @@ impl AppView {
                         .rounded(px(16.))
                         .border_2()
                         .border_dashed()
-                        .border_color(t.primary.opacity(0.6))
+                        .border_color(t.primary)
                         .bg(t.background.opacity(0.9))
                         .flex()
                         .flex_col()

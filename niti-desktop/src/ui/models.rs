@@ -1003,9 +1003,9 @@ impl ModelsView {
                     .px(px(10.))
                     .py(px(8.))
                     .cursor_pointer()
-                    .when(on, |d| d.border_color(p.opacity(0.8)).bg(tint(p, 8.)))
+                    .when(on, |d| d.border_color(t.foreground).bg(t.accent))
                     .when(!on, |d| d.border_color(t.border).hover(|s| s.bg(t.accent)))
-                    .child(div().flex().w_full().items_center().gap(px(6.)).font_family(MONO).text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).child(div().size(px(6.)).rounded_full().bg(dot)).child(quant_label(&x.quant, &m.repo)).when(m.pick.as_ref().is_some_and(|pk| pk.quant == x.quant), |d| d.child(div().ml_auto().child(icon("sparkles", 12., p)))))
+                    .child(div().flex().w_full().items_center().gap(px(6.)).font_family(MONO).text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).child(div().size(px(6.)).rounded_full().bg(dot)).child(quant_label(&x.quant, &m.repo)).when(m.pick.as_ref().is_some_and(|pk| pk.quant == x.quant), |d| d.child(div().ml_auto().px(px(6.)).rounded(px(5.)).bg(p).text_color(t.primary_fg).font_family(super::theme::FONT).text_size(px(10.)).child("Pick"))))
                     .child(div().text_size(px(11.)).text_color(t.muted_fg).child(format!("{}{}", x.size.map(|s| format!("{}{}", if x.estimated == Some(true) { "~" } else { "" }, fmt_bytes(s))).unwrap_or("size unknown".into()), if m.installed.contains(&x.quant) { " · installed" } else { "" })))
                     .on_click(cx.listener(move |mv, _, _, cx| {
                         mv.chosen = qv.clone();

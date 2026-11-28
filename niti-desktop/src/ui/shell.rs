@@ -215,7 +215,7 @@ impl Workspace {
             .items_center()
             .gap(px(8.))
             .h(px(44.))
-            .pl(px(if self.focus_mode { 84. } else if self.sidebar_collapsed { 20. } else { 8. }))
+            .pl(px(if self.focus_mode { 84. } else if self.sidebar_collapsed { 20. } else { 16. }))
             .pr(px(10.))
             .child(drag_area())
             .child(
@@ -225,25 +225,6 @@ impl Workspace {
                     .items_center()
                     .gap(px(8.))
                     .text_size(px(13.))
-                    // The sidebar's toggle has one place, collapsed or not: first in the top bar.
-                    .when(!self.focus_mode, |d| {
-                        d.child(
-                            div()
-                                .id("collapse")
-                                .size(px(28.))
-                                .mr(px(2.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(R_SM))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(t.sidebar_accent))
-                                .active(|s| s.opacity(0.7))
-                                .child(icon(if self.sidebar_collapsed { "panel-left-open" } else { "panel-left-close" }, 16., t.muted_fg))
-                                .tooltip(kit::tip(if self.sidebar_collapsed { "Expand sidebar  ⌘B" } else { "Collapse sidebar  ⌘B" }))
-                                .on_click(cx.listener(|w, _, _, cx| w.toggle_sidebar(cx))),
-                        )
-                    })
                     .child(div().text_color(t.muted_fg).child(basename(&root)))
                     .child(icon("chevron-right", 12., t.muted_fg.opacity(0.6)))
                     .child(div().font_weight(FontWeight::MEDIUM).child(self.page.title())),
@@ -266,7 +247,7 @@ impl Workspace {
                                 .px(px(11.))
                                 .rounded_full()
                                 .border_1()
-                                .border_color(t.warning.opacity(0.35))
+                                .border_color(t.warning)
                                 .bg(tint(t.warning, 10.))
                                 .text_size(px(12.))
                                 .font_weight(FontWeight::MEDIUM)
@@ -306,51 +287,65 @@ impl Workspace {
             )
     }
 
-    /// The workspace switcher at the top of the rail: niti's mark, the project, a menu of the
-    /// project's actions and the recent ones (the main reference's team switcher).
-    fn switcher(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The sidebar's toggle: beside the project when the rail is open, alone at its top when it's
+    /// an icon column.
+    fn collapse_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
         let collapsed = self.sidebar_collapsed;
+        div()
+            .id("collapse")
+            .flex_none()
+            .size(px(28.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(R_SM))
+            .cursor_pointer()
+            .hover(|s| s.bg(t.sidebar_accent))
+            .active(|s| s.opacity(0.7))
+            .child(icon(if collapsed { "panel-left-open" } else { "panel-left-close" }, 16., t.muted_fg))
+            .tooltip(kit::tip(if collapsed { "Expand sidebar  ⌘B" } else { "Collapse sidebar  ⌘B" }))
+            .on_click(cx.listener(|w, _, _, cx| w.toggle_sidebar(cx)))
+    }
+
+    /// The project at the top of the rail, beside the window's buttons: its name, the team, and a
+    /// menu of the project's actions and the recent ones.
+    fn switcher(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = tokens(cx).clone();
         let root = self.s.root.clone();
         let recents: Vec<_> = prefs(cx).recents.iter().filter(|r| r.root != root).take(6).cloned().collect();
         let me = cx.entity().downgrade();
-        // Collapsed, the project is its first letter on a tile; the same menu opens from it.
-        let letter = basename(&root).chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
-        let tile = div().flex_none().size(px(28.)).rounded(px(8.)).bg(t.muted).border_1().border_color(t.sidebar_border).flex().items_center().justify_center().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.foreground).child(letter);
-        let trigger = if collapsed { div().w_full().flex().justify_center().child(tile) } else { div() }
-            .when(!collapsed, |d| d
+        let n = self.s.order.len();
+        let sub = if !self.s.online { "offline".to_string() } else if n == 1 { "1 agent".to_string() } else { format!("{n} agents") };
+        let trigger = div()
             .flex()
-            .items_center()
-            .gap(px(10.))
+            .flex_col()
             .w_full()
-            .pl(px(4.))
-            .child(div().flex().flex_col().flex_1().min_w_0().items_start().child(div().w_full().truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(t.foreground).child(basename(&root))).child(div().w_full().truncate().text_size(px(11.5)).text_color(t.muted_fg).child(format!("{} agents · {}", self.s.order.len(), if self.s.online { "local core" } else { "offline" }))))
-            .child(icon("chevrons-up-down", 14., t.muted_fg)));
-        let project = {
-            let (root2, me2) = (root.clone(), me.clone());
-            Button::new("project-menu").ghost().w_full().h(px(44.)).px(px(if collapsed { 0. } else { 6. })).child(trigger).dropdown_menu(move |menu, _, _| {
-                let (r1, me3, me4) = (root2.clone(), me2.clone(), me2.clone());
-                let mut m = menu.label(short_path(&root2)).item(PopupMenuItem::new("Reveal in Finder").icon(ic("folder")).on_click(move |_, _, cx| cx.reveal_path(std::path::Path::new(&r1)))).separator().item(PopupMenuItem::new("Open folder…").icon(ic("folder-open")).on_click(move |_, w, cx| {
-                    let _ = me3.update(cx, |ws, cx| {
-                        let app = ws.app.clone();
-                        let _ = app.update(cx, |a, cx| a.pick_folder(w, cx));
-                    });
-                }))
-                .item(PopupMenuItem::new("New window").icon(ic("app-window")).on_click(|_, _, cx| open_window(None, cx)));
-                if !recents.is_empty() {
-                    m = m.separator().label("Recent");
-                    for r in recents.clone() {
-                        let p = std::path::PathBuf::from(&r.root);
-                        m = m.item(PopupMenuItem::new(r.name.clone()).icon(ic("folder")).on_click(move |_, _, cx| open_window(Some(p.clone()), cx)));
-                    }
+            .min_w_0()
+            .items_start()
+            .child(div().w_full().truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(t.foreground).child(basename(&root)))
+            .child(div().w_full().truncate().text_size(px(11.5)).text_color(t.muted_fg).child(sub));
+        let (root2, me2) = (root.clone(), me.clone());
+        Button::new("project-menu").ghost().flex_1().min_w_0().h(px(38.)).px(px(6.)).child(trigger).dropdown_menu(move |menu, _, _| {
+            let (r1, me3, me4) = (root2.clone(), me2.clone(), me2.clone());
+            let mut m = menu.label(short_path(&root2)).item(PopupMenuItem::new("Reveal in Finder").icon(ic("folder")).on_click(move |_, _, cx| cx.reveal_path(std::path::Path::new(&r1)))).separator().item(PopupMenuItem::new("Open folder…").icon(ic("folder-open")).on_click(move |_, w, cx| {
+                let _ = me3.update(cx, |ws, cx| {
+                    let app = ws.app.clone();
+                    let _ = app.update(cx, |a, cx| a.pick_folder(w, cx));
+                });
+            }))
+            .item(PopupMenuItem::new("New window").icon(ic("app-window")).on_click(|_, _, cx| open_window(None, cx)));
+            if !recents.is_empty() {
+                m = m.separator().label("Recent");
+                for r in recents.clone() {
+                    let p = std::path::PathBuf::from(&r.root);
+                    m = m.item(PopupMenuItem::new(r.name.clone()).icon(ic("folder")).on_click(move |_, _, cx| open_window(Some(p.clone()), cx)));
                 }
-                m.separator().item(PopupMenuItem::new("Close project").icon(ic("folder-x")).on_click(move |_, _, cx| {
-                    let _ = me4.update(cx, |ws, cx| ws.close(cx));
-                }))
-            })
-        };
-
-        project.into_any_element()
+            }
+            m.separator().item(PopupMenuItem::new("Close project").icon(ic("folder-x")).on_click(move |_, _, cx| {
+                let _ = me4.update(cx, |ws, cx| ws.close(cx));
+            }))
+        })
     }
 
     /// The rail: Search, the pages, the team, Settings. Collapsed it is an icon column (64px) with
@@ -458,17 +453,20 @@ impl Workspace {
             .pb(px(10.))
             .with_spring("nav-width", spring(motion::RAIL, px(width), cx), |d, w| d.w(w))
             .child(
-                // The traffic lights. row: the window drags from here.
+                // The window's buttons' row, which the window drags from. Open, the project and the
+                // toggle sit beside the buttons; as an icon column the toggle is the first row under them.
                 div()
                     .relative()
                     .flex()
                     .flex_none()
                     .items_center()
-                    .justify_end()
+                    .gap(px(2.))
                     .h(px(44.))
                     .child(drag_area())
+                    .when(!collapsed, |d| d.pl(px(62.)).child(self.switcher(cx)).child(self.collapse_button(cx))),
             )
-            .child(div().mb(px(8.)).child(self.switcher(cx)))
+            .when(collapsed, |d| d.child(div().flex().justify_center().mb(px(10.)).child(self.collapse_button(cx))))
+            .when(!collapsed, |d| d.child(div().h(px(6.))))
             .child(search)
             .child(items)
             .when(has_team, |d| {
@@ -635,7 +633,7 @@ impl Workspace {
             div().ml_auto().child(
                 small("tokens")
                     .gap(px(6.))
-                    .child(icon("coins", 12., t.muted_fg))
+                    .child(icon("chart", 12., t.muted_fg))
                     .child(kit::rolling("status-tokens", total, fmt_tokens, cx))
                     .child("tok")
                     .child(div().text_color(t.border).child("·"))

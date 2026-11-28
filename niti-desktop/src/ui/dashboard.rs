@@ -107,7 +107,7 @@ pub fn render(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace
     tiles = tiles.child(kit::stat_tile("zap", "Tokens", kit::rolling("dash-tok", total, fmt_tokens, cx), Some(format!("{} model calls", s.totals.calls).into()), None, &t));
     tiles = tiles.child(kit::stat_tile("coins", "Cost", div().child(fmt_cost(s.cost, s.cost_known)).into_any_element(), None, Some(t.success), &t));
     let appr_tile = kit::stat_tile("bell", "Waiting on you", div().when(n_appr > 0, |d| d.text_color(t.warning)).child(n_appr.to_string()).into_any_element(), None, (n_appr > 0).then_some(t.warning), &t)
-        .when(n_appr > 0, |d| d.border_color(t.warning.opacity(0.5)).bg(tint(t.warning, 5.)))
+        .when(n_appr > 0, |d| d.border_color(t.warning))
         .id("dash-appr")
         .when(n_appr > 0, |d| d.cursor_pointer().on_click(cx.listener(|w, _, _, cx| w.show_approvals(cx))));
     tiles = tiles.child(appr_tile);

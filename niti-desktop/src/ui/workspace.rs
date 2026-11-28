@@ -46,7 +46,7 @@ impl Page {
 pub const NAV: &[(Page, &str, &str)] = &[
     (Page::Session, "messages", "1"),
     (Page::Tasks, "list-todo", "2"),
-    (Page::Tokens, "coins", "3"),
+    (Page::Tokens, "chart", "3"),
     (Page::Graph, "waypoints", "4"),
     (Page::Dashboard, "layout-dashboard", "5"),
     (Page::Models, "boxes", "6"),

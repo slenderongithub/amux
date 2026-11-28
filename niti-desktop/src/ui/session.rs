@@ -594,7 +594,7 @@ fn one(ws: &mut Workspace, agent: &str, item: &Item, cx: &mut Context<Workspace>
                 )
                 .when_some(live.clone().filter(|l| running && !l.is_empty()), |d, lines| {
                     let tail: Vec<String> = lines.iter().rev().take(4).rev().cloned().collect();
-                    d.child(div().ml(px(24.)).mt(px(2.)).rounded(px(6.)).border_l_2().border_color(t.primary.opacity(0.3)).bg(t.muted.opacity(0.4)).px(px(10.)).py(px(4.)).font_family(MONO).text_size(px(11.)).line_height(relative(1.6)).text_color(t.muted_fg).children(tail.into_iter().map(|l| div().truncate().child(if l.is_empty() { " ".to_string() } else { l }))))
+                    d.child(div().ml(px(24.)).mt(px(2.)).rounded(px(6.)).border_l_2().border_color(t.border).bg(t.muted.opacity(0.4)).px(px(10.)).py(px(4.)).font_family(MONO).text_size(px(11.)).line_height(relative(1.6)).text_color(t.muted_fg).children(tail.into_iter().map(|l| div().truncate().child(if l.is_empty() { " ".to_string() } else { l }))))
                 })
                 .when_some(error.clone().filter(|_| failed), |d, e| d.child(div().ml(px(24.)).mt(px(2.)).text_size(px(12.)).text_color(t.destructive.opacity(0.9)).child(e)))
                 .into_any_element()
@@ -973,7 +973,7 @@ fn welcome(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl IntoElement 
                     .bg(t.card)
                     .text_left()
                     .cursor_pointer()
-                    .hover(|s| s.border_color(t.primary.opacity(0.35)))
+                    .hover(|s| s.border_color(t.input))
                     .when(ic_name.is_empty(), |d| d)
                     .child(div().flex_1().min_w_0().text_size(px(13.)).line_height(relative(1.4)).child(*text))
                     .on_click(cx.listener(move |w, _, window, cx| w.set_composer(&tx, window, cx)))
