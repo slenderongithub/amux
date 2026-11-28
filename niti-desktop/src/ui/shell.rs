@@ -85,7 +85,6 @@ impl Render for Workspace {
                     let _ = app.update(cx, |a, cx| a.open(p, window, cx));
                 }
             }))
-            .child(self.titlebar(cx))
             .child(
                 div()
                     .flex()
@@ -94,19 +93,30 @@ impl Render for Workspace {
                     .when(!self.focus_mode, |d| d.child(self.nav_rail(cx)))
                     .child(
                         div()
-                            .relative()
+                            .flex()
+                            .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .overflow_hidden()
-                            .rounded_tl(px(R_LG))
-                            .border_l_1()
-                            .border_t_1()
-                            .border_color(t.border)
-                            .bg(t.background)
-                            .child(kit::fade_in(SharedString::from(format!("page-{page:?}")), div().absolute().inset_0().child(content), cx)),
+                            .child(self.titlebar(cx))
+                            .child(
+                                // The page: a raised panel set into the rail (the navbar reference).
+                                div()
+                                    .relative()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .mr(px(8.))
+                                    .when(self.focus_mode, |d| d.ml(px(8.)))
+                                    .overflow_hidden()
+                                    .rounded(px(R_LG + 2.))
+                                    .border_1()
+                                    .border_color(t.sidebar_border)
+                                    .bg(t.panel)
+                                    .shadow(kit::soft_shadow(&t))
+                                    .child(kit::fade_in(SharedString::from(format!("page-{page:?}")), div().absolute().inset_0().child(content), cx)),
+                            )
+                            .child(self.status_bar(cx)),
                     ),
-            )
-            .child(self.status_bar(cx));
+            );
         root = root.children(super::approvals::render(self, window, cx));
         if self.palette_open {
             root = root.child(super::palette::render(self, window, cx));
@@ -160,35 +170,9 @@ impl Workspace {
     fn titlebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
         let root = self.s.root.clone();
-        let recents: Vec<_> = prefs(cx).recents.iter().filter(|r| r.root != root).take(6).cloned().collect();
         let c = self.s.task_counts();
         let approvals = self.s.approvals.len();
         let plan = self.mode == Mode::Plan;
-        let me = cx.entity().downgrade();
-
-        let project = {
-            let (root2, me2) = (root.clone(), me.clone());
-            Button::new("project-menu").ghost().small().icon(ic("folder")).label(basename(&root)).child(icon("chevron-down", 12., t.muted_fg)).dropdown_menu(move |menu, _, _| {
-                let (r1, me3, me4) = (root2.clone(), me2.clone(), me2.clone());
-                let mut m = menu.label(short_path(&root2)).item(PopupMenuItem::new("Reveal in Finder").icon(ic("folder")).on_click(move |_, _, cx| cx.reveal_path(std::path::Path::new(&r1)))).separator().item(PopupMenuItem::new("Open folder…").icon(ic("folder-open")).on_click(move |_, w, cx| {
-                    let _ = me3.update(cx, |ws, cx| {
-                        let app = ws.app.clone();
-                        let _ = app.update(cx, |a, cx| a.pick_folder(w, cx));
-                    });
-                }))
-                .item(PopupMenuItem::new("New window").icon(ic("app-window")).on_click(|_, _, cx| open_window(None, cx)));
-                if !recents.is_empty() {
-                    m = m.separator().label("Recent");
-                    for r in recents.clone() {
-                        let p = std::path::PathBuf::from(&r.root);
-                        m = m.item(PopupMenuItem::new(r.name.clone()).icon(ic("folder")).on_click(move |_, _, cx| open_window(Some(p.clone()), cx)));
-                    }
-                }
-                m.separator().item(PopupMenuItem::new("Close project").icon(ic("folder-x")).on_click(move |_, _, cx| {
-                    let _ = me4.update(cx, |ws, cx| ws.close(cx));
-                }))
-            })
-        };
 
         let center: AnyElement = if self.s.active {
             let goal = if self.s.goal.is_empty() { "Working".to_string() } else { self.s.goal.clone() };
@@ -226,10 +210,20 @@ impl Workspace {
             .items_center()
             .gap(px(8.))
             .h(px(44.))
-            .pl(px(84.))
+            .pl(px(if self.focus_mode { 84. } else { 12. }))
             .pr(px(10.))
             .child(drag_area())
-            .child(div().relative().flex().items_center().gap(px(4.)).child(div().mr(px(8.)).child(kit::wordmark(14., &t))).child(project))
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_size(px(13.))
+                    .child(div().text_color(t.muted_fg).child(basename(&root)))
+                    .child(icon("chevron-right", 12., t.muted_fg.opacity(0.6)))
+                    .child(div().font_weight(FontWeight::MEDIUM).child(self.page.title())),
+            )
             .child(div().flex().flex_1().min_w_0().justify_center().child(center))
             .child(
                 div()
@@ -245,10 +239,10 @@ impl Workspace {
                                 .items_center()
                                 .gap(px(6.))
                                 .h(px(28.))
-                                .px(px(10.))
-                                .rounded(px(R_MD - 2.))
+                                .px(px(11.))
+                                .rounded_full()
                                 .border_1()
-                                .border_color(t.warning.opacity(0.5))
+                                .border_color(t.warning.opacity(0.35))
                                 .bg(tint(t.warning, 10.))
                                 .text_size(px(12.))
                                 .font_weight(FontWeight::MEDIUM)
@@ -267,8 +261,10 @@ impl Workspace {
                             .items_center()
                             .gap(px(6.))
                             .h(px(28.))
-                            .px(px(8.))
-                            .rounded(px(R_MD - 2.))
+                            .px(px(11.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(t.sidebar_border)
                             .text_size(px(12.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(if plan { t.plan } else { t.primary })
@@ -282,58 +278,119 @@ impl Workspace {
                                 cx.notify();
                             })),
                     )
-                    .child(
-                        div()
-                            .id("search")
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .h(px(28.))
-                            .w(px(176.))
-                            .px(px(10.))
-                            .rounded(px(R_MD - 2.))
-                            .border_1()
-                            .border_color(t.border)
-                            .bg(t.card.opacity(0.6))
-                            .text_size(px(12.))
-                            .text_color(t.muted_fg)
-                            .cursor_pointer()
-                            .hover(|s| s.bg(t.accent))
-                            .child(icon("search", 14., t.muted_fg))
-                            .child("Search or run…")
-                            .child(div().ml_auto().child(kit::kbd("⌘K", &t)))
-                            .on_click(cx.listener(|w, _, window, cx| super::palette::toggle(w, None, window, cx))),
-                    )
                     .child(theme_toggle("ws-theme", cx)),
             )
     }
 
+    /// The workspace switcher at the top of the rail: niti's mark, the project, a menu of the
+    /// project's actions and the recent ones (the main reference's team switcher).
+    fn switcher(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = tokens(cx).clone();
+        let collapsed = self.sidebar_collapsed;
+        let root = self.s.root.clone();
+        if collapsed {
+            return div()
+                .id("switcher-mini")
+                .group("switcher")
+                .relative()
+                .size(px(40.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(R_MD))
+                .cursor_pointer()
+                .hover(|s| s.bg(t.sidebar_accent))
+                .child(div().group_hover("switcher", |s| s.invisible()).child(kit::brand_tile("rail-logo", 26., cx)))
+                .child(div().absolute().inset_0().flex().items_center().justify_center().invisible().group_hover("switcher", |s| s.visible()).child(icon("panel-left-open", 17., t.muted_fg)))
+                .tooltip(kit::tip("Expand sidebar  ⌘B"))
+                .on_click(cx.listener(|w, _, _, cx| w.toggle_sidebar(cx)))
+                .into_any_element();
+        }
+        let recents: Vec<_> = prefs(cx).recents.iter().filter(|r| r.root != root).take(6).cloned().collect();
+        let me = cx.entity().downgrade();
+        let trigger = div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .w_full()
+            .child(kit::brand_tile("rail-logo", 28., cx))
+            .child(div().flex().flex_col().flex_1().min_w_0().items_start().child(div().w_full().truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(t.foreground).child(basename(&root))).child(div().w_full().truncate().text_size(px(11.5)).text_color(t.muted_fg).child(format!("{} agents · {}", self.s.order.len(), if self.s.online { "local core" } else { "offline" }))))
+            .child(icon("chevrons-up-down", 14., t.muted_fg));
+        let project = {
+            let (root2, me2) = (root.clone(), me.clone());
+            Button::new("project-menu").ghost().w_full().h(px(44.)).px(px(6.)).child(trigger).dropdown_menu(move |menu, _, _| {
+                let (r1, me3, me4) = (root2.clone(), me2.clone(), me2.clone());
+                let mut m = menu.label(short_path(&root2)).item(PopupMenuItem::new("Reveal in Finder").icon(ic("folder")).on_click(move |_, _, cx| cx.reveal_path(std::path::Path::new(&r1)))).separator().item(PopupMenuItem::new("Open folder…").icon(ic("folder-open")).on_click(move |_, w, cx| {
+                    let _ = me3.update(cx, |ws, cx| {
+                        let app = ws.app.clone();
+                        let _ = app.update(cx, |a, cx| a.pick_folder(w, cx));
+                    });
+                }))
+                .item(PopupMenuItem::new("New window").icon(ic("app-window")).on_click(|_, _, cx| open_window(None, cx)));
+                if !recents.is_empty() {
+                    m = m.separator().label("Recent");
+                    for r in recents.clone() {
+                        let p = std::path::PathBuf::from(&r.root);
+                        m = m.item(PopupMenuItem::new(r.name.clone()).icon(ic("folder")).on_click(move |_, _, cx| open_window(Some(p.clone()), cx)));
+                    }
+                }
+                m.separator().item(PopupMenuItem::new("Close project").icon(ic("folder-x")).on_click(move |_, _, cx| {
+                    let _ = me4.update(cx, |ws, cx| ws.close(cx));
+                }))
+            })
+        };
+
+        project.into_any_element()
+    }
+
+    /// The rail: Search, the pages, the team, Settings. Collapsed it is an icon column (64px) with
+    /// tooltips; the labels fade with the width so the icons never move.
     fn nav_rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
         let collapsed = self.sidebar_collapsed;
         let running = self.s.task_counts().running;
         let approvals = self.s.approvals.len();
         let downloading = self.s.downloads.values().filter(|d| matches!(d.state.as_str(), "downloading" | "queued" | "verifying")).count();
-        let width = if collapsed { 60. } else { 208. };
+        let width = if collapsed { 72. } else { 232. };
         let item_h = 32.;
         let gap = 2.;
         let active_i = NAV.iter().position(|(p, ..)| *p == self.page);
 
-        let mut items = div().relative().flex().flex_col().gap(px(gap)).px(px(10.)).pt(px(4.));
+        let search = div()
+            .id("rail-search")
+            .relative()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .h(px(32.))
+            .px(px(11.))
+            .mb(px(10.))
+            .rounded(px(R_SM + 1.))
+            .bg(if t.dark { t.sidebar_accent } else { t.card })
+            .border_1()
+            .border_color(t.sidebar_border)
+            .text_size(px(13.))
+            .text_color(t.muted_fg)
+            .cursor_pointer()
+            .hover(|s| s.border_color(t.input).text_color(t.foreground))
+            .child(icon("search", 15., t.muted_fg))
+            .child(self.rail_label("search", "Search", cx))
+            .child(self.rail_fade("search-k", div().ml_auto().font_family(MONO).text_size(px(11.)).text_color(t.muted_fg.opacity(0.8)).child("⌘K"), cx))
+            .when(collapsed, |d| d.tooltip(kit::tip("Search or run  ⌘K")))
+            .on_click(cx.listener(|w, _, window, cx| super::palette::toggle(w, None, window, cx)));
+
+        let mut items = div().relative().flex().flex_col().gap(px(gap));
         if let Some(i) = active_i {
             items = items.child(
                 div()
                     .absolute()
-                    .left(px(10.))
-                    .right(px(10.))
+                    .left_0()
+                    .right_0()
                     .h(px(item_h))
-                    .rounded(px(R_SM - 2.))
-                    .border_1()
-                    .border_color(t.border)
-                    .bg(t.background)
-                    .shadow_sm()
-                    .child(div().absolute().left_0().top(px(6.)).bottom(px(6.)).w(px(2.)).rounded_full().bg(t.primary))
-                    .with_spring("nav-active", spring(motion::SNAPPY, px(4. + i as f32 * (item_h + gap)), cx), |d, y| d.top(y)),
+                    .rounded(px(R_MD))
+                    .bg(if t.dark { t.sidebar_accent } else { t.card })
+                    .when(!t.dark, |d| d.border_1().border_color(t.sidebar_border.opacity(0.7)).shadow(kit::soft_shadow(&t)))
+                    .with_spring("nav-active", spring(motion::SNAPPY, px(i as f32 * (item_h + gap)), cx), |d, y| d.top(y)),
             );
         }
         for (p, ic_name, key) in NAV {
@@ -347,17 +404,17 @@ impl Workspace {
             items = items.child(self.nav_item(*p, ic_name, key, on, badge, collapsed, cx));
         }
 
-        let mut team = div().flex().flex_col().gap(px(if collapsed { 6. } else { 2. })).when(collapsed, |d| d.items_center());
+        let mut team = div().flex().flex_col().gap(px(2.));
         for a in self.s.ordered() {
             let id = a.id.clone();
             let lead = self.s.lead_id.as_deref() == Some(&a.id);
-            let status = match a.status {
-                AgentStatus::Idle => "",
-                AgentStatus::Working => "working",
-                AgentStatus::Done => "done",
-                AgentStatus::Failed => "failed",
+            let (status, sc) = match a.status {
+                AgentStatus::Idle => ("idle", t.muted_fg.opacity(0.7)),
+                AgentStatus::Working => ("working", t.info),
+                AgentStatus::Done => ("done", t.success),
+                AgentStatus::Failed => ("failed", t.destructive),
             };
-            let tip = format!("{} · {}", a.cfg.role, if status.is_empty() { "idle" } else { status });
+            let tip = format!("{}  {}", a.cfg.role, status);
             team = team.child(
                 div()
                     .id(SharedString::from(format!("nav-agent-{}", a.id)))
@@ -365,13 +422,13 @@ impl Workspace {
                     .items_center()
                     .gap(px(10.))
                     .h(px(32.))
-                    .when(collapsed, |d| d.w(px(36.)).h(px(36.)).justify_center())
-                    .when(!collapsed, |d| d.px(px(8.)))
-                    .rounded(px(R_SM - 2.))
+                    .px(px(10.))
+                    .rounded(px(R_MD))
                     .cursor_pointer()
                     .hover(|s| s.bg(t.sidebar_accent))
                     .child(kit::avatar(a.index, 20., a.status == AgentStatus::Working, lead, Some(a.status), cx))
-                    .when(!collapsed, |d| d.child(div().flex_1().min_w_0().truncate().text_size(px(13.)).child(a.cfg.role.clone())).child(div().truncate().text_size(px(10.)).text_color(t.muted_fg).child(status)))
+                    .child(self.rail_fade(SharedString::from(format!("agent-l-{}", a.id)), div().flex_1().min_w_0().truncate().text_size(px(13.)).child(a.cfg.role.clone()), cx))
+                    .child(self.rail_fade(SharedString::from(format!("agent-s-{}", a.id)), div().flex_none().font_family(MONO).text_size(px(10.)).text_color(sc).child(status), cx))
                     .when(collapsed, |d| d.tooltip(kit::tip(tip.clone())))
                     .on_click(cx.listener(move |w, _, _, cx| {
                         w.page = Page::Session;
@@ -379,44 +436,90 @@ impl Workspace {
                     })),
             );
         }
+        let has_team = !self.s.order.is_empty();
 
         div()
             .flex()
             .flex_col()
             .flex_none()
             .overflow_hidden()
-            .pb(px(8.))
+            .px(px(12.))
+            .pb(px(10.))
             .with_spring("nav-width", spring(motion::RAIL, px(width), cx), |d, w| d.w(w))
-            .child(items)
-            .child(div().mt(px(20.)).px(px(if collapsed { 0. } else { 10. })).when(!collapsed, |d| d.child(div().mb(px(6.)).px(px(10.)).child(kit::eyebrow("Team", &t)))).child(team))
             .child(
+                // The traffic lights' row: the window drags from here; the collapse button sits right.
                 div()
-                    .mt_auto()
+                    .relative()
                     .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .px(px(10.))
-                    .child(self.nav_item(Page::Settings, "settings", ",", self.page == Page::Settings, 0, collapsed, cx))
-                    .child(
-                        div()
-                            .id("collapse")
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .h(px(32.))
-                            .px(px(10.))
-                            .when(collapsed, |d| d.justify_center().px_0())
-                            .rounded(px(R_SM - 2.))
-                            .text_size(px(13.))
-                            .text_color(t.muted_fg)
-                            .cursor_pointer()
-                            .hover(|s| s.bg(t.sidebar_accent))
-                            .child(icon(if collapsed { "panel-left-open" } else { "panel-left-close" }, 16., t.muted_fg))
-                            .when(!collapsed, |d| d.child("Collapse"))
-                            .tooltip(kit::tip("Toggle sidebar  ⌘B"))
-                            .on_click(cx.listener(|w, _, _, cx| w.toggle_sidebar(cx))),
-                    ),
+                    .flex_none()
+                    .items_center()
+                    .justify_end()
+                    .h(px(44.))
+                    .child(drag_area())
+                    .when(!collapsed, |d| {
+                        d.child(
+                            div()
+                                .id("collapse")
+                                .relative()
+                                .size(px(28.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(R_SM))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(t.sidebar_accent))
+                                .child(icon("panel-left-close", 16., t.muted_fg))
+                                .tooltip(kit::tip("Collapse sidebar  ⌘B"))
+                                .on_click(cx.listener(|w, _, _, cx| w.toggle_sidebar(cx))),
+                        )
+                    }),
             )
+            .child(div().mb(px(8.)).child(self.switcher(cx)))
+            .child(search)
+            .child(items)
+            .when(has_team, |d| {
+                d.child(div().mt(px(16.)).mb(px(8.)).mx(px(10.)).h(px(1.)).bg(t.sidebar_border))
+                    .child(div().h(px(18.)).px(px(12.)).child(self.rail_fade("team-eyebrow", kit::eyebrow("Team", &t), cx)))
+                    .child(team)
+            })
+            .child(div().mt_auto().flex().flex_col().gap(px(8.)).when(!collapsed, |d| d.child(self.budget_card(cx))).child(self.nav_item(Page::Settings, "settings", ",", self.page == Page::Settings, 0, collapsed, cx)))
+    }
+
+    /// The session's spend at the foot of the rail (the reference's "Monthly budget"): tokens and
+    /// cost, a stacked bar of each agent's share, the deepest context.
+    fn budget_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = tokens(cx).clone();
+        let s = &self.s;
+        let total = s.totals.input_tokens + s.totals.output_tokens;
+        let segs: Vec<(f64, Hsla)> = s.ordered().map(|a| (a.usage.input_tokens + a.usage.output_tokens, t.agent(a.index))).collect();
+        let ctx = s.deepest_context().map(|(_, p)| p).unwrap_or(0.0);
+        div()
+            .id("budget")
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .p(px(12.))
+            .rounded(px(R_LG))
+            .bg(if t.dark { t.sidebar_accent } else { t.card })
+            .border_1()
+            .border_color(t.sidebar_border)
+            .cursor_pointer()
+            .hover(|st| st.border_color(t.input))
+            .child(div().flex().items_center().text_size(px(12.)).text_color(t.muted_fg).child("This session").child(div().ml_auto().font_family(MONO).text_size(px(11.)).child(format!("ctx {}%", ctx.round()))))
+            .child(kit::stack_bar("budget-bar", &segs, 5., cx))
+            .child(div().flex().items_baseline().gap(px(4.)).text_size(px(12.)).child(div().font_weight(FontWeight::MEDIUM).child(format!("{} tok", fmt_tokens(total)))).child(div().ml_auto().text_color(t.muted_fg).child(fmt_cost(s.cost, s.cost_known))))
+            .on_click(cx.listener(|w, _, _, cx| w.go(Page::Tokens, cx)))
+    }
+
+    /// A rail label: it stays in the layout and fades with the rail's width, so collapsing never
+    /// moves the icons (the references' navbar).
+    fn rail_label(&self, id: &str, text: &str, cx: &mut Context<Self>) -> impl IntoElement {
+        self.rail_fade(SharedString::from(format!("lbl-{id}")), div().flex_1().min_w_0().whitespace_nowrap().child(text.to_string()), cx)
+    }
+
+    fn rail_fade(&self, id: impl Into<ElementId>, el: Div, cx: &mut Context<Self>) -> AnyElement {
+        let target = if self.sidebar_collapsed { 0.0f32 } else { 1.0 };
+        el.with_spring(id, spring(motion::RAIL, target, cx), |d, v| d.opacity(v.clamp(0.0, 1.0))).into_any_element()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -430,21 +533,22 @@ impl Workspace {
             .items_center()
             .gap(px(10.))
             .h(px(32.))
-            .px(px(10.))
-            .when(collapsed, |d| d.justify_center().px_0())
-            .rounded(px(R_SM - 2.))
+            .px(px(12.))
+            .rounded(px(R_MD))
             .text_size(px(13.))
+            .font_weight(if on { FontWeight::MEDIUM } else { FontWeight::NORMAL })
             .text_color(if on { t.foreground } else { t.muted_fg })
             .cursor_pointer()
             .when(!on, |d| d.hover(|s| s.bg(t.sidebar_accent).text_color(t.foreground)))
-            .when(settings_on, |d| d.bg(t.background).border_1().border_color(t.border))
-            .child(icon(ic_name, 16., if on { t.primary } else { t.muted_fg }))
-            .when(!collapsed, |d| d.child(p.title()))
+            .when(settings_on, |d| d.bg(if t.dark { t.sidebar_accent } else { t.card }).when(!t.dark, |d| d.border_1().border_color(t.sidebar_border.opacity(0.7)).shadow(kit::soft_shadow(&t))))
+            .child(icon(ic_name, 16., if on { t.foreground } else { t.muted_fg }))
+            .child(self.rail_label(p.title(), p.title(), cx))
             .when(badge > 0, |d| {
-                let b = div().flex().items_center().justify_center().h(px(16.)).min_w(px(16.)).px(px(4.)).rounded_full().bg(t.primary).text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(t.primary_fg).child(badge.to_string());
-                if collapsed { d.child(b.absolute().right(px(4.)).top(px(2.)).h(px(14.)).min_w(px(14.)).text_size(px(9.))) } else { d.child(div().ml_auto().child(b)) }
+                let live = if p == Page::Session { t.warning } else { t.success };
+                let b = div().flex().items_center().gap(px(6.)).text_size(px(12.)).text_color(t.muted_fg).child(div().size(px(6.)).rounded_full().bg(live)).child(badge.to_string());
+                if collapsed { d.child(div().absolute().left(px(24.)).top(px(5.)).size(px(7.)).rounded_full().bg(live).border_1().border_color(t.sidebar)) } else { d.child(div().flex_none().child(b)) }
             })
-            .tooltip(kit::tip(format!("{}  ⌘{key}", p.title())))
+            .when(collapsed, |d| d.tooltip(kit::tip(format!("{}  ⌘{key}", p.title()))))
             .on_click(cx.listener(move |w, _, _, cx| w.go(p, cx)))
     }
 
@@ -461,8 +565,8 @@ impl Workspace {
             .flex_none()
             .items_center()
             .gap(px(4.))
-            .h(px(28.))
-            .px(px(10.))
+            .h(px(30.))
+            .px(px(14.))
             .text_size(px(11.))
             .text_color(t.muted_fg)
             .child(div().flex().items_center().gap(px(6.)).px(px(6.)).when(lost, |d| d.text_color(t.destructive)).child(if lost { icon("wifi-off", 12., t.destructive).into_any_element() } else { div().size(px(6.)).rounded_full().bg(t.success).into_any_element() }).child(if lost { "reconnecting…" } else { "connected" }))
@@ -614,7 +718,7 @@ impl Workspace {
 
     fn dialog_frame(&self, id: &'static str, width: f32, cx: &mut Context<Self>) -> Stateful<Div> {
         let t = tokens(cx).clone();
-        div().id(id).w(px(width)).max_w(relative(0.94)).bg(t.background).rounded(px(R_LG + 2.)).border_1().border_color(t.border).shadow_2xl().p(px(24.)).flex().flex_col().gap(px(16.)).on_click(|_, _, cx| cx.stop_propagation())
+        div().id(id).w(px(width)).max_w(relative(0.94)).bg(t.popover).rounded(px(super::theme::R_XL + 2.)).border_1().border_color(t.border).shadow_2xl().p(px(24.)).flex().flex_col().gap(px(16.)).on_click(|_, _, cx| cx.stop_propagation())
     }
 
     fn shortcuts_dialog(&self, cx: &mut Context<Self>) -> impl IntoElement {

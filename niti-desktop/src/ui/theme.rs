@@ -1,6 +1,7 @@
-//! niti's design tokens: the Electron app's (niti-app/src/renderer/src/styles/globals.css), so the
-//! successor wears the same graphite neutrals and violet accent, light and dark. gpui-component
-//! (a shadcn port) takes the same names, so its buttons, menus, dialogs and inputs match.
+//! niti's design tokens (the November 2026 revamp): quiet warm neutrals for the chrome, a tinted rail
+//! with the page set into it as a raised panel, large soft cards, and all the colour spent on data:
+//! a vivid palette for agents, swimlanes, stacked bars and the context grid. Primary actions are
+//! ink (black on light, white on dark); violet stays niti's accent for focus, links and the brand.
 //!
 //! Every colour in the UI comes from here; components never hold raw colours (CLAUDE.md, UI
 //! rule 4). A new colour is a new token, in both appearances. No gradients (the owner).
@@ -14,8 +15,8 @@ pub const MONO: &str = "JetBrains Mono";
 /// shadcn's radius scale on niti's 0.75rem base.
 pub const R_SM: f32 = 8.0;
 pub const R_MD: f32 = 10.0;
-pub const R_LG: f32 = 12.0;
-pub const R_XL: f32 = 16.0;
+pub const R_LG: f32 = 10.0;
+pub const R_XL: f32 = 13.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -56,6 +57,16 @@ pub struct Tokens {
     pub plan: Hsla,
     pub pink: Hsla,
     pub agents: [Hsla; 6],
+    /// The data palette: blue, violet, magenta, orange, green, teal, pink, amber.
+    pub data: [Hsla; 8],
+    /// The page panel set into the rail.
+    pub panel: Hsla,
+    /// Primary actions: ink on light, paper on dark.
+    pub ink: Hsla,
+    pub ink_fg: Hsla,
+    /// The dark tooltip pill, in both appearances.
+    pub tip: Hsla,
+    pub tip_fg: Hsla,
     pub grid: Hsla,
     pub shadow: Hsla,
     pub scrim: Hsla,
@@ -73,32 +84,38 @@ impl Tokens {
     pub fn light() -> Tokens {
         Tokens {
             dark: false,
-            background: c(0xfafafa),
-            foreground: c(0x171717),
+            background: c(0xfafaf9),
+            foreground: c(0x141414),
             card: c(0xffffff),
             popover: c(0xffffff),
-            primary: c(0x5a46d8),
+            primary: c(0x5b47e0),
             primary_fg: c(0xffffff),
-            secondary: c(0xf1f1f1),
-            muted: c(0xf1f1f1),
-            muted_fg: c(0x5f5f5f),
-            accent: c(0xececec),
-            destructive: c(0xb03a3a),
+            secondary: c(0xf2f2ef),
+            muted: c(0xf1f1ee),
+            muted_fg: c(0x6b6b66),
+            accent: c(0xededea),
+            destructive: c(0xd93a3a),
             destructive_fg: c(0xffffff),
-            border: c(0xe3e3e3),
-            input: c(0xd9d9d9),
-            ring: c(0x5a46d8),
-            sidebar: c(0xf3f3f3),
-            sidebar_border: c(0xe3e3e3),
-            sidebar_accent: c(0xe9e9e9),
-            success: c(0x2b7a4b),
-            warning: c(0x8a6212),
-            info: c(0x1f6f82),
-            plan: c(0x8a6212),
-            pink: c(0xa3406e),
-            agents: [c(0x1d5fd8), c(0x8a3fd8), c(0xc2410c), c(0x4f46e5), c(0xbe123c), c(0x0f766e)],
-            grid: ca(0x1717170d),
-            shadow: ca(0x0000001a),
+            border: c(0xe7e7e4),
+            input: c(0xdcdcd7),
+            ring: c(0x5b47e0),
+            sidebar: c(0xf2f2f0),
+            sidebar_border: c(0xe3e3de),
+            sidebar_accent: c(0xe6e6e1),
+            success: c(0x16a34a),
+            warning: c(0xd97706),
+            info: c(0x2f6fe4),
+            plan: c(0xd97706),
+            pink: c(0xdb2777),
+            agents: [c(0x2f6fe4), c(0x8b5cf6), c(0xea6c0a), c(0x4f46e5), c(0xe11d48), c(0x0d9488)],
+            data: [c(0x3b7bf6), c(0x8b5cf6), c(0xc026d3), c(0xf08c0b), c(0x10b981), c(0x14b8a6), c(0xec4899), c(0xeab308)],
+            panel: c(0xfcfcfb),
+            ink: c(0x141414),
+            ink_fg: c(0xffffff),
+            tip: c(0x141414),
+            tip_fg: c(0xfafafa),
+            grid: ca(0x1414140c),
+            shadow: ca(0x0000000f),
             scrim: ca(0x00000052),
         }
     }
@@ -107,30 +124,36 @@ impl Tokens {
     pub fn dark() -> Tokens {
         Tokens {
             dark: true,
-            background: c(0x111111),
-            foreground: c(0xededed),
-            card: c(0x161616),
-            popover: c(0x1a1a1a),
-            primary: c(0x9d8cff),
+            background: c(0x161616),
+            foreground: c(0xf2f2f0),
+            card: c(0x1b1b1b),
+            popover: c(0x1c1c1c),
+            primary: c(0xa594ff),
             primary_fg: c(0x0d0b1f),
-            secondary: c(0x1c1c1c),
-            muted: c(0x1c1c1c),
-            muted_fg: c(0x8f8f8f),
-            accent: c(0x212121),
-            destructive: c(0xe5787a),
+            secondary: c(0x202020),
+            muted: c(0x222222),
+            muted_fg: c(0x8c8c8c),
+            accent: c(0x262626),
+            destructive: c(0xf87171),
             destructive_fg: c(0x111111),
-            border: c(0x262626),
-            input: c(0x2e2e2e),
-            ring: c(0x9d8cff),
-            sidebar: c(0x0a0a0a),
-            sidebar_border: c(0x1f1f1f),
-            sidebar_accent: c(0x171717),
-            success: c(0x7ec699),
-            warning: c(0xe2bd7b),
-            info: c(0x6fbfd4),
-            plan: c(0xe2bd7b),
-            pink: c(0xdc9cba),
-            agents: [c(0x5b9dff), c(0xc084fc), c(0xfb923c), c(0x8b8cff), c(0xfb7185), c(0x2dd4bf)],
+            border: c(0x2a2a2a),
+            input: c(0x323232),
+            ring: c(0xa594ff),
+            sidebar: c(0x111111),
+            sidebar_border: c(0x222222),
+            sidebar_accent: c(0x1d1d1d),
+            success: c(0x4ade80),
+            warning: c(0xfbbf24),
+            info: c(0x60a5fa),
+            plan: c(0xfbbf24),
+            pink: c(0xf472b6),
+            agents: [c(0x6ea8fe), c(0xc084fc), c(0xfb923c), c(0x8b8cff), c(0xfb7185), c(0x2dd4bf)],
+            data: [c(0x6ea8fe), c(0xa78bfa), c(0xd946ef), c(0xf59e0b), c(0x10b981), c(0x2dd4bf), c(0xf472b6), c(0xfacc15)],
+            panel: c(0x161616),
+            ink: c(0xf5f5f3),
+            ink_fg: c(0x111111),
+            tip: c(0x2c2c2c),
+            tip_fg: c(0xf5f5f3),
             grid: ca(0xededed09),
             shadow: ca(0x00000066),
             scrim: ca(0x0000008c),
@@ -149,6 +172,10 @@ impl Tokens {
             Tone::Plan => self.plan,
             Tone::Pink => self.pink,
         }
+    }
+
+    pub fn data(&self, index: usize) -> Hsla {
+        self.data[index % self.data.len()]
     }
 
     pub fn agent(&self, index: usize) -> Hsla {
@@ -194,9 +221,9 @@ pub fn apply(dark: bool, window: Option<&mut Window>, cx: &mut App) {
         let th = Theme::global_mut(cx);
         th.font_family = SharedString::from(FONT);
         th.mono_font_family = SharedString::from(MONO);
-        th.font_size = px(14.);
+        th.font_size = px(13.);
         th.mono_font_size = px(12.5);
-        th.radius = px(R_MD);
+        th.radius = px(R_SM);
         th.radius_lg = px(R_LG);
         th.shadow = true;
         let k = &mut th.colors;
@@ -208,10 +235,11 @@ pub fn apply(dark: bool, window: Option<&mut Window>, cx: &mut App) {
         k.muted_foreground = t.muted_fg;
         k.accent = t.accent;
         k.accent_foreground = t.foreground;
-        k.primary = t.primary;
-        k.primary_foreground = t.primary_fg;
-        k.primary_hover = t.primary.opacity(0.9);
-        k.primary_active = t.primary.opacity(0.8);
+        // gpui-component's primary is the ink button (Approve, Send, Run); violet stays ours.
+        k.primary = t.ink;
+        k.primary_foreground = t.ink_fg;
+        k.primary_hover = t.ink.opacity(0.86);
+        k.primary_active = t.ink.opacity(0.76);
         k.secondary = t.secondary;
         k.secondary_foreground = t.foreground;
         k.secondary_hover = t.accent;

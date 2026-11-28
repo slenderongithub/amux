@@ -186,34 +186,33 @@ pub fn render(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace
         .border_color(t.border)
         .px(px(24.))
         .pb(px(16.))
-        .pt(px(24.))
-        .child(
-            div()
-                .flex()
-                .items_start()
-                .gap(px(16.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().mb(px(4.)).flex().items_center().gap(px(8.)).text_size(px(11.)).font_weight(FontWeight::MEDIUM).text_color(t.muted_fg).child(icon("target", 14., t.muted_fg)).child("GOAL").when(w.s.active, |d| d.child(div().flex().items_center().gap(px(4.)).text_color(t.info).child(kit::spinner("goal-spin", t.info, cx)).child("running"))))
-                        .child(div().line_clamp(2).text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).line_height(relative(1.35)).child(if w.s.goal.is_empty() { "Current plan".to_string() } else { w.s.goal.clone() }))
-                        .when(!w.s.status.is_empty() && !w.s.active, |d| d.child(div().mt(px(4.)).text_size(px(12.)).text_color(t.muted_fg).child(w.s.status.clone()))),
-                )
-                .child(toggle),
-        )
-        .child(
-            div()
-                .mt(px(16.))
-                .flex()
-                .items_center()
-                .gap(px(16.))
-                .child(div().flex_1().child(kit::bar("tasks-progress", pct, 6., t.primary, cx)))
-                .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(format!("{}/{}", c.done, c.total)))
-                .child(div().flex().items_center().gap(px(12.)).text_size(px(12.)).text_color(t.muted_fg).when(c.running > 0, |d| d.child(div().text_color(t.info).child(format!("{} running", c.running)))).when(c.pending > 0, |d| d.child(format!("{} waiting", c.pending))).when(c.failed > 0, |d| d.child(div().text_color(t.destructive).child(format!("{} failed", c.failed))))),
-        );
+        .pt(px(20.))
+        .child({
+            let status: AnyElement = if w.s.active { kit::dot_chip("Running", t.info, &t).into_any_element() } else if c.failed > 0 { kit::dot_chip(format!("{} failed", c.failed), t.destructive, &t).into_any_element() } else if c.done == c.total { kit::status_pill("Completed", "check", super::theme::Tone::Success, &t).into_any_element() } else { kit::dot_chip("Paused", t.warning, &t).into_any_element() };
+            let mut meta: Vec<(String, SharedString)> = vec![("list-checks".into(), format!("{}/{} done", c.done, c.total).into())];
+            if c.running > 0 {
+                meta.push(("play".into(), format!("{} running", c.running).into()));
+            }
+            if c.pending > 0 {
+                meta.push(("clock".into(), format!("{} waiting", c.pending).into()));
+            }
+            meta.push(("users".into(), format!("{} agents", agents.len()).into()));
+            kit::page_header_with(if w.s.goal.is_empty() { "Current plan".to_string() } else { w.s.goal.clone() }, Some(status), meta, Some(toggle.into_any_element()), &t)
+        })
+        .child({
+            // Progress as the reference's stacked bar: done, running, waiting, failed, each its colour.
+            let segs = [(c.done as f64, t.success), (c.running as f64, t.info), (c.pending as f64, t.muted_fg.opacity(0.35)), (c.failed as f64, t.destructive)];
+            let _ = pct;
+            div().mt(px(14.)).flex().flex_col().gap(px(8.)).child(kit::stack_bar("tasks-progress", &segs, 6., cx)).child(
+                div()
+                    .flex()
+                    .gap(px(16.))
+                    .child(kit::legend(t.success, "Done", Some(c.done.to_string().into()), &t))
+                    .child(kit::legend(t.info, "Running", Some(c.running.to_string().into()), &t))
+                    .child(kit::legend(t.muted_fg.opacity(0.35), "Waiting", Some(c.pending.to_string().into()), &t))
+                    .child(kit::legend(t.destructive, "Failed", Some(c.failed.to_string().into()), &t)),
+            )
+        });
 
     let body: AnyElement = if !graph {
         let mut board = div().flex().gap(px(16.)).size_full().p(px(24.));

@@ -132,7 +132,7 @@ fn session(w: &mut Workspace, inner: Div, cx: &mut Context<Workspace>) -> Div {
         ctx = ctx.child(
             div()
                 .child(div().mb(px(6.)).flex().min_w_0().items_center().gap(px(8.)).text_size(px(12.5)).child(kit::avatar(a.index, 20., false, false, None, cx)).child(div().truncate().font_weight(FontWeight::MEDIUM).child(a.cfg.role.clone())).child(div().ml_auto().flex_none().font_family(MONO).text_size(px(11.)).text_color(t.muted_fg).child(format!("{} / {}", fmt_tokens(a.usage.last_input), fmt_tokens(a.ctx_limit)))).child(div().w(px(40.)).flex_none().text_right().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(if pct >= 60. { c } else { t.muted_fg }).child(format!("{}%", pct.round()))))
-                .child(div().relative().child(kit::bar(SharedString::from(format!("ctxw-{}", a.id)), pct, 8., c, cx)).child(div().absolute().top_0().bottom_0().left(relative(0.8)).w(px(1.)).bg(t.background.opacity(0.8))))
+                .child(ctx_dots(pct, c, &t))
                 .child(div().mt(px(4.)).flex().gap(px(12.)).text_size(px(11.)).text_color(t.muted_fg).child(format!("{} calls", fmt_int(a.usage.calls))).when(a.usage.cache_read_tokens > 0., |d| d.child(format!("{} cached", fmt_tokens(a.usage.cache_read_tokens)))).when(a.usage.reasoning_tokens > 0., |d| d.child(format!("{} thinking", fmt_tokens(a.usage.reasoning_tokens))))),
         );
     }
@@ -142,7 +142,7 @@ fn session(w: &mut Workspace, inner: Div, cx: &mut Context<Workspace>) -> Div {
             .flex()
             .gap(px(16.))
             .child(kit::section("By agent", None, Some("users"), None, by_agent, false, &t).flex_1().h(px(340.)))
-            .child(kit::section("Context windows", None, Some("gauge"), None, div().id("ctx-scroll").size_full().overflow_y_scroll().child(ctx), false, &t).flex_1().h(px(340.))),
+            .child(kit::section("Context windows", Some("Each dot is 2% of a window · compaction starts past the line".into()), Some("gauge"), None, div().id("ctx-scroll").size_full().overflow_y_scroll().child(ctx), false, &t).flex_1().h(px(340.))),
     );
 
     if !s.rate_limits.is_empty() {
@@ -381,4 +381,16 @@ fn mix(a: Hsla, b: Hsla, f: f32) -> Hsla {
 #[allow(dead_code)]
 fn unused(t: &Tokens) -> Hsla {
     tint(t.primary, 10.)
+}
+
+/// One context window as the reference's dot grid: 50 dots, 2% each; used ones in the agent's
+/// colour, and the ones past 80% (where compaction starts) tinted warm while still free.
+fn ctx_dots(pct: f32, color: Hsla, t: &super::theme::Tokens) -> Div {
+    let used = ((pct / 2.0).round() as usize).min(50);
+    let mut row = div().flex().flex_wrap().gap(px(3.));
+    for i in 0..50 {
+        let c = if i < used { color } else if i >= 40 { t.warning.opacity(0.16) } else { t.foreground.opacity(if t.dark { 0.07 } else { 0.06 }) };
+        row = row.child(div().size(px(8.)).rounded(px(2.)).bg(c));
+    }
+    row
 }

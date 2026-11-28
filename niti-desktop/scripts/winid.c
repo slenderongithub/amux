@@ -1,9 +1,9 @@
-// winid <pid...>: prints the CGWindowID of the largest on-screen layer-0 window owned by any given pid.
+// winid <pid...>: prints the CGWindowID of the largest layer-0 window (on screen or covered) owned by any given pid.
 #include <CoreGraphics/CoreGraphics.h>
 #include <stdio.h>
 #include <stdlib.h>
 int main(int argc, char **argv) {
-  CFArrayRef list = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID);
+  CFArrayRef list = CGWindowListCopyWindowInfo(kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements, kCGNullWindowID);
   if (!list) return 1;
   long best = -1; double area = 0;
   for (CFIndex i = 0; i < CFArrayGetCount(list); i++) {

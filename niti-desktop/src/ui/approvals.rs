@@ -191,7 +191,6 @@ pub fn render(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace
         window.focus(&w.appr.focus, cx);
     }
     let agent = w.s.agent(&h.agent_id).cloned();
-    let lead = w.s.lead_id.as_deref() == Some(&h.agent_id);
     let (verb, target) = describe(&h);
     let is_shell = matches!(h.tool.as_str(), "shell" | "bash");
     let is_web = matches!(h.tool.as_str(), "web_fetch" | "web_search" | "lookup");
@@ -205,8 +204,11 @@ pub fn render(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace
 
     let countdown = h.expires_at.map(|e| {
         let s = ((e - now_ms()) / 1000).max(0);
-        format!("niti will automatically deny this request in {}:{:02}, to avoid blocking progress on an unattended session", s / 60, s % 60)
+        format!("{}:{:02}", s / 60, s % 60)
     });
+    let (added, removed) = h.input.get("diff").and_then(|d| d.as_str()).map(|d| {
+        d.lines().fold((0, 0), |(a, r), l| if l.starts_with("+++") || l.starts_with("---") { (a, r) } else if l.starts_with('+') { (a + 1, r) } else if l.starts_with('-') { (a, r + 1) } else { (a, r) })
+    }).unwrap_or((0, 0));
 
     let body: AnyElement = if mode == Mode::Edit {
         div()
@@ -217,13 +219,14 @@ pub fn render(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace
     } else if is_shell {
         let cwd = s(h.input.get("cwd"));
         div()
-            .p(px(20.))
+            .px(px(16.))
+            .pt(px(14.))
             .child(
                 div()
-                    .rounded(px(R_XL - 4.))
+                    .rounded(px(R_LG))
                     .border_1()
                     .border_color(t.border)
-                    .bg(t.muted.opacity(0.4))
+                    .bg(t.muted.opacity(0.5))
                     .overflow_hidden()
                     .child(div().flex().items_center().gap(px(8.)).border_b_1().border_color(t.border).px(px(12.)).py(px(6.)).text_size(px(11.)).text_color(t.muted_fg).child(icon("terminal", 14., t.muted_fg)).child("command").when(!cwd.is_empty(), |d| d.child(div().ml_auto().font_family(MONO).child(format!("in {cwd}")))))
                     .child(div().p(px(16.)).font_family(MONO).text_size(px(13.)).line_height(relative(1.6)).text_color(t.warning).child(target.clone())),
@@ -244,13 +247,14 @@ pub fn render(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace
             _ => "look up on",
         };
         div()
-            .p(px(20.))
+            .px(px(16.))
+            .pt(px(14.))
             .child(
                 div()
-                    .rounded(px(R_XL - 4.))
+                    .rounded(px(R_LG))
                     .border_1()
                     .border_color(t.border)
-                    .bg(t.muted.opacity(0.4))
+                    .bg(t.muted.opacity(0.5))
                     .overflow_hidden()
                     .child(div().flex().items_center().gap(px(8.)).border_b_1().border_color(t.border).px(px(12.)).py(px(6.)).text_size(px(11.)).text_color(t.muted_fg).child(icon("globe", 14., t.muted_fg)).child(lead_in).child(div().font_family(MONO).text_color(t.foreground).child(host)))
                     .child(div().p(px(16.)).font_family(MONO).text_size(px(13.)).text_color(t.info).child(what)),
@@ -267,9 +271,34 @@ pub fn render(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace
         } else {
             let k = format!("appr-{key}");
             w.sess.open.insert(k.clone());
-            div().py(px(8.)).child(super::session::diff_rows(w, &k, &hunks, 400, 0, cx)).into_any_element()
+            div().px(px(16.)).pt(px(14.)).child(div().rounded(px(R_LG)).border_1().border_color(t.border).bg(t.muted.opacity(0.5)).overflow_hidden().child(super::session::diff_rows(w, &k, &hunks, 400, 0, cx))).into_any_element()
         }
     };
+
+    let metric = |label: &str, value: AnyElement, first: bool| div().flex().flex_col().gap(px(3.)).flex_1().min_w_0().when(!first, |d| d.pl(px(14.)).border_l_1().border_color(t.border)).child(div().text_size(px(11.5)).text_color(t.muted_fg).child(label.to_string())).child(div().min_w_0().truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(value));
+    let change: AnyElement = if is_shell {
+        div().child("Project folder").into_any_element()
+    } else if is_web {
+        div().child("Outside the Mac").into_any_element()
+    } else {
+        div().flex().gap(px(6.)).font_family(MONO).child(div().text_color(t.success).child(format!("+{added}"))).child(div().text_color(t.destructive).child(format!("−{removed}"))).into_any_element()
+    };
+    let strip = (mode == Mode::View).then(|| {
+        div()
+            .mx(px(16.))
+            .mt(px(12.))
+            .flex()
+            .px(px(14.))
+            .py(px(10.))
+            .rounded(px(R_LG))
+            .border_1()
+            .border_color(t.border)
+            .bg(t.muted.opacity(0.35))
+            .child(metric("Agent", div().flex().items_center().gap(px(6.)).when_some(agent.as_ref().map(|a| a.index), |d, i| d.child(img(SharedString::from(format!("avatars/niti{}.png", i % 6 + 1))).size(px(14.)))).child(role.clone()).into_any_element(), true))
+            .child(metric("Tool", div().font_family(MONO).text_size(px(12.)).child(h.tool.clone()).into_any_element(), false))
+            .child(metric(if is_shell { "Runs in" } else if is_web { "Reaches" } else { "Change" }, change, false))
+            .child(metric("Auto-deny in", div().text_color(t.warning).child(countdown.clone().unwrap_or_else(|| "never".into())).into_any_element(), false))
+    });
 
     let tell_box = (mode == Mode::Tell).then(|| {
         div()
@@ -298,7 +327,7 @@ pub fn render(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace
                     .child(div().truncate().font_family(MONO).text_color(t.muted_fg).child(tg)),
             );
         }
-        div().border_t_1().border_color(t.border).px(px(20.)).py(px(12.)).child(div().mb(px(6.)).text_size(px(11.)).font_weight(FontWeight::MEDIUM).text_color(t.muted_fg).child("Also waiting")).child(col)
+        div().mx(px(16.)).mt(px(12.)).child(div().mb(px(6.)).text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(t.muted_fg).child("Also waiting")).child(col)
     });
 
     let footer = match mode {
@@ -332,7 +361,7 @@ pub fn render(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace
                 div()
                     .flex()
                     .gap(px(8.))
-                    .child(Button::new("ap-deny").outline().icon(ic("x")).label("Deny").child(kit::kbd("N", &t)).disabled(busy).on_click(cx.listener(|w, _, _, cx| act(w, false, None, None, cx))))
+                    .child(Button::new("ap-deny").ghost().icon(ic("x")).label("Deny").child(kit::kbd("N", &t)).disabled(busy).on_click(cx.listener(|w, _, _, cx| act(w, false, None, None, cx))))
                     .child(Button::new("ap-tell").ghost().icon(ic("message-warning")).label("Deny & tell").child(kit::kbd("T", &t)).disabled(busy).on_click(cx.listener(|w, _, window, cx| start_tell(w, window, cx))))
                     .when(field.is_some(), |d| d.child(Button::new("ap-edit").ghost().icon(ic("pencil")).label("Edit").child(kit::kbd("E", &t)).disabled(busy).on_click(cx.listener(|w, _, window, cx| start_edit(w, window, cx))))),
             )
@@ -342,7 +371,7 @@ pub fn render(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace
                     .gap(px(8.))
                     .when(bulk > 1, |d| d.child(Button::new("ap-all").ghost().icon(ic("check-check")).label(format!("Allow all {bulk}")).disabled(busy).on_click(cx.listener(|w, _, _, cx| w.approve_all(cx)))))
                     .child(Button::new("ap-always").outline().label(format!("Always for {role}")).child(kit::kbd("A", &t)).disabled(busy).on_click(cx.listener(|w, _, _, cx| act(w, true, Some("agent"), None, cx))))
-                    .child(Button::new("ap-allow").primary().icon(ic("check")).label("Allow").child(kit::kbd("Y", &t).bg(t.primary_fg.opacity(0.15)).text_color(t.primary_fg)).disabled(busy).on_click(cx.listener(|w, _, _, cx| act(w, true, None, None, cx)))),
+                    .child(Button::new("ap-allow").primary().icon(ic("check")).label("Allow").child(kit::kbd("Y", &t).bg(t.ink_fg.opacity(0.08)).border_color(t.ink_fg.opacity(0.15)).text_color(t.ink_fg.opacity(0.7))).disabled(busy).on_click(cx.listener(|w, _, _, cx| act(w, true, None, None, cx)))),
             ),
     };
 
@@ -390,47 +419,57 @@ pub fn render(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace
                         }
                     }))
                     .relative()
-                    .w(px(920.))
+                    .w(px(760.))
                     .max_w(relative(0.94))
                     .max_h(relative(0.86))
                     .flex()
                     .flex_col()
                     .overflow_hidden()
-                    .rounded(px(R_LG + 2.))
+                    .rounded(px(R_XL + 1.))
                     .border_1()
                     .border_color(t.border)
-                    .bg(t.background)
+                    .bg(t.popover)
                     .shadow_2xl()
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .child(
+                        // The reference's dialog head: an icon tile, the action and a status chip,
+                        // who is asking under it, Later on the right.
                         div()
                             .flex()
-                            .items_center()
+                            .items_start()
                             .gap(px(12.))
                             .border_b_1()
                             .border_color(t.border)
-                            .px(px(20.))
+                            .px(px(16.))
                             .py(px(14.))
-                            .when_some(agent.as_ref(), |d, a| d.child(kit::avatar(a.index, 36., false, lead, None, cx)))
+                            .child(div().flex_none().size(px(34.)).rounded(px(9.)).border_1().border_color(t.border).bg(t.muted.opacity(0.6)).flex().items_center().justify_center().child(icon(if is_shell { "terminal" } else if is_web { "globe" } else { "file-pen" }, 16., t.foreground)))
                             .child(
                                 div()
                                     .flex()
                                     .flex_col()
                                     .flex_1()
                                     .min_w_0()
-                                    .child(div().flex().items_center().gap(px(8.)).text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(div().text_color(color).child(role.clone())).child(div().font_weight(FontWeight::NORMAL).text_color(t.muted_fg).child(format!("wants to {verb}"))).when(!is_shell, |d| d.child(div().truncate().font_family(MONO).text_size(px(13.)).child(target.clone()))))
-                                    .child(div().mt(px(2.)).flex().items_center().gap(px(8.)).text_size(px(12.)).text_color(t.muted_fg).child(kit::badge("", kit::BadgeKind::Outline, &t).font_family(MONO).text_size(px(10.5)).child(icon(if is_shell { "terminal" } else { "file-code" }, 12., t.muted_fg)).child(h.tool.clone())).when(n > 1, |d| d.child(format!("1 of {n} waiting"))))
-                                    .when_some(countdown, |d, c| d.child(div().mt(px(4.)).text_size(px(11.5)).text_color(t.muted_fg).child(c))),
+                                    .gap(px(3.))
+                                    .child(div().flex().items_center().gap(px(8.)).min_w_0().text_size(px(15.)).font_weight(FontWeight::MEDIUM).child(div().flex_none().child(capitalize(&verb))).when(!is_shell, |d| d.child(div().min_w_0().truncate().font_family(MONO).text_size(px(13.5)).child(target.clone()))).child(kit::dot_chip("Needs you", t.warning, &t)))
+                                    .child(div().flex().items_center().gap(px(6.)).text_size(px(12.5)).text_color(t.muted_fg).child(div().text_color(color).child(role.clone())).child(format!("is asking · {}", h.tool)).when(n > 1, |d| d.child(format!("· 1 of {n} waiting")))),
                             )
                             .child(Button::new("ap-later").ghost().small().icon(ic("clock")).label("Later").on_click(cx.listener(move |w, _, _, cx| {
                                 w.appr.hidden_for = Some(key.clone());
                                 cx.notify();
                             }))),
                     )
-                    .child(div().id("ap-body").flex_1().min_h_0().overflow_y_scroll().child(body).children(tell_box).children(also))
-                    .child(div().border_t_1().border_color(t.border).bg(t.muted.opacity(0.2)).px(px(20.)).py(px(12.)).child(footer))
+                    .child(div().id("ap-body").flex_1().min_h_0().overflow_y_scroll().pb(px(14.)).child(body).children(strip).children(tell_box).children(also))
+                    .child(div().border_t_1().border_color(t.border).px(px(16.)).py(px(12.)).child(footer))
                     .with_animation(SharedString::from(format!("ap-in-{}", w.appr.key)), Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()), |d, p| d.opacity(p).mt(px((1.0 - p) * 12.))),
             )
             .into_any_element(),
     )
+}
+
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
 }

@@ -15,7 +15,7 @@ use gpui_component::Sizable as _;
 use std::collections::{HashMap, HashSet};
 
 use super::kit::{self, ic, icon};
-use super::theme::{MONO, R_LG, R_SM, Tokens, tint, tokens};
+use super::theme::{MONO, R_LG, R_SM, R_XL, Tokens, Tone, tint, tokens};
 use super::workspace::{Mode, Target, Workspace};
 use crate::core::types::*;
 use crate::state::diff::{Row, RowKind, to_rows};
@@ -90,6 +90,7 @@ pub fn render(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
         .flex()
         .flex_col()
         .min_h_0()
+        .children(run_header(ws, cx))
         .child(div().flex_1().min_h_0().child(transcript_area(ws, window, cx)))
         .children(summary_card(ws, cx))
         .children(comm_feed(ws, cx))
@@ -100,13 +101,50 @@ pub fn render(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
 
     let mut group = h_resizable(SharedString::from(format!("session-{show_rail}-{show_context}")));
     if show_rail {
-        group = group.child(resizable_panel().size(px(248.)).size_range(px(232.)..px(420.)).child(div().size_full().bg(t.sidebar.opacity(0.4)).child(agents_rail(ws, cx))));
+        group = group.child(resizable_panel().size(px(248.)).size_range(px(232.)..px(420.)).child(div().size_full().border_r_1().border_color(t.border).child(agents_rail(ws, cx))));
     }
     group = group.child(resizable_panel().child(main));
     if show_context {
         group = group.child(resizable_panel().size(px(280.)).size_range(px(240.)..px(560.)).child(context_pane(ws, cx)));
     }
     div().size_full().child(group).into_any_element()
+}
+
+/// The run's title row (the main reference's run page): the goal, a status chip, a meta row —
+/// agents, tasks, tokens, cost, elapsed — and Stop while it runs.
+fn run_header(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<AnyElement> {
+    let t = tokens(cx).clone();
+    if ws.s.goal.is_empty() || ws.focus_mode {
+        return None;
+    }
+    let active = ws.s.active;
+    let sum = ws.s.summary.clone();
+    let status: AnyElement = if active {
+        kit::dot_chip("Running", t.info, &t).into_any_element()
+    } else {
+        match &sum {
+            Some(s) if s.cancelled => kit::dot_chip("Cancelled", t.muted_fg, &t).into_any_element(),
+            Some(s) if s.ok => kit::status_pill("Completed", "check", Tone::Success, &t).into_any_element(),
+            Some(_) => kit::dot_chip("Finished with failures", t.warning, &t).into_any_element(),
+            None => kit::dot_chip("Idle", t.muted_fg, &t).into_any_element(),
+        }
+    };
+    let c = ws.s.task_counts();
+    let total = ws.s.totals.input_tokens + ws.s.totals.output_tokens;
+    let elapsed = if active && ws.s.run_started_at > 0 { Some(fmt_dur((now_ms() - ws.s.run_started_at).max(0))) } else { sum.as_ref().map(|s| fmt_dur(s.duration_ms)) };
+    let mut meta: Vec<(String, SharedString)> = vec![("users".into(), format!("{} agents", ws.s.order.len()).into())];
+    if c.total > 0 {
+        meta.push(("list-checks".into(), format!("{}/{} tasks", c.done, c.total).into()));
+    }
+    meta.push(("coins".into(), format!("{} tokens", fmt_tokens(total)).into()));
+    if ws.s.cost_known {
+        meta.push(("wallet".into(), fmt_cost(ws.s.cost, true).into()));
+    }
+    if let Some(e) = elapsed {
+        meta.push(("clock".into(), e.into()));
+    }
+    let actions = active.then(|| Button::new("run-stop").outline().small().icon(ic("square")).label("Stop").tooltip("Stop the run (esc)").on_click(cx.listener(|w, _, _, cx| w.cancel(cx))).into_any_element());
+    Some(div().flex_none().px(px(24.)).pt(px(18.)).pb(px(14.)).border_b_1().border_color(t.border).child(kit::page_header_with(ws.s.goal.clone(), Some(status), meta, actions, &t).pb_0()).into_any_element())
 }
 
 // --- the agents rail -------------------------------------------------------------------------
@@ -134,19 +172,18 @@ fn agents_rail(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl IntoElem
     if !ws.s.tasks.is_empty() {
         let mut list = div().flex().flex_col().gap(px(2.));
         for task in ws.s.tasks.iter().take(12) {
-            let (glyph, color) = task_glyph(task.status, &t);
             let who = ws.s.agent(task.assigned_to.as_deref().or(task.role.as_deref()).unwrap_or(""));
             list = list.child(
                 div()
                     .flex()
                     .items_start()
-                    .gap(px(8.))
-                    .rounded(px(R_SM - 2.))
+                    .gap(px(9.))
+                    .rounded(px(R_SM))
                     .px(px(4.))
-                    .py(px(4.))
-                    .text_size(px(12.))
+                    .py(px(5.))
+                    .text_size(px(12.5))
                     .line_height(px(18.))
-                    .child(div().w(px(12.)).flex_none().text_center().font_family(MONO).text_size(px(11.)).text_color(color).child(glyph))
+                    .child(div().mt(px(2.)).flex_none().child(task_icon(task.status, &t)))
                     .child(div().flex_1().min_w_0().when(task.status == TaskStatus::Done, |d| d.text_color(t.muted_fg)).child(task.description.clone()))
                     .when_some(who, |d, a| d.child(div().mt(px(1.)).flex_none().child(img(SharedString::from(format!("avatars/niti{}.png", a.index % 6 + 1))).size(px(14.))))),
             );
@@ -178,6 +215,16 @@ pub fn task_glyph(s: TaskStatus, t: &Tokens) -> (&'static str, Hsla) {
     }
 }
 
+/// A task's state as the reference's step circle: a check, a half, a dashed ring, a cross.
+pub fn task_icon(s: TaskStatus, t: &Tokens) -> AnyElement {
+    match s {
+        TaskStatus::Done => icon("check-circle", 15., t.success).into_any_element(),
+        TaskStatus::Failed => icon("x-circle", 15., t.destructive).into_any_element(),
+        TaskStatus::InProgress => div().size(px(14.)).rounded_full().border_2().border_color(t.info).child(div().absolute().size(px(6.)).m(px(2.)).rounded_full().bg(t.info)).relative().into_any_element(),
+        TaskStatus::Pending => div().size(px(14.)).rounded_full().border_1().border_dashed().border_color(t.muted_fg.opacity(0.6)).into_any_element(),
+    }
+}
+
 fn agent_row(a: &AgentView, lead: bool, selected: bool, cx: &mut Context<Workspace>) -> impl IntoElement {
     let t = tokens(cx).clone();
     let color = t.agent(a.index);
@@ -195,10 +242,10 @@ fn agent_row(a: &AgentView, lead: bool, selected: bool, cx: &mut Context<Workspa
         .gap(px(8.))
         .w_full()
         .p(px(10.))
-        .rounded(px(R_LG - 2.))
+        .rounded(px(R_LG))
         .border_1()
         .border_color(if selected { t.border } else { transparent_black() })
-        .when(selected, |d| d.bg(t.card).shadow_sm())
+        .when(selected, |d| d.bg(t.card).shadow(kit::soft_shadow(&t)))
         .when(!selected, |d| d.hover(|s| s.bg(t.muted.opacity(0.6))))
         .cursor_pointer()
         .when(selected, |d| d.child(div().absolute().left_0().top(px(12.)).bottom(px(12.)).w(px(3.)).rounded_full().bg(color)))
@@ -422,11 +469,11 @@ fn agent_panel(ws: &mut Workspace, id: &str, compact: bool, can_toggle: bool, fo
     }
     let (aid, aid2) = (id.to_string(), id.to_string());
     let sub = if a.status == AgentStatus::Working && !a.activity.is_empty() { a.activity.clone() } else { format!("{}/{}", a.cfg.provider, a.cfg.model) };
-    let status_word = match a.status {
-        AgentStatus::Idle => "idle",
-        AgentStatus::Working => "working",
-        AgentStatus::Done => "done",
-        AgentStatus::Failed => "failed",
+    let (status_word, status_color) = match a.status {
+        AgentStatus::Idle => ("Idle", t.muted_fg),
+        AgentStatus::Working => ("Working", t.info),
+        AgentStatus::Done => ("Done", t.success),
+        AgentStatus::Failed => ("Failed", t.destructive),
     };
     div()
         .relative()
@@ -435,7 +482,7 @@ fn agent_panel(ws: &mut Workspace, id: &str, compact: bool, can_toggle: bool, fo
         .flex_col()
         .min_h_0()
         .overflow_hidden()
-        .when(compact, |d| d.rounded(px(R_LG + 2.)).border_1().border_color(t.border).bg(t.card))
+        .when(compact, |d| d.rounded(px(R_XL)).border_1().border_color(t.border).bg(t.card).shadow(kit::soft_shadow(&t)))
         .child(
             div()
                 .flex()
@@ -446,7 +493,6 @@ fn agent_panel(ws: &mut Workspace, id: &str, compact: bool, can_toggle: bool, fo
                 .px(px(16.))
                 .border_b_1()
                 .border_color(t.border)
-                .when(!compact, |d| d.bg(t.background))
                 .child(kit::avatar(a.index, if compact { 28. } else { 36. }, a.status == AgentStatus::Working, lead, Some(a.status), cx))
                 .child(
                     div()
@@ -454,22 +500,27 @@ fn agent_panel(ws: &mut Workspace, id: &str, compact: bool, can_toggle: bool, fo
                         .flex_col()
                         .flex_1()
                         .min_w_0()
-                        .child(div().flex().items_center().gap(px(8.)).child(div().truncate().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).line_height(px(20.)).text_color(color).child(a.cfg.role.clone())).child(div().flex_none().text_size(px(11.)).text_color(t.muted_fg).child(status_word)))
-                        .child(div().truncate().font_family(MONO).text_size(px(11.)).line_height(px(16.)).text_color(t.muted_fg).child(sub)),
+                        .child(div().min_w_0().truncate().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).line_height(px(20.)).child(a.cfg.role.clone()))
+                        .child(if compact {
+                            div().flex().items_center().gap(px(6.)).min_w_0().text_size(px(11.5)).line_height(px(16.)).text_color(t.muted_fg).child(div().flex_none().size(px(6.)).rounded_full().bg(status_color)).child(div().flex_none().text_color(status_color).child(status_word)).child(div().flex_none().child(format!("· {} tok", fmt_tokens(tokens_n)))).child(div().min_w_0().truncate().font_family(MONO).text_size(px(11.)).child(format!("· {sub}")))
+                        } else {
+                            div().truncate().font_family(MONO).text_size(px(11.)).line_height(px(16.)).text_color(t.muted_fg).child(sub)
+                        }),
                 )
-                .child(
+                .when(!compact, |d| d.child(kit::dot_chip(status_word, status_color, &t).h(px(20.)).text_size(px(11.))))
+                .when(!compact, |d| d.child(
                     div()
                         .id(SharedString::from(format!("ctx-{id}")))
-                        .w(px(80.))
+                        .w(px(64.))
                         .flex_none()
                         .flex()
                         .flex_col()
                         .items_end()
                         .gap(px(4.))
                         .child(div().font_family(MONO).text_size(px(11.)).text_color(t.muted_fg).child(format!("{} tok", fmt_tokens(tokens_n))))
-                        .child(kit::bar(SharedString::from(format!("panel-ctx-{id}")), ctx as f32, 4., if ctx >= 80. { t.destructive } else if ctx >= 60. { t.warning } else { t.primary.opacity(0.7) }, cx))
+                        .child(kit::bar(SharedString::from(format!("panel-ctx-{id}")), ctx as f32, 4., if ctx >= 80. { t.destructive } else if ctx >= 60. { t.warning } else { color }, cx))
                         .tooltip(kit::tip(format!("Context {}% of {}", ctx.round(), fmt_tokens(a.ctx_limit)))),
-                )
+                ))
                 .when(can_toggle, |d| {
                     d.child(Button::new(SharedString::from(format!("toggle-{id}"))).ghost().small().icon(ic(if focused { "minimize" } else { "maximize" })).tooltip(if focused { "Back to all agents (esc)" } else { "Focus this agent" }).on_click(cx.listener(move |w, _, _, cx| {
                         let next = if focused { None } else { Some(aid.clone()) };
@@ -566,18 +617,18 @@ fn item_view(ws: &mut Workspace, agent: &str, it: RenderItem<'_>, cx: &mut Conte
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .py(px(3.))
+                    .py(px(5.))
                     .px(px(6.))
                     .ml(px(-6.))
-                    .rounded(px(R_SM - 2.))
-                    .text_size(px(12.5))
+                    .rounded(px(R_SM))
+                    .text_size(px(13.))
                     .cursor_pointer()
                     .hover(|s| s.bg(t.accent))
-                    .child(div().w(px(16.)).flex().justify_center().child(icon("check", 14., t.success)))
-                    .child(icon(verb_icon(&verb), 14., t.muted_fg))
-                    .child(div().text_color(t.muted_fg).child(group_label(&verb, items.len(), "")))
-                    .child(icon(if open { "chevron-down" } else { "chevron-right" }, 12., t.muted_fg.opacity(0.6)))
-                    .child(div().ml_auto().text_size(px(11.)).text_color(t.muted_fg.opacity(0.7)).child(tool_dur(Some(duration_ms))))
+                    .child(div().w(px(16.)).flex().justify_center().child(icon("check-circle", 15., t.success)))
+                    .child(icon(verb_icon(&verb), 14., t.muted_fg.opacity(0.8)))
+                    .child(div().text_color(t.foreground).child(group_label(&verb, items.len(), "")))
+                    .child(div().ml_auto().text_size(px(12.)).text_color(t.muted_fg).child(format!("{} · {} items", tool_dur(Some(duration_ms)), items.len())))
+                    .child(icon(if open { "chevron-down" } else { "chevron-right" }, 12., t.muted_fg.opacity(0.7)))
                     .on_click(cx.listener(move |w, _, _, cx| {
                         toggle_open(w, &k2);
                         cx.notify();
@@ -620,7 +671,7 @@ fn one(ws: &mut Workspace, agent: &str, item: &Item, cx: &mut Context<Workspace>
         ItemKind::Tool { verb, target, status, started_at, duration_ms, live, outcome, error, .. } => {
             let running = *status == ToolStatus::Running;
             let failed = *status == ToolStatus::Fail;
-            let glyph: AnyElement = if running { kit::spinner(SharedString::from(key("spin")), t.primary, cx) } else if failed { icon("x", 14., t.destructive).into_any_element() } else { icon("check", 14., t.success).into_any_element() };
+            let glyph: AnyElement = if running { kit::spinner(SharedString::from(key("spin")), t.info, cx) } else if failed { icon("x-circle", 15., t.destructive).into_any_element() } else { icon("check-circle", 15., t.success).into_any_element() };
             let time = if running { fmt_dur((now_ms() - started_at).max(0)) } else { tool_dur(*duration_ms) };
             div()
                 .group(SharedString::from(key("tool")))
@@ -632,14 +683,14 @@ fn one(ws: &mut Workspace, agent: &str, item: &Item, cx: &mut Context<Workspace>
                         .items_center()
                         .gap(px(8.))
                         .min_w_0()
-                        .py(px(3.))
-                        .text_size(px(12.5))
+                        .py(px(5.))
+                        .text_size(px(13.))
                         .child(div().w(px(16.)).flex_none().flex().justify_center().child(glyph))
-                        .child(icon(verb_icon(verb), 14., t.muted_fg))
-                        .child(div().flex_none().text_color(if running { t.foreground } else { t.muted_fg }).child(if running { verb.clone() } else { past_verb(verb) }))
+                        .child(icon(verb_icon(verb), 14., t.muted_fg.opacity(0.8)))
+                        .child(div().flex_none().text_color(t.foreground).child(if running { verb.clone() } else { past_verb(verb) }))
                         .when(!target.is_empty(), |d| d.child(path_target(&key("path"), target, verb, cx)))
                         .when_some(outcome.clone().filter(|_| !running), |d, o| d.child(div().invisible().group_hover(SharedString::from(key("tool")), |s| s.visible()).truncate().text_size(px(11.5)).text_color(t.muted_fg.opacity(0.8)).child(format!("· {o}"))))
-                        .child(div().ml_auto().flex_none().pl(px(8.)).text_size(px(11.)).text_color(t.muted_fg.opacity(0.7)).child(time)),
+                        .child(div().ml_auto().flex_none().pl(px(8.)).text_size(px(12.)).text_color(if failed { t.destructive } else { t.muted_fg }).child(if failed { format!("Failed after {time}") } else { time })),
                 )
                 .when_some(live.clone().filter(|l| running && !l.is_empty()), |d, lines| {
                     let tail: Vec<String> = lines.iter().rev().take(4).rev().cloned().collect();
@@ -657,7 +708,7 @@ fn one(ws: &mut Workspace, agent: &str, item: &Item, cx: &mut Context<Workspace>
             let (ok_c, ok_icon) = if *ok { (t.success, "check") } else { (t.destructive, "x") };
             div()
                 .my(px(4.))
-                .rounded(px(R_LG - 2.))
+                .rounded(px(R_LG))
                 .border_1()
                 .border_color(if *ok { t.border } else { t.destructive.opacity(0.4) })
                 .bg(t.card)
@@ -671,8 +722,7 @@ fn one(ws: &mut Workspace, agent: &str, item: &Item, cx: &mut Context<Workspace>
                         .py(px(6.))
                         .border_b_1()
                         .border_color(t.border)
-                        .bg(t.muted.opacity(0.4))
-                        .text_size(px(12.))
+                        .text_size(px(12.5))
                         .child(icon("terminal", 14., t.muted_fg))
                         .child(div().flex_1().min_w_0().truncate().font_family(MONO).child(command.clone()))
                         .child(div().flex().items_center().gap(px(4.)).text_size(px(11.)).text_color(ok_c).child(icon(ok_icon, 12., ok_c)).child(match exit_code {
@@ -697,7 +747,7 @@ fn one(ws: &mut Workspace, agent: &str, item: &Item, cx: &mut Context<Workspace>
             let rows = (!hunks.is_empty()).then(|| diff_rows(ws, &k, hunks, 12, *more, cx));
             div()
                 .my(px(4.))
-                .rounded(px(R_LG - 2.))
+                .rounded(px(R_LG))
                 .border_1()
                 .border_color(t.border)
                 .bg(t.card)
@@ -711,8 +761,7 @@ fn one(ws: &mut Workspace, agent: &str, item: &Item, cx: &mut Context<Workspace>
                         .py(px(6.))
                         .border_b_1()
                         .border_color(t.border)
-                        .bg(t.muted.opacity(0.4))
-                        .text_size(px(12.))
+                        .text_size(px(12.5))
                         .child(icon(if *created { "file-plus" } else { "file-pen" }, 14., if *created { t.success } else { t.primary }))
                         .child(div().text_color(t.muted_fg).child(if *created { "Created" } else { "Updated" }))
                         .child(div().id(SharedString::from(format!("{k}-path"))).min_w_0().truncate().font_family(MONO).font_weight(FontWeight::MEDIUM).cursor_pointer().hover(|s| s.underline()).child(path.clone()).on_click(cx.listener(move |w, _, _, cx| w.view_file(&p, cx))))
@@ -722,25 +771,27 @@ fn one(ws: &mut Workspace, agent: &str, item: &Item, cx: &mut Context<Workspace>
                 .into_any_element()
         }
         ItemKind::Note { tone, text, key_error } => match tone {
-            NoteTone::Thought => div().py(px(3.)).pl(px(24.)).text_size(px(12.5)).italic().text_color(t.muted_fg.opacity(0.9)).child(text.clone()).into_any_element(),
-            NoteTone::Step => div().flex().gap(px(8.)).py(px(3.)).text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(t.primary).child(div().w(px(16.)).flex_none().text_center().font_family(MONO).child("▸")).child(div().flex_1().min_w_0().child(text.clone())).into_any_element(),
-            NoteTone::Warning => div().my(px(4.)).flex().gap(px(8.)).rounded(px(6.)).bg(tint(t.warning, 10.)).px(px(10.)).py(px(6.)).text_size(px(12.5)).text_color(t.warning).child(div().mt(px(1.)).flex_none().child(icon("triangle-alert", 14., t.warning))).child(div().flex_1().min_w_0().child(text.clone())).into_any_element(),
+            NoteTone::Thought => div().flex().gap(px(8.)).py(px(3.)).text_size(px(13.)).text_color(t.muted_fg).child(div().w(px(16.)).flex_none().flex().justify_center().pt(px(2.)).child(icon("brain", 13., t.muted_fg.opacity(0.7)))).child(div().flex_1().min_w_0().child(text.clone())).into_any_element(),
+            NoteTone::Step => div().flex().items_center().gap(px(8.)).mt(px(6.)).py(px(3.)).text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(t.foreground).child(div().w(px(16.)).flex_none().flex().justify_center().child(div().size(px(7.)).rounded_full().border_1().border_color(t.primary).bg(tint(t.primary, 30.)))).child(div().flex_1().min_w_0().child(text.clone())).into_any_element(),
+            NoteTone::Warning => div().my(px(4.)).flex().gap(px(8.)).rounded(px(R_LG)).border_1().border_color(tint(t.warning, 35.)).bg(tint(t.warning, 9.)).px(px(12.)).py(px(8.)).text_size(px(12.5)).text_color(t.warning).child(div().mt(px(1.)).flex_none().child(icon("triangle-alert", 14., t.warning))).child(div().flex_1().min_w_0().child(text.clone())).into_any_element(),
             NoteTone::Error => div()
                 .my(px(4.))
                 .flex()
                 .items_start()
                 .gap(px(8.))
-                .rounded(px(6.))
-                .bg(tint(t.destructive, 10.))
-                .px(px(10.))
-                .py(px(6.))
+                .rounded(px(R_LG))
+                .border_1()
+                .border_color(tint(t.destructive, 35.))
+                .bg(tint(t.destructive, 9.))
+                .px(px(12.))
+                .py(px(8.))
                 .text_size(px(12.5))
                 .text_color(t.destructive)
                 .child(div().mt(px(1.)).child(icon("x", 14., t.destructive)))
                 .child(div().flex_1().min_w_0().child(text.clone()))
                 .when(*key_error, |d| d.child(Button::new(SharedString::from(key("fixkey"))).outline().xsmall().icon(ic("key")).label("Change key").on_click(cx.listener(|w, _, _, cx| w.go(super::workspace::Page::Settings, cx)))))
                 .into_any_element(),
-            NoteTone::User => div().my(px(6.)).flex().justify_end().child(div().max_w(relative(0.85)).rounded(px(16.)).rounded_br(px(6.)).bg(tint(t.primary, 12.)).px(px(12.)).py(px(6.)).text_size(px(13.)).child(text.clone())).into_any_element(),
+            NoteTone::User => div().my(px(8.)).flex().justify_end().child(div().max_w(relative(0.8)).rounded(px(R_LG + 2.)).bg(t.muted).border_1().border_color(t.border).px(px(14.)).py(px(9.)).text_size(px(13.)).line_height(relative(1.5)).child(text.clone())).into_any_element(),
             NoteTone::Info => div().py(px(3.)).pl(px(24.)).text_size(px(12.5)).text_color(t.muted_fg).child(text.clone()).into_any_element(),
         },
         ItemKind::PlanDone { steps } => div().flex().items_center().gap(px(8.)).py(px(3.)).text_size(px(12.5)).text_color(t.success).child(div().w(px(16.)).flex().justify_center().child(icon("list-checks", 14., t.success))).child(format!("Plan complete · {steps}/{steps} steps")).into_any_element(),
@@ -854,7 +905,7 @@ fn summary_card(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<AnyEl
             files = files.child(kit::row(SharedString::from(format!("sum-{}", f.path)), &t).justify_between().gap(px(12.)).h(px(24.)).px(px(6.)).font_family(MONO).text_size(px(11.5)).child(div().truncate().child(f.path.clone())).child(div().flex().gap(px(4.)).flex_none().child(div().text_color(t.success).child(format!("+{}", f.added))).child(div().text_color(t.destructive).child(format!("−{}", f.removed)))).on_click(cx.listener(move |w, _, _, cx| w.view_file(&p, cx))));
         }
     }
-    let mut next = div().flex().flex_wrap().items_center().gap(px(6.)).border_t_1().border_color(t.border).bg(t.muted.opacity(0.3)).px(px(16.)).py(px(8.)).child(div().mr(px(4.)).text_size(px(11.)).font_weight(FontWeight::MEDIUM).text_color(t.muted_fg).child("Next"));
+    let mut next = div().flex().flex_wrap().items_center().gap(px(6.)).border_t_1().border_color(t.border).px(px(16.)).py(px(8.)).child(div().mr(px(4.)).text_size(px(11.)).font_weight(FontWeight::MEDIUM).text_color(t.muted_fg).child("Next"));
     for (i, n) in sum.next.iter().take(4).enumerate() {
         let text = n.clone();
         next = next.child(
@@ -866,7 +917,7 @@ fn summary_card(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<AnyEl
                 .h(px(24.))
                 .max_w_full()
                 .px(px(10.))
-                .rounded_full()
+                .rounded(px(R_SM))
                 .border_1()
                 .border_color(t.border)
                 .bg(t.card)
@@ -878,8 +929,20 @@ fn summary_card(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<AnyEl
                 .on_click(cx.listener(move |w, _, window, cx| w.set_composer(&text, window, cx))),
         );
     }
+    // The reference's model card: a status row, figures in columns, a stacked bar of each agent's
+    // tokens with its legend; the summary and the changed files under it.
+    let agents: Vec<AgentView> = ws.s.ordered().cloned().collect();
+    let segs: Vec<(f64, Hsla)> = agents.iter().map(|a| (a.usage.input_tokens + a.usage.output_tokens, t.agent(a.index))).collect();
+    let mut legend = div().flex().flex_wrap().gap_x(px(14.)).gap_y(px(4.));
+    for a in &agents {
+        legend = legend.child(kit::legend(t.agent(a.index), a.cfg.role.clone(), Some(fmt_tokens(a.usage.input_tokens + a.usage.output_tokens).into()), &t));
+    }
+    let stat = |label: &str, value: String, first: bool| {
+        div().flex().flex_col().gap(px(3.)).flex_1().min_w_0().when(!first, |d| d.pl(px(16.)).border_l_1().border_color(t.border)).child(div().text_size(px(12.)).text_color(t.muted_fg).child(label.to_string())).child(div().truncate().text_size(px(17.)).font_weight(FontWeight::MEDIUM).child(value))
+    };
+    let status_el: AnyElement = if sum.cancelled { kit::dot_chip(title, color, &t).into_any_element() } else if sum.ok { kit::status_pill(title, "check", Tone::Success, &t).into_any_element() } else { kit::dot_chip(title, color, &t).into_any_element() };
+    let _ = ic_name;
     let card = kit::card(&t)
-        .shadow_md()
         .overflow_hidden()
         .flex()
         .flex_col()
@@ -888,13 +951,10 @@ fn summary_card(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<AnyEl
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .border_b_1()
-                .border_color(t.border)
                 .px(px(16.))
-                .py(px(10.))
-                .child(icon(ic_name, 16., color))
-                .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(color).child(title))
-                .child(div().text_size(px(12.)).text_color(t.muted_fg).child(format!("{} · {} tokens · {}", fmt_dur(sum.duration_ms), fmt_tokens(sum.tokens), fmt_cost(sum.cost, sum.cost_known))))
+                .pt(px(12.))
+                .child(status_el)
+                .child(div().text_size(px(12.)).text_color(t.muted_fg).child("Run summary"))
                 .child(div().ml_auto().child(Button::new("sum-dismiss").ghost().xsmall().icon(ic("x")).on_click(cx.listener(move |w, _, _, cx| {
                     w.sess.summary_hidden = Some(at);
                     cx.notify();
@@ -902,11 +962,25 @@ fn summary_card(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<AnyEl
         )
         .child(
             div()
+                .flex()
+                .px(px(16.))
+                .pt(px(12.))
+                .child(stat("Time", fmt_dur(sum.duration_ms), true))
+                .child(stat("Tokens", fmt_tokens(sum.tokens), false))
+                .child(stat("Cost", fmt_cost(sum.cost, sum.cost_known), false))
+                .child(stat("Files", sum.files.len().to_string(), false)),
+        )
+        .when(agents.len() > 1, |d| d.child(div().px(px(16.)).pt(px(12.)).flex().flex_col().gap(px(8.)).child(kit::stack_bar("sum-bar", &segs, 6., cx)).child(legend)))
+        .child(
+            div()
                 .id("sum-body")
                 .flex()
                 .gap(px(16.))
-                .max_h(px(224.))
+                .max_h(px(200.))
                 .overflow_y_scroll()
+                .mt(px(12.))
+                .border_t_1()
+                .border_color(t.border)
                 .px(px(16.))
                 .py(px(12.))
                 .when(!sum.summary.trim().is_empty(), |d| d.child(div().flex_1().min_w_0().child(TextView::markdown("sum-md", sum.summary.clone()).text_size(px(13.)).text_color(t.foreground))))

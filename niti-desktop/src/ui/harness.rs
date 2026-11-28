@@ -38,7 +38,14 @@ async fn shot(name: &str, tour: bool, cx: &mut AsyncApp) {
     if !tour {
         return;
     }
-    // Let springs settle and the frame land before the picture.
+    // macOS stops drawing a covered window, so a picture of one is stale: bring it forward first.
+    // Then let springs settle and the frame land before the picture.
+    cx.update(|cx| {
+        cx.activate(true);
+        if let Some(w) = cx.windows().first().copied() {
+            let _ = w.update(cx, |_, window, _| window.activate_window());
+        }
+    });
     cx.background_executor().timer(Duration::from_millis(650)).await;
     let name = name.to_string();
     cx.background_executor()

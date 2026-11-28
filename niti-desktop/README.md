@@ -12,15 +12,21 @@ stream. How the whole repo fits together: `../project_context.md`.
 
 ## The look
 
-The Electron app's design, rebuilt natively and made sharper: its graphite palettes and violet
-accent as tokens (`src/ui/theme.rs`, light and dark), Inter and JetBrains Mono (vendored, OFL),
-borders and dividers on every card and list, no gradients and no glow. Icons are
-[Solar](https://github.com/480-Design/Solar-Icon-Set) Bold (CC BY 4.0, `assets/icons/LICENSE.txt`),
-referred to by meaning (`icon("trash", …)`), so swapping a glyph is one file.
+Its own design language (the owner's revamp, November 2026), not the Electron app's. A tinted
+rail runs the window's full height (the workspace switcher with niti's mark, Search ⌘K, the
+pages with live counts, the team, this session's spend) and collapses to an icon column with
+dark tooltips; each page sits in a raised panel set into it. Pages are dense and calm: 13px Inter
+with JetBrains Mono for data, cards with a hairline and a soft shadow on light, sentence-case
+labels, dot status chips, ink (black or white) primary buttons. Colour goes to data: agents,
+stacked token bars, the context windows as dot grids, task progress. Tokens in
+`src/ui/theme.rs` (light and dark), components in `src/ui/kit.rs`; no gradients, no glow.
+Icons are [Solar](https://github.com/480-Design/Solar-Icon-Set) Bold (CC BY 4.0,
+`assets/icons/LICENSE.txt`), referred to by meaning (`icon("trash", …)`), so swapping a glyph is
+one file. The mark is a placeholder (`assets/icons/logo.svg`) until niti's own lands; it blinks.
 
 Springs on everything spatial (GPUI's `with_spring`, keyed so velocity carries across changes):
-the rail's page tile, segmented controls, the settings nav, cards arriving, progress. Reduce
-Motion (Settings) settles them at once.
+the rail's width and its fading labels, the active page tile, segmented controls, bars growing in.
+Reduce Motion (Settings) settles them at once.
 
 ## Features
 
@@ -79,6 +85,7 @@ cargo test --test live              # client + reducer vs a real niti-core and t
 cargo build && bun scripts/smoke.ts # the real app: a run with approvals, every page in both themes
 cargo clippy --all-targets
 bun scripts/tour.ts /tmp/niti-tour  # the same walk, photographing every page, sheet and section
+                                    # (brings the window forward per shot: covered windows don't redraw)
 ```
 
 The live and smoke checks use the repo's scripted model (`scripts/e2e/fakellm.ts`) and the
