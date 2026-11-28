@@ -312,9 +312,23 @@ export async function modelDetail(repo: string, dev: Pick<Device, "gpuBudget">, 
   return { ...base, readme, fits };
 }
 
-export function cleanReadme(md: string): string {
-  const body = md.replace(/^---\n[\s\S]*?\n---\n/, "").replace(/<[^>]+>/g, "").replace(/\n{3,}/g, "\n\n").trim();
-  return body.length > 6000 ? `${body.slice(0, 6000)}…` : body;
+// An emoji (with its skin tone, variation selector and ZWJ sequence) and the space after it.
+// ©, ® and ™ aren't emoji presentation, so they stay.
+const EMOJI = /(?:\p{Emoji_Presentation}|\p{Extended_Pictographic}\uFE0F)(?:\u200D(?:\p{Emoji_Presentation}|\p{Extended_Pictographic}\uFE0F?)|\p{Emoji_Modifier}|\uFE0F)*[ \t]?/gu;
+
+// The model card for the apps: no front matter, HTML or emoji, and when it's long, cut at the
+// end of a paragraph (never inside a code block, never on a dangling heading), not mid-sentence.
+export function cleanReadme(md: string, limit = 8000): string {
+  const body = md.replace(/^---\n[\s\S]*?\n---\n/, "").replace(/<[^>]+>/g, "").replace(EMOJI, "").replace(/\n{3,}/g, "\n\n").trim();
+  if (body.length <= limit) return body;
+  let cut = body.slice(0, limit);
+  const para = cut.lastIndexOf("\n\n");
+  if (para > limit / 2) cut = cut.slice(0, para);
+  const fences = [...cut.matchAll(/^\s*```/gm)];
+  if (fences.length % 2 === 1) cut = cut.slice(0, fences[fences.length - 1].index);
+  const blocks = cut.trimEnd().split("\n\n");
+  while (blocks.length > 1 && /^#{1,6}\s/.test(blocks[blocks.length - 1].trim())) blocks.pop();
+  return blocks.join("\n\n").trimEnd();
 }
 
 // The settings the model's authors recommend, from generation_config.json — in the GGUF repo when
