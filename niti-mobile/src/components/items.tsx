@@ -3,7 +3,7 @@ import { Pressable, ScrollView, View } from "react-native";
 import { BookOpen, Brain, Check, ChevronRight, CircleAlert, CircleCheck, CircleX, ShieldCheck, CornerDownRight, FilePen, FilePlus2, FileSearch, FileText, FolderTree, ListChecks, ScanSearch, Search, Stethoscope, Terminal, TriangleAlert, Wrench, X, type LucideIcon } from "lucide-react-native";
 import type { Item, RenderItem } from "../../../niti-app/src/renderer/src/lib/reducer";
 import type { AcceptCheck, Todo } from "../../../niti-app/src/renderer/src/lib/types";
-import { fmtDur, groupLabel, PAST_VERB } from "../../../niti-app/src/renderer/src/lib/humanize";
+import { fmtDur, groupLabel, PAST_VERB, toolDur } from "../../../niti-app/src/renderer/src/lib/humanize";
 import { toRows } from "../../../niti-app/src/renderer/src/lib/diff";
 import { alpha, radius, space, type, useTheme } from "@/lib/theme";
 import { Card, CardContent, CardHeader, Spinner, Text } from "./ui";
@@ -55,7 +55,7 @@ const ToolRow = memo(function ToolRow({ item }: { item: Extract<Item, { kind: "t
           </Text>
         )}
         <Text size={type.label} tone="mutedForeground" style={{ marginLeft: "auto", fontVariant: ["tabular-nums"] }}>
-          {running ? <Elapsed since={item.startedAt} /> : item.durationMs !== undefined ? fmtDur(item.durationMs) : ""}
+          {running ? <Elapsed since={item.startedAt} /> : toolDur(item.durationMs)}
         </Text>
       </View>
       {running && !!item.live?.length && (
@@ -92,7 +92,7 @@ function GroupRow({ item }: { item: Extract<RenderItem, { kind: "group" }> }) {
         </Text>
         <ChevronRight color={t.mutedForeground} size={13} style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }} />
         <Text size={type.label} tone="mutedForeground" style={{ marginLeft: "auto" }}>
-          {fmtDur(item.durationMs)}
+          {toolDur(item.durationMs)}
         </Text>
       </Pressable>
       {open && (
@@ -127,7 +127,7 @@ function ShellBlock({ item }: { item: Extract<Item, { kind: "shell" }> }) {
           {item.exitCode !== undefined ? `exit ${item.exitCode}` : item.ok ? "ok" : "failed"}
         </Text>
         <Text size={type.label} tone="mutedForeground">
-          {fmtDur(item.durationMs)}
+          {toolDur(item.durationMs)}
         </Text>
       </View>
       {!!item.outcome && (
