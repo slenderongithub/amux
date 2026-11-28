@@ -415,8 +415,8 @@ impl Render for ModelsView {
                     .child(
                         div()
                             .min_w_0()
-                            .child(div().flex().items_center().gap(px(10.)).text_size(px(20.)).font_weight(FontWeight::SEMIBOLD).child(div().size(px(32.)).rounded(px(R_LG - 2.)).bg(tint(t.primary, 12.)).border_1().border_color(tint(t.primary, 20.)).flex().items_center().justify_center().child(icon("boxes", 18., t.primary))).child("Models"))
-                            .child(div().mt(px(4.)).text_size(px(13.)).text_color(t.muted_fg).child("Open models that run on this Mac — private, offline, and free to use.")),
+                            .child(div().text_size(px(23.)).line_height(px(30.)).font_weight(FontWeight::MEDIUM).child("Models"))
+                            .child(div().mt(px(4.)).text_size(px(12.5)).text_color(t.muted_fg).child("Open models that run on this Mac — private, offline, and free to use.")),
                     )
                     .child(device_strip(self.device.as_ref(), installed_bytes, &t)),
             )

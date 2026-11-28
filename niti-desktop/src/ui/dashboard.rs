@@ -12,13 +12,13 @@ use std::collections::HashSet;
 
 use super::app::ToastKind;
 use super::kit::{self, ic, icon};
-use super::session::{message_color, task_glyph};
+use super::session::message_color;
 use super::theme::{MONO, R_LG, tint, tokens};
 use super::workspace::{Page, Workspace};
 use crate::core::types::{AgentMessage, TaskStatus, now_ms};
 use crate::state::format::{fmt_cost, fmt_tokens};
 use crate::state::humanize::fmt_dur;
-use crate::state::reducer::{AgentStatus, FeedKind, Touch};
+use crate::state::reducer::{AgentStatus, FeedKind, ItemKind, ToolStatus, Touch};
 
 const KINDS: &[&str] = &["all", "handoff", "question", "answer", "review", "artifact", "note", "broadcast"];
 
@@ -101,7 +101,7 @@ pub fn render(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace
     let n_appr = s.approvals.len();
     let mut tiles = div().flex().gap(px(16.));
     tiles = tiles.child(kit::stat_tile("activity", "Run", run_value, Some(run_sub.into()), s.active.then_some(t.info), &t));
-    let tasks_tile = kit::stat_tile_with("list-checks", "Tasks", tasks_value, kit::bar("dash-tasks", if c.total > 0 { c.done as f32 * 100. / c.total as f32 } else { 0. }, 4., t.primary, cx).into_any_element(), None, &t);
+    let tasks_tile = kit::stat_tile_with("list-checks", "Tasks", tasks_value, kit::stack_bar("dash-tasks", &[(c.done as f64, t.success), (c.running as f64, t.info), (c.pending as f64, t.muted_fg.opacity(0.3)), (c.failed as f64, t.destructive)], 4., cx).into_any_element(), None, &t);
     tiles = tiles.child(tasks_tile);
     tiles = tiles.child(kit::stat_tile("zap", "Tokens", kit::rolling("dash-tok", total, fmt_tokens, cx), Some(format!("{} model calls", s.totals.calls).into()), None, &t));
     tiles = tiles.child(kit::stat_tile("coins", "Cost", div().child(fmt_cost(s.cost, s.cost_known)).into_any_element(), Some("this session".into()), Some(t.success), &t));
@@ -111,32 +111,73 @@ pub fn render(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace
         .when(n_appr > 0, |d| d.cursor_pointer().on_click(cx.listener(|w, _, _, cx| w.show_approvals(cx))));
     tiles = tiles.child(appr_tile);
 
-    // Agents.
-    let mut agents_list = div().flex().flex_col().gap(px(4.)).p(px(8.));
-    for a in s.ordered() {
-        let ctx = a.ctx_pct() as f32;
+    // Agents, as the main reference's providers card: who, on what, a status chip, and a strip
+    // of their last steps (green done, red failed, blue running, grey writing) like uptime bars.
+    let mut agents_list = div().flex().flex_col();
+    let n_agents = s.order.len();
+    for (k, a) in s.ordered().enumerate() {
         let id = a.id.clone();
-        let sub = if a.status == AgentStatus::Working { if a.activity.is_empty() { "thinking…".into() } else { a.activity.clone() } } else { format!("{} · {}", a.cfg.model, match a.status {
-            AgentStatus::Idle => "idle",
-            AgentStatus::Working => "working",
-            AgentStatus::Done => "done",
-            AgentStatus::Failed => "failed",
-        }) };
+        let (word, wc) = match a.status {
+            AgentStatus::Idle => ("Idle", t.muted_fg),
+            AgentStatus::Working => ("Working", t.info),
+            AgentStatus::Done => ("Done", t.success),
+            AgentStatus::Failed => ("Failed", t.destructive),
+        };
+        let mut steps: Vec<Hsla> = a
+            .items
+            .iter()
+            .filter_map(|it| match &it.kind {
+                ItemKind::Tool { status, .. } => Some(match status {
+                    ToolStatus::Running => t.info,
+                    ToolStatus::Fail => t.destructive,
+                    _ => t.success,
+                }),
+                ItemKind::Shell { ok, .. } => Some(if *ok { t.success } else { t.destructive }),
+                ItemKind::Diff { .. } => Some(t.success),
+                ItemKind::Text { .. } => Some(t.muted_fg.opacity(0.35)),
+                _ => None,
+            })
+            .collect();
+        let keep = 36;
+        if steps.len() > keep {
+            steps.drain(..steps.len() - keep);
+        }
+        let mut strip = div().flex().gap(px(3.)).h(px(18.));
+        for i in 0..keep {
+            let c = steps.get(i).copied().unwrap_or(t.foreground.opacity(if t.dark { 0.06 } else { 0.05 }));
+            strip = strip.child(div().flex_1().h_full().rounded(px(2.)).bg(c));
+        }
         agents_list = agents_list.child(
-            kit::row(SharedString::from(format!("dash-a-{}", a.id)), &t)
-                .h(px(56.))
-                .gap(px(12.))
-                .px(px(8.))
-                .child(kit::avatar(a.index, 28., a.status == AgentStatus::Working, s.lead_id.as_deref() == Some(&a.id), Some(a.status), cx))
-                .child(div().flex().flex_col().flex_1().min_w_0().child(div().truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(a.cfg.role.clone())).child(div().truncate().text_size(px(11.)).text_color(t.muted_fg).child(sub)))
-                .child(div().w(px(64.)).flex_none().flex().flex_col().items_end().gap(px(4.)).child(div().font_family(MONO).text_size(px(11.)).text_color(t.muted_fg).child(fmt_tokens(a.usage.input_tokens + a.usage.output_tokens))).child(kit::bar(SharedString::from(format!("dash-ctx-{}", a.id)), ctx, 4., if ctx >= 80. { t.destructive } else if ctx >= 60. { t.warning } else { t.agent(a.index) }, cx)))
+            div()
+                .id(SharedString::from(format!("dash-a-{}", a.id)))
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .px(px(16.))
+                .py(px(12.))
+                .when(k + 1 < n_agents, |d| d.border_b_1().border_color(t.border))
+                .cursor_pointer()
+                .hover(|st| st.bg(t.muted.opacity(0.5)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(kit::avatar(a.index, 22., a.status == AgentStatus::Working, s.lead_id.as_deref() == Some(&a.id), None, cx))
+                        .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(a.cfg.role.clone()))
+                        .child(div().min_w_0().truncate().font_family(MONO).text_size(px(11.)).text_color(t.muted_fg).child(a.cfg.model.clone()))
+                        .child(div().ml_auto().flex_none().font_family(MONO).text_size(px(11.5)).text_color(t.muted_fg).child(format!("{} tok", fmt_tokens(a.usage.input_tokens + a.usage.output_tokens))))
+                        .child(kit::dot_chip(word, wc, &t)),
+                )
+                .child(strip)
+                .when(a.status == AgentStatus::Working && !a.activity.is_empty(), |d| d.child(div().flex().items_center().gap(px(6.)).text_size(px(12.)).text_color(t.muted_fg).child(div().size(px(5.)).rounded_full().bg(t.info)).child(div().truncate().child(a.activity.clone()))))
                 .on_click(cx.listener(move |w, _, _, cx| {
                     w.dash.inspect = Some(id.clone());
                     cx.notify();
                 })),
         );
     }
-    let agents_card = kit::section("Agents", None, Some("users"), None, div().id("dash-agents").size_full().overflow_y_scroll().child(agents_list), true, &t).flex_1().h(px(340.));
+    let agents_card = kit::section("Agents", Some("Their last steps, newest on the right".into()), None, None, div().id("dash-agents").size_full().overflow_y_scroll().child(agents_list), true, &t).flex_1().min_w_0().min_h(px(220.)).max_h(px(340.));
 
     let files_body: AnyElement = if changed.is_empty() {
         div().size_full().p(px(16.)).child(kit::empty_state("file-diff", "No files changed yet", Some("Files the agents create or edit appear here.".into()), true, &t)).into_any_element()
@@ -148,28 +189,27 @@ pub fn render(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace
         }
         div().id("dash-files").size_full().overflow_y_scroll().child(col).into_any_element()
     };
-    let files_card = kit::section("Changed files", Some(format!("{} file{} this session", changed.len(), if changed.len() == 1 { "" } else { "s" }).into()), Some("file-diff"), None, files_body, true, &t).flex_1().h(px(340.));
+    let files_card = kit::section("Changed files", Some(format!("{} file{} this session", changed.len(), if changed.len() == 1 { "" } else { "s" }).into()), None, None, files_body, true, &t).w(px(340.)).flex_none().min_h(px(220.)).max_h(px(340.));
 
     let tasks_body: AnyElement = if s.tasks.is_empty() {
         div().size_full().p(px(16.)).child(kit::empty_state("list-checks", "No plan yet", Some("The lead's tasks show up here.".into()), true, &t)).into_any_element()
     } else {
         let mut col = div().flex().flex_col().gap(px(4.)).p(px(12.));
         for task in &s.tasks {
-            let (g, gc) = task_glyph(task.status, &t);
-            col = col.child(div().flex().min_w_0().items_start().gap(px(8.)).px(px(4.)).py(px(4.)).text_size(px(12.5)).line_height(px(18.)).child(div().w(px(12.)).flex_none().text_center().font_family(MONO).text_color(gc).child(g)).child(div().flex_1().min_w_0().when(task.status == TaskStatus::Done, |d| d.text_color(t.muted_fg)).child(task.description.clone())));
+            col = col.child(div().flex().min_w_0().items_start().gap(px(9.)).px(px(4.)).py(px(5.)).text_size(px(12.5)).line_height(px(18.)).child(div().mt(px(2.)).flex_none().child(super::session::task_icon(task.status, &t))).child(div().flex_1().min_w_0().when(task.status == TaskStatus::Done, |d| d.text_color(t.muted_fg)).child(task.description.clone())));
         }
         div().id("dash-tasks-list").size_full().overflow_y_scroll().child(col).into_any_element()
     };
     let board = Button::new("dash-board").ghost().small().label("Board").icon(ic("arrow-right")).on_click(cx.listener(|w, _, _, cx| w.go(Page::Tasks, cx)));
-    let tasks_card = kit::section("Tasks", Some(if c.total > 0 { format!("{} of {} done", c.done, c.total) } else { "No plan yet".into() }.into()), Some("list-checks"), Some(board.into_any_element()), tasks_body, true, &t).flex_1().h(px(340.));
+    let tasks_card = kit::section("Tasks", Some(if c.total > 0 { format!("{} of {} done", c.done, c.total) } else { "No plan yet".into() }.into()), None, Some(board.into_any_element()), tasks_body, true, &t).w(px(340.)).flex_none().h(px(380.));
 
     let (outer, inner) = kit::page("dash-page", true);
     let goal = (!s.goal.is_empty()).then(|| SharedString::from(format!("Goal: {}", s.goal)));
     let inner = inner
-        .child(kit::page_header("Dashboard", goal, Some("activity"), None, &t))
+        .child(kit::page_header("Dashboard", goal, Some("target"), None, &t))
         .child(tiles)
-        .child(conversations(w, cx))
-        .child(div().flex().gap(px(16.)).child(agents_card).child(files_card).child(tasks_card));
+        .child(div().flex().gap(px(14.)).child(agents_card).child(files_card))
+        .child(div().flex().gap(px(14.)).child(conversations(w, cx).flex_1().min_w_0()).child(tasks_card));
     div().relative().size_full().child(outer.child(inner)).children(inspector(w, window, cx)).into_any_element()
 }
 
@@ -233,7 +273,7 @@ fn conversations(w: &mut Workspace, cx: &mut Context<Workspace>) -> Div {
     });
 
     let body: AnyElement = if n_msgs == 0 && feed.is_empty() {
-        div().h(px(460.)).p(px(20.)).child(kit::empty_state("messages", "No conversations yet", Some("Hand-offs, questions and reviews between agents appear here.".into()), false, &t)).into_any_element()
+        div().h(px(320.)).p(px(20.)).child(kit::empty_state("messages", "No conversations yet", Some("Hand-offs, questions and reviews between agents appear here.".into()), false, &t)).into_any_element()
     } else {
         let thread_btn = |id: &str, active: bool, title: String, sub: String, count: usize, lead: AnyElement, cx: &mut Context<Workspace>| {
             let key = id.to_string();
@@ -348,7 +388,7 @@ fn conversations(w: &mut Workspace, cx: &mut Context<Workspace>) -> Div {
             }
         }
         div()
-            .h(px(460.))
+            .h(px(320.))
             .flex()
             .child(div().id("dash-threads").w(px(248.)).flex_none().border_r_1().border_color(t.border).overflow_y_scroll().child(list))
             .child(div().id("dash-stream").flex_1().min_w_0().overflow_y_scroll().px(px(20.)).py(px(16.)).child(stream))

@@ -285,7 +285,7 @@ impl SettingsView {
 // --- building blocks -----------------------------------------------------------------------
 
 fn heading(title: &str, description: Option<&str>, t: &Tokens) -> Div {
-    div().h(px(56.)).flex().flex_col().justify_center().child(div().truncate().text_size(px(20.)).line_height(px(28.)).font_weight(FontWeight::SEMIBOLD).child(title.to_string())).when_some(description, |d, s| d.child(div().truncate().text_size(px(13.)).text_color(t.muted_fg).child(s.to_string())))
+    div().h(px(56.)).flex().flex_col().justify_center().child(div().truncate().text_size(px(23.)).line_height(px(30.)).font_weight(FontWeight::MEDIUM).child(title.to_string())).when_some(description, |d, s| d.child(div().truncate().text_size(px(12.5)).text_color(t.muted_fg).child(s.to_string())))
 }
 
 fn row(title: &str, description: Option<AnyElement>, icon_name: Option<&str>, control: impl IntoElement, first: bool, t: &Tokens) -> Div {
@@ -381,7 +381,7 @@ impl Render for SettingsView {
             .relative()
             .size_full()
             .flex()
-            .child(div().w(px(224.)).flex_none().border_r_1().border_color(t.border).bg(t.sidebar.opacity(0.4)).px(px(12.)).py(px(24.)).child(div().mb(px(12.)).h(px(32.)).flex().items_center().px(px(10.)).text_size(px(20.)).font_weight(FontWeight::SEMIBOLD).child("Settings")).child(div().relative().child(nav)))
+            .child(div().w(px(224.)).flex_none().border_r_1().border_color(t.border).px(px(12.)).py(px(20.)).child(div().mb(px(12.)).h(px(32.)).flex().items_center().px(px(10.)).text_size(px(18.)).font_weight(FontWeight::MEDIUM).child("Settings")).child(div().relative().child(nav)))
             .child(
                 div().id("settings-scroll").flex_1().min_w_0().overflow_y_scroll().child(
                     div()
