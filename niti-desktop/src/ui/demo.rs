@@ -202,6 +202,12 @@ pub fn fill(w: &mut Workspace, cx: &mut Context<Workspace>) {
         a.usage = AgentUsage { input_tokens: input, output_tokens: output, calls: 40.0 + (rng.next() * 140.0).round(), last_input: 18_000.0 + rng.next() * 76_000.0, cache_read_tokens: input * 0.4, cache_write_tokens: 0.0, reasoning_tokens: output * 0.3 };
         a.ctx_limit = 128_000.0;
         a.items = transcript(id, start + k as i64 * 1_000);
+        // What's still running started a moment ago, not when the scene began.
+        for (j, it) in a.items.iter_mut().enumerate() {
+            if let ItemKind::Tool { status: ToolStatus::Running, started_at, .. } = &mut it.kind {
+                *started_at = now - 2_000 - j as i64 * 300;
+            }
+        }
         a.last_active = now;
         a.todos = (k == 1).then(|| {
             vec![

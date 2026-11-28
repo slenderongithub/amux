@@ -401,7 +401,7 @@ pub fn start(cx: &mut Context<Workspace>) {
         } else {
             println!("SMOKE FAIL — {}", walk.fails.join("; "));
         }
-        cx.update(|cx| cx.quit());
+        cx.update(super::quit);
     })
     .detach();
 }
@@ -441,7 +441,7 @@ async fn demo_walk(this: WeakEntity<Workspace>, cx: &mut AsyncApp) {
     let six = until(&this, cx, 15000, |w, _| w.s.online && w.s.order.len() >= 6).await;
     if !six {
         println!("DEMO FAIL the six-agent team never arrived");
-        cx.update(|cx| cx.quit());
+        cx.update(super::quit);
         return;
     }
     with_window(&this, cx, |_, window, _| window.resize(size(px(1600.), px(1000.))));
@@ -570,5 +570,5 @@ async fn demo_walk(this: WeakEntity<Workspace>, cx: &mut AsyncApp) {
     set_theme(true, cx);
 
     println!("DEMO OK");
-    cx.update(|cx| cx.quit());
+    cx.update(super::quit);
 }

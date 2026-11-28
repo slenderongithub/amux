@@ -4,7 +4,7 @@
 // graph. Pictures are the app's own window (screencapture -l); recordings are its bounds
 // (screencapture -v -R), converted to MP4. Nothing reaches a model; none of your state is touched.
 //   cargo build && bun scripts/demo.ts [out-dir]      (default ~/Downloads/niti-promo)
-import { mkdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { mkdirSync, writeFileSync, existsSync, rmSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { fixture } from "../../niti-app/scripts/fixture";
@@ -21,6 +21,10 @@ if (!existsSync(winid)) {
 // The same six ids as TEAM in src/ui/demo.rs.
 const team = ["architect", "backend", "frontend", "tester", "reviewer", "devops"];
 const fx = await fixture({ agents: team });
+// The fixture's folder has a random name; the pictures show a project's.
+const project = join(dirname(fx.project), "acme-api");
+rmSync(project, { recursive: true, force: true });
+renameSync(fx.project, project);
 
 // A billing API's codebase, so the project graph has real structure: modules importing modules.
 const mods: Record<string, string[]> = {
@@ -84,7 +88,7 @@ const mods: Record<string, string[]> = {
   "load/usage.js": [],
 };
 for (const [file, deps] of Object.entries(mods)) {
-  const p = join(fx.project, file);
+  const p = join(project, file);
   mkdirSync(dirname(p), { recursive: true });
   const rel = (to: string) => {
     const from = dirname(file).split("/");
@@ -97,12 +101,12 @@ for (const [file, deps] of Object.entries(mods)) {
   const name = file.split("/").pop()!.replace(/\.\w+$/, "").replace(/\W/g, "_");
   writeFileSync(p, deps.map((d, k) => `import * as m${k} from "${rel(d)}";`).join("\n") + `\n\nexport const ${name} = [${deps.map((_, k) => `m${k}`).join(", ")}];\n`);
 }
-for (const f of ["src/a.ts", "src/b.ts"]) rmSync(join(fx.project, f), { force: true });
-Bun.spawnSync(["git", "add", "-A"], { cwd: fx.project });
-Bun.spawnSync(["git", "-c", "user.email=demo@niti.local", "-c", "user.name=demo", "commit", "-qm", "billing api"], { cwd: fx.project });
+for (const f of ["src/a.ts", "src/b.ts"]) rmSync(join(project, f), { force: true });
+Bun.spawnSync(["git", "add", "-A"], { cwd: project });
+Bun.spawnSync(["git", "-c", "user.email=demo@niti.local", "-c", "user.name=demo", "commit", "-qm", "billing api"], { cwd: project });
 
 const bin = join(import.meta.dir, "../target/debug/niti-desktop");
-const app = Bun.spawn([bin, fx.project], {
+const app = Bun.spawn([bin, project], {
   env: { ...process.env, ...fx.env, NITI_DESKTOP_PREFS: join(fx.state, "desktop.json"), NITI_DESKTOP_DEMO: "1" },
   stdin: "pipe",
   stdout: "pipe",
@@ -131,10 +135,10 @@ for (;;) {
     const line = buf.slice(0, i).trim();
     buf = buf.slice(i + 1);
     if (line.startsWith("DEMO")) console.log(line);
-    if (line.startsWith("SHOT ")) {
+    if (line === "SHOT" || line.startsWith("SHOT ")) {
       if (recording) await recording;
       recording = null;
-      const name = line.slice(5).trim();
+      const name = line.slice(4).trim();
       const b = bounds();
       if (name && b) {
         const file = join(out, "photos", `${String(++photos).padStart(2, "0")}-${name}.png`);
@@ -164,7 +168,9 @@ clearTimeout(timer);
 await app.exited;
 const err = await new Response(app.stderr).text();
 if (/panicked/.test(err)) console.log(err.split("\n").filter((l) => /panicked/.test(l)).slice(0, 5).join("\n"));
+else if (photos === 0) console.log(`no pictures taken; the app said:\n${err.trim().split("\n").slice(-25).join("\n")}`);
 fx.stop();
+rmSync(project, { recursive: true, force: true });
 
 // MP4s for sharing: H.264, the window at full resolution, no audio.
 for (const mov of movs) {

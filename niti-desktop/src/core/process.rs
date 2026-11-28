@@ -228,7 +228,12 @@ impl Core {
     }
 
     pub fn with_env(root: PathBuf, extra_env: HashMap<String, String>) -> Arc<Core> {
-        Arc::new(Core { root, child: Mutex::new(None), info: Mutex::new(None), extra_env })
+        let core = Arc::new(Core { root, child: Mutex::new(None), info: Mutex::new(None), extra_env });
+        if let Ok(mut live) = LIVE.lock() {
+            live.retain(|w| w.strong_count() > 0);
+            live.push(Arc::downgrade(&core));
+        }
+        core
     }
 
     pub fn log_path(&self) -> PathBuf {
@@ -374,6 +379,20 @@ impl Core {
     pub fn restart(&self) -> Result<ServerInfo> {
         self.stop();
         self.start()
+    }
+}
+
+/// Every core this app started, so quitting can stop them all: a quit ends the process before a
+/// window's drop (which stops its core on a thread) gets to run, and an engine left behind keeps
+/// running with no window.
+static LIVE: Mutex<Vec<std::sync::Weak<Core>>> = Mutex::new(Vec::new());
+
+/// Stops every live core, together (each gets its SIGTERM, then two seconds, then SIGKILL).
+pub fn stop_all() {
+    let cores: Vec<Arc<Core>> = LIVE.lock().map(|l| l.iter().filter_map(|w| w.upgrade()).collect()).unwrap_or_default();
+    let threads: Vec<_> = cores.into_iter().map(|c| std::thread::spawn(move || c.stop())).collect();
+    for t in threads {
+        let _ = t.join();
     }
 }
 

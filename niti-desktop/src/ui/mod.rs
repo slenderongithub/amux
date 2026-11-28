@@ -39,3 +39,10 @@ pub fn bind_keys(cx: &mut gpui::App) {
     workspace::bind_keys(cx);
     cx.bind_keys([gpui::KeyBinding::new("cmd-q", Quit, None)]);
 }
+
+/// Quits the app, stopping every engine it started first and waiting for them: `cx.quit()`
+/// ends the process before any quit hook or drop runs, which left engines behind.
+pub fn quit(cx: &mut gpui::App) {
+    crate::core::process::stop_all();
+    cx.quit();
+}

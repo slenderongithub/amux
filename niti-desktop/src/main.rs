@@ -11,7 +11,9 @@ fn main() {
         assets::load_fonts(cx);
         workspace::init_globals(cx);
         ui::bind_keys(cx);
-        cx.on_action(|_: &ui::Quit, cx| cx.quit());
+        cx.on_action(|_: &ui::Quit, cx| ui::quit(cx));
+        // Any other way out (the last window closing, the system) still stops the engines.
+        cx.on_app_quit(|_| async { niti_desktop::core::process::stop_all() }).detach();
         cx.on_action(|_: &workspace::NewWindow, cx| app::open_window(None, cx));
         workspace::set_menus(cx);
         app::open_window(initial.clone(), cx);
