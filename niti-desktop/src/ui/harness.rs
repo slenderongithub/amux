@@ -468,6 +468,30 @@ async fn demo_walk(this: WeakEntity<Workspace>, cx: &mut AsyncApp) {
     }
     wait(1500, cx).await;
 
+    // NITI_DESKTOP_DEMO=live: no pictures; the scene keeps moving until the window is closed, for
+    // recording by hand.
+    if std::env::var("NITI_DESKTOP_DEMO").is_ok_and(|v| v == "live") {
+        let mut last = None;
+        loop {
+            beat += 1;
+            let b = beat;
+            let alive = this
+                .update(cx, |w, cx| {
+                    // The engine's own catalogue can land when Models opens; put the demo's back.
+                    if w.page == Page::Models && last != Some(Page::Models) {
+                        super::demo::catalog_again(w, cx);
+                    }
+                    last = Some(w.page);
+                    super::demo::tick(w, b, cx);
+                })
+                .is_ok();
+            if !alive {
+                return;
+            }
+            wait(700, cx).await;
+        }
+    }
+
     // Pictures: every page, both appearances, and the views worth a picture of their own.
     for dark in [true, false] {
         set_theme(dark, cx);

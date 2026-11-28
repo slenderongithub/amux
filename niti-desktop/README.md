@@ -100,6 +100,7 @@ bun scripts/tour.ts /tmp/niti-tour  # the same walk, photographing every page, s
                                     # (brings the window forward per shot: covered windows don't redraw)
 bun scripts/demo.ts [out]           # promo pictures and recordings: six agents of placeholder work
 bun scripts/demo.ts [out] --photos  # the same pictures, without the recordings
+bun scripts/demo.ts --live           # the filled app, still moving, to use and record by hand
 ```
 
 The live and smoke checks use the repo's scripted model (`scripts/e2e/fakellm.ts`) and the

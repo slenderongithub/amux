@@ -4,13 +4,15 @@
 // graph. Pictures and recordings are of the app's own window only (screencapture -l, and
 // scripts/wincap.swift on ScreenCaptureKit), so nothing else on screen gets in. Nothing reaches a model; none of your state is touched.
 //   cargo build && bun scripts/demo.ts [out-dir] [--photos]   (default ~/Downloads/niti-promo;
-//   --photos skips the recordings)
+//   --photos skips the recordings; --live opens the filled app, still moving, to use and record by
+//   hand, and takes no pictures)
 import { mkdirSync, writeFileSync, existsSync, rmSync, renameSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { fixture } from "../../niti-app/scripts/fixture";
 
 const photosOnly = process.argv.includes("--photos");
+const live = process.argv.includes("--live");
 const out = process.argv.slice(2).find((a) => !a.startsWith("--")) ?? join(homedir(), "Downloads/niti-promo");
 mkdirSync(join(out, "photos"), { recursive: true });
 mkdirSync(join(out, "videos"), { recursive: true });
@@ -116,11 +118,17 @@ Bun.spawnSync(["git", "-c", "user.email=demo@niti.local", "-c", "user.name=demo"
 
 const bin = join(import.meta.dir, "../target/debug/niti-desktop");
 const app = Bun.spawn([bin, project], {
-  env: { ...process.env, ...fx.env, NITI_DESKTOP_PREFS: join(fx.state, "desktop.json"), NITI_DESKTOP_DEMO: photosOnly ? "photos" : "1" },
+  env: { ...process.env, ...fx.env, NITI_DESKTOP_PREFS: join(fx.state, "desktop.json"), NITI_DESKTOP_DEMO: live ? "live" : photosOnly ? "photos" : "1" },
   stdin: "pipe",
-  stdout: "pipe",
-  stderr: "pipe",
+  stdout: live ? "ignore" : "pipe",
+  stderr: live ? "ignore" : "pipe",
 });
+if (live) {
+  console.log("niti is open with the demo; quit it (⌘Q) when you're done.");
+  await app.exited;
+  fx.stop();
+  process.exit(0);
+}
 const timer = setTimeout(() => app.kill(), 900_000);
 const bounds = () => {
   const s = Bun.spawnSync([winid, "-b", String(app.pid)]).stdout.toString().trim().split(" ").map(Number);
