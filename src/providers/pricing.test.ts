@@ -18,6 +18,10 @@ test("provider-prefixed ids (OpenRouter) are priced on the model half", () => {
 
 test("local runtimes are free whatever they name their model", () => {
   expect(priceFor("ollama", "llama3.3")).toEqual({ input: 0, output: 0 });
+  expect(priceFor("lmstudio", "qwen2.5-coder")).toEqual({ input: 0, output: 0 });
+  // niti's own runtime: a local Qwen is not billed as cloud Qwen by its name prefix.
+  expect(priceFor("local", "unsloth/Qwen3.5-9B-GGUF:Q4_K_M")).toEqual({ input: 0, output: 0 });
+  expect(costOf("local", "unsloth/Qwen3.5-9B-GGUF:Q4_K_M", 1_000_000, 1_000_000).usd).toBe(0);
 });
 
 test("an unknown model reports unpriced rather than guessing", () => {

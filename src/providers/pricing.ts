@@ -82,15 +82,16 @@ const PRICES: Record<string, Price> = {
 };
 
 // Local runtimes bill nothing, whatever model name they serve — a locally-hosted llama costing
-// $0.59/Mtok would be plainly wrong, and "—" would be too.
-const FREE_PROVIDERS = new Set(["ollama", "lmstudio"]);
+// $0.59/Mtok would be plainly wrong, and "—" would be too. Every provider the catalog files under
+// "local": a hand-kept list once missed niti's own runtime, and a local Qwen was billed as cloud Qwen.
+const isLocal = (provider: string) => Object.hasOwn(CATALOG, provider) && CATALOG[provider]!.category === "local";
 
 // Prices from the live model registry (see live-catalog.ts), keyed "provider/model" — the most
 // current figure for a model, consulted before the build-time snapshot and the prefix table.
 export const LIVE_PRICES = new Map<string, Price>();
 
 export function priceFor(provider: string, model: string): Price | undefined {
-  if (FREE_PROVIDERS.has(provider)) return { input: 0, output: 0 };
+  if (isLocal(provider)) return { input: 0, output: 0 };
   const live = LIVE_PRICES.get(`${provider}/${model}`);
   if (live) return live;
   // Exact match from models.dev first — it knows the actual per-model price, including for names
