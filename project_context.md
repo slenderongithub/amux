@@ -128,6 +128,14 @@ in one disappears from the others (the core answers by id; a second answer gets 
    `shell_kill({id})` stops it and its children. At most 4 per run, 200k characters of unread output
    each (newest kept), 30 minutes at most, and every one is stopped when the run that started it
    ends (per run, not per agent: a review loop ending never stops its task's server).
+   **Hooks** (`agent/hooks.ts`, agents.yaml `hooks:`): commands a project runs in the loop, shaped
+   like Claude Code's (JSON on stdin, a tool-name matcher, exit 2 or `{"decision":"block"}` to
+   block). `PreToolUse` runs once a call's arguments are checked, before anything is asked or run,
+   and can only stop it: a hook can never allow what the safety checks would ask about.
+   `PostToolUse` runs after a call succeeded and its stderr (on exit 2) or `additionalContext` is
+   appended to the result. `Stop` runs when a task would end and can send it back, at most 3 times a
+   run. A hook that fails to run is a warning, never a block. They come only from agents.yaml, which
+   is read once the folder is trusted and which an agent can't write without a person's yes.
    **Profiles** (`agent/profile.ts`): how the harness talks to a model. `standard` (cloud) is the
    above unchanged. `local` (provider `local`, `ollama`, `lmstudio`, or `profile: local` on the agent)
    is for 4–30B models on a laptop: a short `LOCAL_GUIDANCE` instead of `TOOL_GUIDANCE` (one call at a
@@ -369,6 +377,7 @@ agents:
     permissions: {tool: {pattern: allow|ask|deny}}
 permissions: {tool: {pattern: allow|ask|deny}}   # project default
 lsp: {name: {command, args?, extensions}} | false   # false: no servers started on their own
+hooks: {PreToolUse|PostToolUse|Stop: [{matcher?, command, timeout?}]}
 mcpServers: [{name, command, args?}]
 # options, all optional
 theme · auto · watch · instructions: [files] · maxTurns · maxAgents · worktree · verify: [cmds]|false

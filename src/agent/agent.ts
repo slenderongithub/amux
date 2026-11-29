@@ -37,6 +37,7 @@ import { withBriefs } from "./briefs.ts";
 import { editDiagnostics, wholeFileHint, type DiagMemory } from "./feedback.ts";
 import { parsePatch, applyChunks, minimalEdit, PatchError, unwrapPatch } from "../tools/patch.ts";
 import { Background } from "../tools/background.ts";
+import { runHooks, MAX_STOP_BLOCKS, type Hooks, type HookResult } from "./hooks.ts";
 
 const SHELL_OPERATORS = new Set(["&&", "||", "|", ";", ">", ">>", "<", "&", "2>&1", "2>/dev/null", ">/dev/null", "1>&2", "|&"]);
 
@@ -441,6 +442,7 @@ interface AgentDeps {
   settings?: RuntimeSettings; // live toggles (auto-compact, thinking mode); absent → defaults
   permissionLayers?: PermissionRules[]; // project-level policy (and --auto), consulted after the agent's own
   lsp?: LspRegistry; // present → diagnostics/hover tools, alongside (not instead of) MCP
+  hooks?: Hooks; // agents.yaml `hooks:`: commands run before and after tool calls and before a task ends
   onWrite?: (relPath: string) => void; // called just before a file write, so the watcher can ignore our own echo
   sandbox?: boolean; // run `shell` inside the OS sandbox (sandbox.ts); on unless agents.yaml says `sandbox: false`
   maxTurns?: number; // tool-loop cap for this agent; defaults to MAX_TURNS
@@ -502,6 +504,7 @@ export class Agent {
   private audit?: AuditLog;
   private settings: RuntimeSettings;
   private permissionLayers: PermissionRules[];
+  private hooks?: Hooks;
   private lsp?: LspRegistry;
   private onWrite?: (relPath: string) => void;
   private sandbox: boolean;
@@ -557,6 +560,7 @@ export class Agent {
     this.settings = deps.settings ?? defaultSettings();
     this.permissionLayers = deps.permissionLayers ?? [];
     this.lsp = deps.lsp;
+    this.hooks = deps.hooks;
     this.onWrite = deps.onWrite;
     this.sandbox = deps.sandbox ?? false;
     this.shouldStop = deps.shouldStop;
@@ -640,6 +644,7 @@ export class Agent {
     let warned = false;
     let quotaWarned = false;
     let verifyRounds = 0;
+    let stopBlocks = 0; // times a Stop hook sent the task back (hooks.ts)
     const stall = new StallGuard();
     const guard = this.profile.repeatGuard;
     const repeat = guard ? new RepeatGuard(guard.nudge, guard.stop) : undefined;
@@ -851,6 +856,17 @@ export class Agent {
                 return { outcome: "unverified", text: finalText, error };
               }
               this.bus.publish({ agentId: id, type: "thought", payload: "verification passed", time: Date.now() });
+            }
+            // The project's Stop hooks get the last word on whether the task is finished.
+            if (this.hooks?.Stop?.length && stopBlocks < MAX_STOP_BLOCKS && i < this.maxTurns - 1) {
+              const h = await runHooks(this.hooks, "Stop", { agent_id: id, task, last_assistant_message: finalText, stop_hook_active: stopBlocks > 0 }, this.root);
+              this.hookErrors(h);
+              if (h.block) {
+                stopBlocks++;
+                this.bus.publish({ agentId: id, type: "warning", payload: `a project hook sent the task back: ${h.block.split("\n")[0]}`, time: Date.now() });
+                this.push(turns, { role: "user", text: `[niti: a project hook checked the work before the task could end, and says it isn't finished:\n${h.block}\nFix that, then finish.]` }, sessionId);
+                continue;
+              }
             }
             if (sessionId) this.store?.setStatus(sessionId, "done");
             this.bus.publish({ agentId: id, type: "done", payload: "", time: Date.now() });
@@ -1635,7 +1651,7 @@ export class Agent {
     const started = Date.now();
     this.openCalls.add(call.id);
     try {
-      return await this.execToolInner(call, allowed, ctx, started);
+      return await this.afterHooks(call, await this.execToolInner(call, allowed, ctx, started));
     } finally {
       if (this.openCalls.delete(call.id)) {
         this.bus.publish({ agentId: this.config.id, type: "tool_end", payload: call.name, time: Date.now(), callId: call.id, phase: "end", tool: call.name, ok: true, durationMs: Date.now() - started });
@@ -1719,6 +1735,12 @@ export class Agent {
       canonicalizeShellCall(call, this.profile.shellLines);
     } catch (err) {
       return `error: ${err instanceof Error ? err.message : err}`;
+    }
+    // A project's PreToolUse hooks see the call as it will run, and may only stop it (hooks.ts).
+    if (this.hooks?.PreToolUse?.length) {
+      const h = await runHooks(this.hooks, "PreToolUse", { agent_id: id, tool_name: call.name, tool_input: call.input, tool_use_id: call.id }, this.root, call.name);
+      this.hookErrors(h);
+      if (h.block) return refuse(`error: a project hook blocked this ${call.name} call: ${h.block}`, `${call.name}: blocked by a project hook`);
     }
     // niti's own folder holds the session, the team and the plan — nothing a local agent's task
     // needs, and reading it cost one real run a dozen turns.
@@ -2053,6 +2075,19 @@ export class Agent {
       if (extra && step.name !== "shell") notes.push(extra);
     }
     return `Success. Updated the following files:\n${done.join("\n")}${notes.length ? `\n\n${notes.join("\n\n")}` : ""}`;
+  }
+
+  // A successful call's PostToolUse hooks: what they say is added to the result the model reads.
+  private async afterHooks(call: ToolCall, output: string): Promise<string> {
+    if (!this.hooks?.PostToolUse?.length || /^(error:|not approved$|denied by )/.test(output)) return output;
+    const h = await runHooks(this.hooks, "PostToolUse", { agent_id: this.config.id, tool_name: call.name, tool_input: call.input, tool_use_id: call.id, tool_response: output.slice(0, 20_000) }, this.root, call.name);
+    this.hookErrors(h);
+    return h.context.length ? `${output}\n\n[project hook]\n${h.context.join("\n")}` : output;
+  }
+
+  // A hook that failed to run is the project's problem to see, not the model's to work around.
+  private hookErrors(h: HookResult): void {
+    for (const e of h.errors) this.bus.publish({ agentId: this.config.id, type: "warning", payload: e, time: Date.now() });
   }
 
   // When this agent last saw each file (read it whole or in part, or wrote it), by its modification

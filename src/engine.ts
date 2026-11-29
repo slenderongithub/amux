@@ -4,6 +4,7 @@ import { sandboxKind } from "./sandbox.ts";
 import { Agent, type AgentConfig } from "./agent/agent.ts";
 import { detectChecks, parseChecks } from "./agent/verify.ts";
 import { environmentSection } from "./agent/environment.ts";
+import type { Hooks } from "./agent/hooks.ts";
 import { repoMapSection } from "./agent/repomap.ts";
 import { steeringFor } from "./agent/steering.ts";
 import { Bus } from "./events/bus.ts";
@@ -61,6 +62,8 @@ interface EngineOptions {
   repoMap?: boolean;
   // false → no environment snapshot (date, platform, git, installed runtimes) in the system prompt.
   environment?: boolean;
+  // agents.yaml `hooks:`, given to every agent (src/agent/hooks.ts).
+  hooks?: Hooks;
   // false → shell commands run without the OS sandbox (src/sandbox.ts). On by default.
   sandbox?: boolean;
   // Saves the roster after a live model switch, so it survives a restart (saveAgents, from the
@@ -262,6 +265,7 @@ export class Engine {
         permissionLayers,
         settings: this.settings,
         lsp: opts.lsp,
+        hooks: opts.hooks,
         onWrite: (path) => this.watcher?.markSelfWrite(path),
         sandbox: opts.sandbox !== false,
         maxTurns: opts.maxTurns,

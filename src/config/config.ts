@@ -1,3 +1,4 @@
+import { parseHooks, type Hooks } from "../agent/hooks.ts";
 import { readFileSync, existsSync, writeFileSync, mkdirSync, renameSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve as resolvePath } from "node:path";
@@ -175,6 +176,11 @@ export function loadLspServers(path = CONFIG): LspServerConfig[] {
     if (typeof s.command !== "string" || !extensions.length) return [];
     return [{ name, command: s.command, args: Array.isArray(s.args) ? (s.args as string[]) : undefined, extensions }];
   });
+}
+
+// `hooks:` (src/agent/hooks.ts): commands run before and after tool calls and before a task ends.
+export function loadHooks(path = CONFIG): Hooks | undefined {
+  return parseHooks(readConfig(path).hooks, path);
 }
 
 // `lsp: false` turns off starting the project's installed language servers on their own

@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { Engine } from "../engine.ts";
-import { loadAgents, loadMcpServers, loadPermissions, loadLspServers, lspDetection, loadOptions, loadInstructions, saveAgents, type NitiOptions } from "../config/config.ts";
+import { loadAgents, loadMcpServers, loadPermissions, loadLspServers, lspDetection, loadHooks, loadOptions, loadInstructions, saveAgents, type NitiOptions } from "../config/config.ts";
 import type { AgentConfig } from "../agent/agent.ts";
 import { LspRegistry } from "../lsp/registry.ts";
 import { detectLspServers } from "../lsp/detect.ts";
@@ -45,6 +45,7 @@ export async function buildEngine(o: { configs: AgentConfig[]; interactive: bool
     settings: { autoCompact: options.autoCompact, thinkingMode: options.thinkingMode },
     auto: o.auto || options.auto,
     lsp: lspRegistry(),
+    hooks: loadHooks(),
     watch: options.watch ?? o.watch,
     maxTurns: options.maxTurns,
     approvalTimeoutMs: options.approvalTimeout === undefined ? undefined : options.approvalTimeout * 1000,
