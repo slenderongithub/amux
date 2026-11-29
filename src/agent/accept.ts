@@ -88,6 +88,19 @@ const read = (root: string, rel: string): string | undefined => {
 };
 
 // Project files by extension, bounded: depth 4, 400 files, never into dependency or build folders.
+// Whether a task makes something new rather than changing code that is already there: its words say
+// so, or the project held no code before this run (every code file in it is one this run wrote).
+// The site and server briefs, and the demand for a server niti can start, are about making one.
+// Given to a rename in an existing app ("the API results use the key customer") they had gpt-oss
+// write a server.js and a start script, and Gemma swap a fixture's items for invented coffee data.
+const MAKES = /\b(build|create|make|write|set up|setup|scaffold|add|implement|develop|generate|new|design|redesign|style|restyle)\b/i;
+const PROJECT_CODE = [".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".py", ".html", ".go", ".rs", ".rb"];
+export function buildsNew(own: string, root: string | undefined, written: string[] = []): boolean {
+  if (MAKES.test(own) || !root) return true;
+  const mine = new Set(written);
+  return projectFiles(root, PROJECT_CODE, 200).every((f) => mine.has(f));
+}
+
 function projectFiles(root: string, exts: string[], max = 400): string[] {
   const out: string[] = [];
   const walk = (dir: string, depth: number) => {
@@ -281,7 +294,7 @@ async function serverChecks(root: string, written: string[], task: string, sandb
   const own = ownPart(task);
   const wantsServer = /\b(server|api|backend|endpoint|express|flask|fastapi|package\.json|start script)\b/i.test(own) || DEPLOY_WORDS.test(own);
   if (!start) {
-    if (wantsServer && (written.some((f) => CODE_FILE.test(f)) || isIntegration(task))) {
+    if (wantsServer && (isIntegration(task) || (written.some((f) => CODE_FILE.test(f)) && buildsNew(own, root, written)))) {
       const has = existsSync(join(root, "package.json"));
       checks.push({ name: "a server that starts", ok: false, grade: "must", detail: `There's no way to start the server: ${has ? "package.json has no \"start\" script" : "no package.json with a \"start\" script"} and no server file that listens on a port. Add one (e.g. "scripts": { "start": "node server.js" }).` });
     }

@@ -8,7 +8,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { frontmatter } from "../skills/skills.ts";
-import { isIntegration, ownPart, serverIsTheirs } from "./accept.ts";
+import { buildsNew, isIntegration, ownPart, serverIsTheirs } from "./accept.ts";
+
+const BUILD_BRIEFS = new Set(["web-page", "server-api", "deploy"]);
 
 interface Brief {
   name: string;
@@ -74,7 +76,10 @@ export const BRIEFS: Brief[] = [
 export function briefsFor(task: string, root?: string): { name: string; text: string }[] {
   const words = isIntegration(task) ? task : ownPart(task);
   const theirs = serverIsTheirs(task);
-  return BRIEFS.filter((b) => b.when.test(words) && !(theirs && (b.name === "server-api" || b.name === "deploy"))).map((b) => ({ name: b.name, text: override(root, b.name) ?? b.text }));
+  // The site, server and deploy briefs say how to make one; a fix or a rename in an existing project
+  // isn't asked to (accept.ts buildsNew), and "page" there is as likely a page of results.
+  const makes = buildsNew(words, root);
+  return BRIEFS.filter((b) => b.when.test(words) && !(theirs && (b.name === "server-api" || b.name === "deploy")) && (makes || !BUILD_BRIEFS.has(b.name))).map((b) => ({ name: b.name, text: override(root, b.name) ?? b.text }));
 }
 
 function override(root: string | undefined, name: string): string | undefined {

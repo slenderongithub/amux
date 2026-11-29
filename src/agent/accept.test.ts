@@ -177,6 +177,24 @@ test("briefs: a task gets the ones its own part calls for, and a project can rew
   expect(withBriefs("restyle the landing page", root)).not.toContain("Google Fonts");
 });
 
+// The site, server and deploy briefs, and the demand for a startable server, are about making one.
+test("a fix or a rename in an existing project gets no build briefs and isn't asked for a server", async () => {
+  const { briefsFor } = await import("./briefs.ts");
+  const app = project({ "package.json": "{}", "src/api/clients.js": "export const getClient = () => 1;\n", "src/clients/index.js": "export const x = 1;\n" });
+  const rename = 'Rename clients to customers: move src/api/clients.js to src/api/customers.js; the API results use the key customer.';
+  expect(briefsFor(rename)).toEqual([{ name: "server-api", text: expect.any(String) }]); // no project to go by
+  expect(briefsFor(rename, app)).toEqual([]);
+  // "page" of results and "npm start" are not a site and a new server.
+  expect(briefsFor("GET /api/items?page=2 skips items (npm start runs the server). Find the cause and fix it.", app)).toEqual([]);
+  // Asked to make one, or nothing there yet: the briefs apply.
+  expect(briefsFor("Add a page that lists the customers, served by the API", app).map((b) => b.name)).toEqual(["web-page", "server-api"]);
+  expect(briefsFor("A REST API for todos", project({ "README.md": "todo" })).map((b) => b.name)).toEqual(["server-api"]);
+  // The rename wrote code but no server: nothing demands one.
+  writeFileSync(join(app, "src/api/customers.js"), "export const getCustomer = () => 1;\n");
+  const r = await acceptWork(app, { task: rename, written: ["src/api/customers.js"] });
+  expect(r.checks.some((c) => c.name === "a server that starts")).toBe(false);
+});
+
 test("a contact form's 'Your name' label is real copy, not a placeholder", async () => {
   const root = project({ "index.html": page('<h1>Bean There</h1><form><label>Your name <input name="name" placeholder="Jane"></label><label>Your email <input type="email"></label></form>'), "styles.css": RICH_CSS });
   const r = await acceptWork(root, { task: TASK, written: ["index.html", "styles.css"] });

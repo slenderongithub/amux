@@ -205,7 +205,10 @@ in one disappears from the others (the core answers by id; a second answer gets 
    part calls for. They are `web-page` (palette as variables, a Google Fonts pair, hero, spacing
    scale, responsive grid, hover and focus states, real copy), `server-api` (built-in modules,
    `PORT`, serve the site and `/api/` JSON, a start script), `deploy` (package.json, README run and
-   deploy steps), `tests` and `cli`. Each pairs with the checks above. A project replaces one with
+   deploy steps), `tests` and `cli`. Each pairs with the checks above. The first three, and the
+   check that a server can be started, apply only when the task makes something (its words: build,
+   create, add, style…) or the project had no code before the run (`accept.ts buildsNew`): a fix
+   or a rename in an existing app isn't told how to make a site or a server. A project replaces one with
    `.niti/skills/<name>/SKILL.md`. An
    engine that dies
    under a request (the MLX server's generation thread) is restarted and the request retried once;
