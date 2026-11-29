@@ -166,6 +166,11 @@ test("without a language server, a JS or TS file that won't compile says so righ
   expect(compileCheck("b.ts", "let x: number = ;\n")).toContain("b.ts:1:");
   expect(compileCheck("c.tsx", "export const A = () => <div>{1}</div>;\n")).toBe("");
   expect(compileCheck("d.md", "const x = 1; x = 2;")).toBe(""); // not code niti compiles
+  // A function declared twice: legal in a script, refused by Node in a module.
+  expect(compileCheck("e.js", "export function g() {}\n\nfunction h() {}\nexport function g() {}\n")).toContain('e.js:4:1 "g" has already been declared (first at line 1)');
+  expect(compileCheck("f.js", "function g() {}\nfunction g() {}\n")).toBe(""); // a script: legal
+  expect(compileCheck("g.js", "export function g() {\n  function h() {}\n}\nfunction k() {\n  function h() {}\n}\n")).toBe(""); // nested, not top level
+  expect(compileCheck("h.ts", "export function f(a: string): string;\nexport function f(a: number): number;\nexport function f(a: any) { return a; }\n")).toBe(""); // overloads
   const root = mkdtempSync(join(tmpdir(), "niti-fb-"));
   const seen: Turn[][] = [];
   await new Agent(cfg, scripted([{ name: "write_file", input: { path: "src/total.js", content: "export function total(c) {\n  const t = 10;\n  if (c) t = t * 0.9;\n  return t;\n}\n" } }], seen), new Bus(), { root }).run("go");

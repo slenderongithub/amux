@@ -74,7 +74,7 @@ export function compileCheck(rel: string, content: string): string {
   if (!loader) return "";
   try {
     new Bun.Transpiler({ loader }).transformSync(content);
-    return "";
+    return twiceDeclared(rel, content);
   } catch (err) {
     const list = ((err as { errors?: unknown[] })?.errors ?? [err]) as { message?: string; position?: { line?: number; column?: number; lineText?: string } }[];
     const shown = list.slice(0, 3).map((m) => {
@@ -84,4 +84,22 @@ export function compileCheck(rel: string, content: string): string {
     });
     return `\n\n[niti: ${rel} won't compile. Fix this before you move on:\n${shown.join("\n")}]`;
   }
+}
+
+// Bun's transpiler reads a .js file as a script, where a function declared twice is legal; in an ES
+// module (any file with import or export) Node refuses it: "Identifier 'x' has already been
+// declared". Qwen3.5-9B lost a task to exactly that, after a second `edit` re-added a helper.
+// Top-level declarations only: ones that start a line, as formatted code always writes them.
+function twiceDeclared(rel: string, content: string): string {
+  if (!/^\s*(import|export)\b/m.test(content)) return "";
+  const first = new Map<string, number>();
+  const lines = content.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const name = /^(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s*\*?\s*([\w$]+)/.exec(lines[i]!)?.[1];
+    if (!name || /;\s*$/.test(lines[i]!)) continue; // a TypeScript overload signature, not a body
+    const at = first.get(name);
+    if (at !== undefined) return `\n\n[niti: ${rel} won't run: ${rel}:${i + 1}:1 "${name}" has already been declared (first at line ${at}). Keep one of them.\n    ${lines[i]!.trim().slice(0, 160)}]`;
+    first.set(name, i + 1);
+  }
+  return "";
 }
