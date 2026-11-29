@@ -170,6 +170,8 @@ test("briefs: a task gets the ones its own part calls for, and a project can rew
   // The pages' builder gets no server brief when the server is a teammate's, however it mentions the API.
   expect(briefsFor(`create script.js that loads the menu from the API\n\nTeammates' files: backend owns server.js\n\n(Part of the request: ${goal})`).map((b) => b.name)).toEqual([]);
   expect(briefsFor("rename the variable x to count")).toEqual([]);
+  // A route module in an existing app is not a request for a server.
+  expect(briefsFor("Add a comments route that works the same way as the others, and make sure it is exported alongside them.")).toEqual([]);
   const root = project({ ".niti/skills/web-page/SKILL.md": "---\nname: web-page\ndescription: ours\n---\nUse our brand kit: --ink #111, Söhne." });
   expect(withBriefs("restyle the landing page", root)).toContain("Use our brand kit");
   expect(withBriefs("restyle the landing page", root)).not.toContain("Google Fonts");

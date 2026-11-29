@@ -32,7 +32,11 @@ export const BRIEFS: Brief[] = [
   },
   {
     name: "server-api",
-    when: /\b(server|api|endpoint|endpoints|backend|back-end|express|route|routes)\b/i,
+    // Not "route": a route module in an existing app, or a frontend router, is no request for a
+    // server. On a real 9B run "add a comments route like the others" in a TypeScript project got
+    // this brief and spent 60 turns building server.js, a page and start scripts nobody asked for.
+    // The acceptance checks' own wantsServer never counted "route" either.
+    when: /\b(server|api|endpoint|endpoints|backend|back-end|express)\b/i,
     text: `Build the server so it runs as-is (niti starts it to check):
 - Node: server.js with built-in modules only (http, fs, path) unless the task names a framework, so there is nothing to install. Listen on process.env.PORT || 3000.
 - Serve the site too: index.html at /, and styles.css, script.js and images with the right content-type. If a teammate makes the pages, serve their files; don't write them.
