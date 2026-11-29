@@ -640,7 +640,10 @@ export class Agent {
     this.push(turns, { role: "user", text: protocol ? withBriefs(task, this.root) : task }, sessionId);
     const onDelta = (text: string) =>
       this.bus.publish({ agentId: id, type: "delta", payload: text, time: Date.now() });
-    const context = contextWindow(this.config.provider, this.config.model);
+    // Re-read after every reply: a local model's real window is learned only once its server has
+    // loaded (runtime.ts learnContext), and before that this is the catalog's guess. Sizing tool
+    // results by the guess (16k) against a server holding 8k overflowed the next request.
+    let context = contextWindow(this.config.provider, this.config.model);
     let warned = false;
     let quotaWarned = false;
     let verifyRounds = 0;
@@ -707,6 +710,7 @@ export class Agent {
             this.bus.publish({ agentId: id, type: "message", payload: reply.text, time: Date.now() });
           }
           this.record(reply.usage, reply.rateLimit);
+          context = contextWindow(this.config.provider, this.config.model);
           if (reply.truncated) {
             this.cutOff(turns, reply, sessionId);
             continue;
@@ -1121,7 +1125,7 @@ export class Agent {
       forks: o.parent?.forks,
       checkBaseline: o.parent ? (o.parent.checkBaseline ??= new Map()) : undefined,
     };
-    const context = contextWindow(this.config.provider, this.config.model);
+    let context = contextWindow(this.config.provider, this.config.model); // re-read per reply, as in run()
     this.push(turns, { role: "user", text: prompt }, sessionId);
     // Only a question the user asked streams live (answer(): read-only, and nothing else of this
     // agent's is running). A fork or a reply to a teammate runs beside the agent's own task, under the
@@ -1140,6 +1144,7 @@ export class Agent {
         const reply = await this.send(turns, this.buildTools(allowed, ctx), onDelta);
         if (reply.text) text = reply.text;
         this.record(reply.usage, reply.rateLimit);
+        context = contextWindow(this.config.provider, this.config.model);
         if (reply.truncated) {
           this.cutOff(turns, reply, sessionId);
           continue;
