@@ -45,6 +45,14 @@ export interface Profile {
   wholeFileAfterMisses?: number;
   // write_file over an existing file is refused until the agent has read it as it now is.
   readBeforeOverwrite: boolean;
+  // shell takes a command line (pipes, &&, redirects), run by /bin/sh once every part of it parses
+  // and passes the checks (tools/shell-line.ts). Off: the literal-argv shell, whose refusals of
+  // shell syntax tell a small model to make one call per command.
+  shellLines: boolean;
+  // shell background: true starts a process and leaves it running, read with shell_output and
+  // stopped with shell_kill or at the end of the task (tools/background.ts). Off locally: niti
+  // starts and checks a local agent's servers itself (accept.ts).
+  background: boolean;
 }
 
 export const STANDARD: Profile = {
@@ -66,6 +74,8 @@ export const STANDARD: Profile = {
   maxTurns: 30,
   editDiagnostics: 10,
   readBeforeOverwrite: true,
+  shellLines: true,
+  background: true,
 };
 
 // Short, imperative, one idea per line: the same conventions as TOOL_GUIDANCE (stay in the project,
@@ -82,7 +92,8 @@ Working habits:
 - Read a file before you change it. To change part of a file use 'edit', copying oldString exactly from what 'read_file' showed, without the line numbers. Use 'write_file' only for a new file.
 - Make one tool call at a time and look at its result before the next.
 - Never edit, skip or delete a test or a check to make it pass. Fix the code instead.
-- When everything the task asks for is in the files, call 'finish' with one sentence on what you made. Don't check it by hand first: niti runs its checks and the project's tests, and says what to fix.`;
+- If the project has tests, run them with shell once your change is in, and fix what fails.
+- When everything the task asks for is in the files, call 'finish' with one sentence on what you made. niti then runs its own checks and says what to fix.`;
 
 export const LOCAL: Profile = {
   name: "local",
@@ -110,6 +121,8 @@ export const LOCAL: Profile = {
   // Off until a local eval says otherwise: a refused write costs a small model a whole turn, and
   // the action protocol already keeps it to its own files.
   readBeforeOverwrite: false,
+  shellLines: false,
+  background: false,
 };
 
 // An explicit `profile:` wins. Otherwise the models served on this Mac — niti's own runtime, Ollama,

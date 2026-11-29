@@ -11,7 +11,7 @@ import type { SessionStore, SessionKind } from "../store/session-store.ts";
 import { toParts } from "../store/session-store.ts";
 import type { AuditLog } from "../store/audit-log.ts";
 import { resolve as resolvePermission, normalizePath, projectRelative, DEFAULT_RULES, SAFE_SHELL_RULES, type PermissionRules } from "../permissions.ts";
-import { runTool, toolSpecs, toSandboxCall, canonicalizeShellCall, startsServer, safePath, leavesProject, editDiff, writeFileDiff, applyAnchoredEdit, snippetDiff, diffHunks, summarizeResult, expandTools, WRITE_TOOLS, READ_ONLY_TOOLS, BUILTIN_TOOLS } from "../tools/tools.ts";
+import { runTool, toolSpecs, toSandboxCall, canonicalizeShellCall, shellCommands, shellRedirects, BACKGROUND_SPECS, startsServer, safePath, leavesProject, editDiff, writeFileDiff, applyAnchoredEdit, snippetDiff, diffHunks, summarizeResult, expandTools, WRITE_TOOLS, READ_ONLY_TOOLS, BUILTIN_TOOLS } from "../tools/tools.ts";
 import { lspToolSpecs, runLspTool, LSP_TOOLS } from "../tools/lsp-tools.ts";
 import { webToolSpecs, runWebTool, webSearchConfigured, WEB_TOOLS } from "../tools/web.ts";
 import { AUTO_RULES } from "../permissions.ts";
@@ -36,6 +36,7 @@ import { acceptMessage, acceptWork, isIntegration } from "./accept.ts";
 import { withBriefs } from "./briefs.ts";
 import { editDiagnostics, wholeFileHint, type DiagMemory } from "./feedback.ts";
 import { parsePatch, applyChunks, minimalEdit, PatchError, unwrapPatch } from "../tools/patch.ts";
+import { Background } from "../tools/background.ts";
 
 const SHELL_OPERATORS = new Set(["&&", "||", "|", ";", ">", ">>", "<", "&", "2>&1", "2>/dev/null", ">/dev/null", "1>&2", "|&"]);
 
@@ -146,10 +147,13 @@ interface Invocation {
 // The call itself and, behind a wrapper, every argument position after it as a possible command:
 // a wrapper's own flags and operands (`-n 1`, `60`, `FOO=1`) come first and vary by wrapper, so
 // rather than parse each one, every later position is judged as if the program started there.
+// A shell line (tools/shell-line.ts) is each of its commands, every one judged as if it ran alone.
 function invocations(input: Record<string, unknown>): Invocation[] {
-  const tokens = [String(input.command ?? ""), ...(Array.isArray(input.args) ? input.args.map(String) : [])];
-  const at = (k: number): Invocation => ({ command: tokens[k]!, base: tokens[k]!.split("/").pop() ?? tokens[k]!, argv: tokens.slice(k + 1) });
-  return WRAPPERS.has(at(0).base) ? tokens.map((_, k) => at(k)) : [at(0)];
+  return shellCommands(input).flatMap(({ command, args }) => {
+    const tokens = [command, ...args];
+    const at = (k: number): Invocation => ({ command: tokens[k]!, base: tokens[k]!.split("/").pop() ?? tokens[k]!, argv: tokens.slice(k + 1) });
+    return WRAPPERS.has(at(0).base) ? tokens.map((_, k) => at(k)) : [at(0)];
+  });
 }
 
 // Installing a named package runs code its author wrote (install scripts) and adds it to the
@@ -189,7 +193,12 @@ export function isPackageInstall(base: string, argv: string[]): boolean {
 }
 
 export function isDangerousShellCall(name: string, input: Record<string, unknown>): boolean {
-  return name === "shell" && invocations(input).some(isDangerous);
+  if (name !== "shell") return false;
+  // `cd elsewhere && git …` runs git in a folder whose .git/config (hooks, core.fsmonitor) niti
+  // never looked at: Claude Code asks for cd with git in one line for the same reason.
+  const bases = invocations(input).map((v) => v.base);
+  if (bases.includes("cd") && bases.includes("git")) return true;
+  return invocations(input).some(isDangerous);
 }
 
 function isDangerous({ command, base, argv }: Invocation): boolean {
@@ -232,7 +241,9 @@ function isDangerous({ command, base, argv }: Invocation): boolean {
 // can't wave it through either.
 export function leavesProjectRoot(name: string, input: Record<string, unknown>): boolean {
   if (name !== "shell") return false;
-  const parts = [String(input.command ?? ""), ...(Array.isArray(input.args) ? input.args.map(String) : [])];
+  // Every word of every command in a line, and the files it redirects to and from.
+  const { writes, reads } = shellRedirects(input);
+  const parts = [...shellCommands(input).flatMap((c) => [c.command, ...c.args]), ...writes, ...reads];
   // `--output=/abs` and `--file=../x` carry the path after the `=`, so check that half too.
   const paths = parts.flatMap((p) => (p.startsWith("-") && p.includes("=") ? [p.slice(p.indexOf("=") + 1)] : [p]));
   return paths.some((p) => /^\.\.([\\/]|$)/.test(p) || p.startsWith("/") || /^[a-zA-Z]:[\\/]/.test(p) || /[\\/]\.\.[\\/]/.test(p));
@@ -287,7 +298,10 @@ const PATH_TOOLS = new Set(["read_file", "write_file", "edit", "list_dir", "grep
 // A credential file — by a file tool's path, or anywhere in a shell call's arguments. Always asks:
 // reading one puts the secret into the model's context, and from there into a provider's logs.
 function touchesSecret(name: string, input: Record<string, unknown>, root = process.cwd()): boolean {
-  if (name === "shell") return invocations(input).some(({ command, argv }) => shellTouchesSecret(command, argv, root));
+  if (name === "shell") {
+    const { writes, reads } = shellRedirects(input);
+    return invocations(input).some(({ command, argv }) => shellTouchesSecret(command, argv, root)) || [...writes, ...reads].some((p) => isSecretPath(p, root));
+  }
   return PATH_TOOLS.has(name) && typeof input.path === "string" && isSecretPath(input.path, root);
 }
 
@@ -474,6 +488,7 @@ interface LoopCtx {
   forks?: { used: number }; // spawn_fork breadth, shared with the forks under this run
   diagnostics?: DiagMemory; // the language server's errors last reported per written file
   editMisses?: Map<string, number>; // `edit`s in a row whose oldString didn't match, per file
+  background?: Background; // processes this run started with shell background: true
 }
 
 export class Agent {
@@ -586,6 +601,16 @@ export class Agent {
   // someone else's), so reading them off shared fields let whichever finished last win — silently
   // turning a reviewer's "changes_requested" into an approval.
   async runDetailed(task: string, opts: RunOptions = {}): Promise<RunResult> {
+    // The processes this run starts in the background (cloud profile) end with it, however it ends.
+    const background = new Background();
+    try {
+      return await this.runLoop(task, opts, background);
+    } finally {
+      background.killAll();
+    }
+  }
+
+  private async runLoop(task: string, opts: RunOptions, background: Background): Promise<RunResult> {
     let finalText = "";
     let error = "";
     const id = this.config.id;
@@ -606,7 +631,7 @@ export class Agent {
     // no way to make it call one) is only given answers and reviews; forcing calls on it would fail
     // every turn.
     const protocol = this.profile.actionProtocol && this.localProbe()?.verdict !== "chat-only";
-    const ctx: LoopCtx = { askDepth, forkDepth: 0, sessionId, task, todos: [], forks: { used: 0 }, protocol };
+    const ctx: LoopCtx = { askDepth, forkDepth: 0, sessionId, task, todos: [], forks: { used: 0 }, protocol, background };
     // A local agent reads its task with the quality briefs it calls for (briefs.ts).
     this.push(turns, { role: "user", text: protocol ? withBriefs(task, this.root) : task }, sessionId);
     const onDelta = (text: string) =>
@@ -1328,7 +1353,7 @@ export class Agent {
     // entirely, so an agent restricted to `read_file` was still handed every write tool of every
     // configured MCP server — a field named allowedTools that did not bound the tools.
     // `"mcp"` in the list is the opt-in for "all of them", so the common case stays one word.
-    const specs = [...toolSpecs(allowed, { hashline: this.editFormat === "hashline", patch: this.editFormat === "patch" }), ...webToolSpecs(allowed, search), ...this.allowedMcpSpecs(allowed), ...lspToolSpecs(this.lsp)].filter((t) => !profile.dropTools.includes(t.name));
+    const specs = [...toolSpecs(allowed, { hashline: this.editFormat === "hashline", patch: this.editFormat === "patch", shellLines: profile.shellLines }), ...(profile.background && allowed.includes("shell") ? BACKGROUND_SPECS : []), ...webToolSpecs(allowed, search), ...this.allowedMcpSpecs(allowed), ...lspToolSpecs(this.lsp)].filter((t) => !profile.dropTools.includes(t.name));
     // Offered even once the breadth budget is spent — fork() refuses it at call time instead.
     // Dropping it mid-task changed the tool list, which sits first in Anthropic's cache prefix, so
     // the whole cached conversation was rewritten at 1.25× on the next call.
@@ -1667,6 +1692,14 @@ export class Agent {
     // undid the other's work, twice over, on a real run.
     const lane = ctx.protocol && (call.name === "write_file" || call.name === "edit") ? teammateFile(ctx.task ?? "", String(call.input.path ?? ""), this.config.id) : undefined;
     if (lane) return refuse(`error: ${lane.path} is ${lane.owner}'s part of this request — don't write it (or a copy of it elsewhere). Do your own part: if your code needs their file, use it where they put it (serve it from there, link it as it is); if you need something from ${lane.owner}, use send_message.`, `${lane.path} belongs to ${lane.owner}`);
+    // Reading or stopping a process this run started: no approval, it is the agent's own process.
+    if ((call.name === "shell_output" || call.name === "shell_kill") && this.profile.background && allowed.includes("shell")) {
+      const bg = ctx.background;
+      const pid = String(call.input.id ?? "");
+      this.bus.publish({ agentId: id, type: "tool_call", payload: `${call.name} ${pid}`, time: Date.now(), callId: call.id, phase: "start", tool: call.name });
+      if (!bg) return `error: no background processes in this conversation`;
+      return call.name === "shell_kill" ? bg.kill(pid) : await bg.read(pid, Number(call.input.wait_ms ?? 2000));
+    }
     // A patch is run as the edits and writes it amounts to, each through every gate below. A GPT model
     // also writes it as a shell command (`apply_patch <<'EOF' …`), as it would in Codex.
     if (call.name === "apply_patch" || (this.editFormat === "patch" && call.name === "shell" && /^\s*apply_patch\b/.test(String(call.input.command ?? "")))) {
@@ -1683,7 +1716,7 @@ export class Agent {
       if (stale) return refuse(`error: ${stale} — read_file it first${stale.includes("changed") ? " again" : ""}, then write it. To change part of it, use edit.`, `write_file ${call.input.path}: ${stale}`);
     }
     try {
-      canonicalizeShellCall(call);
+      canonicalizeShellCall(call, this.profile.shellLines);
     } catch (err) {
       return `error: ${err instanceof Error ? err.message : err}`;
     }
@@ -1763,6 +1796,8 @@ export class Agent {
       isDangerousShellCall(call.name, call.input) ||
       isEgressShellCall(call.name, call.input) ||
       isSensitiveConfigWrite(call.name, call.input, this.root) ||
+      // A shell line's redirect into .git/hooks or .niti is the same write as a write_file there.
+      (call.name === "shell" && shellRedirects(call.input).writes.some((p) => isSensitiveConfigWrite("write_file", { path: p }, this.root))) ||
       leavesProjectRoot(call.name, call.input) ||
       outside ||
       touchesSecret(call.name, call.input, this.root);
@@ -1795,7 +1830,7 @@ export class Agent {
     // grants it for the agent or the session, or a permissions: block allows it by name.
     const network = WEB_TOOLS.has(call.name);
     const layers = network ? this.permissionLayers.filter((l) => l !== AUTO_RULES) : this.permissionLayers;
-    const decision = resolvePermission([this.config.permissions, ...layers, SAFE_SHELL_RULES, DEFAULT_RULES], call.name, call.input, this.root);
+    const decision = this.permissionFor(call, [this.config.permissions, ...layers, SAFE_SHELL_RULES, DEFAULT_RULES]);
     // A deny is policy, not a question: it short-circuits without queuing an approval, and it holds
     // in headless mode too (where there is no approver and everything else would just run).
     if (decision === "deny") {
@@ -1879,7 +1914,9 @@ export class Agent {
             }
             this.onWrite?.(writeRel!); // the watcher keys on the *relative* path fs.watch reports
           }
-          output = await runTool(sandboxCall, allowed, this.root, { onOutput: this.streamOutput(call), allowOutside: outside && !!this.approve, sandbox: this.sandbox, network: this.profile.shellNetwork || approved, ...(this.profile.actionProtocol ? { serverMs: 15_000 } : {}), hashline: this.editFormat === "hashline", signal: this.signal() }); // allowOutside / network: only ever past a human's yes
+          output = sandboxCall.tool === "shell" && call.input.background === true && this.profile.background && ctx.background
+            ? await ctx.background.start(this.root, sandboxCall.command, sandboxCall.args, String(call.input.command ?? sandboxCall.command), { sandbox: this.sandbox, network: this.profile.shellNetwork || approved })
+            : await runTool(sandboxCall, allowed, this.root, { onOutput: this.streamOutput(call), allowOutside: outside && !!this.approve, sandbox: this.sandbox, network: this.profile.shellNetwork || approved, ...(this.profile.actionProtocol ? { serverMs: 15_000 } : {}), hashline: this.editFormat === "hashline", signal: this.signal() }); // allowOutside / network: only ever past a human's yes
           // Only once the write actually landed. runTool throws on a failed write (a missing
           // directory, an `edit` whose oldString didn't match), and checkpointing before it meant
           // every failed attempt pushed an undo entry for a change that never happened — /undo
@@ -2056,7 +2093,23 @@ export class Agent {
   // stall detector, so they can't disagree about whether an agent did anything.
   private changesFiles(call: ToolCall): boolean {
     if (WRITE_TOOLS.has(call.name) || (this.mcp?.has(call.name) ?? false)) return true;
-    return call.name === "shell" && resolvePermission([SAFE_SHELL_RULES], call.name, call.input, this.root) !== "allow";
+    return call.name === "shell" && this.permissionFor(call, [SAFE_SHELL_RULES]) !== "allow";
+  }
+
+  // The permission layers' decision for a call. A shell line is decided command by command, the
+  // strictest winning, so an allow for its first command (`npm test*`) never covers the rest, and
+  // a line that writes a file through a redirect is never waved through by the built-in read-only
+  // list: `echo x > src/app.js` is a write, whatever `echo *` says.
+  private permissionFor(call: ToolCall, layers: (PermissionRules | undefined)[]): "allow" | "ask" | "deny" {
+    if (call.name !== "shell" || call.input.line !== true) return resolvePermission(layers, call.name, call.input, this.root);
+    const own = shellRedirects(call.input).writes.length ? layers.filter((l) => l !== SAFE_SHELL_RULES) : layers;
+    const order = { allow: 0, ask: 1, deny: 2 } as const;
+    let worst: "allow" | "ask" | "deny" = "allow";
+    for (const c of shellCommands(call.input)) {
+      const d = resolvePermission(own, "shell", { command: c.command, args: c.args }, this.root);
+      if (order[d] > order[worst]) worst = d;
+    }
+    return worst;
   }
 
   // Current file contents, or undefined when the file doesn't exist yet / the path is invalid —

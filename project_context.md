@@ -109,6 +109,25 @@ in one disappears from the others (the core answers by id; a second answer gets 
    unique `edit` covering the change (`minimalEdit`, so the approval shows those lines), an add a
    `write_file`, a delete or the old side of a move an `rm`. A refusal stops the patch and says what
    landed. Paths stay inside the project. `editFormat: str_replace` opts a GPT model out.
+   **Shell lines** (`tools/shell-line.ts`, `profile.shellLines`, cloud models only): a `shell`
+   command string with shell syntax and no `args` is a command line, `npm test 2>&1 | tail -40` or
+   `cd web && npm run build`, run whole by `/bin/sh -c` once it parses: words and quotes, `&&`,
+   `||`, `;`, `|`, newlines, `>` `>>` `<` `N>&M`, and leading `NODE_ENV=`-style assignments from a
+   short safe list. Anything resolved at run time is refused with how to write it (`$`, backticks,
+   `( )`, `{a,b}`, `~`, a trailing `&`, heredocs, `|&` and `&>`, if/for/eval/source/export, `PATH=`
+   or `NODE_OPTIONS=`), fail-closed like Claude Code's and Codex's parsers. Every check runs on every
+   command (`shellCommands`) and every redirect target (`shellRedirects`): danger, egress, secrets,
+   leaving the project, a redirect into `.git/` or `.niti/`, and `cd` with `git` in one line
+   (Claude Code's bare-repo rule) all force a person's yes. Permissions decide each command, the
+   strictest winning, and a line that writes a file is never allowed by the built-in read-only
+   list. A local model keeps the literal-argv shell and its one-call-per-command refusals.
+   **Background processes** (`tools/background.ts`, `profile.background`, cloud only): `shell` with
+   `background: true` passes every gate a shell call does, then starts the process (same sandbox
+   and scrubbed environment) and answers after up to 3 s with its id and first output, the way
+   Codex's exec_command yields. `shell_output({id, wait_ms})` reads what it printed since, and
+   `shell_kill({id})` stops it and its children. At most 4 per run, 200k characters of unread output
+   each (newest kept), 30 minutes at most, and every one is stopped when the run that started it
+   ends (per run, not per agent: a review loop ending never stops its task's server).
    **Profiles** (`agent/profile.ts`): how the harness talks to a model. `standard` (cloud) is the
    above unchanged. `local` (provider `local`, `ollama`, `lmstudio`, or `profile: local` on the agent)
    is for 4–30B models on a laptop: a short `LOCAL_GUIDANCE` instead of `TOOL_GUIDANCE` (one call at a
