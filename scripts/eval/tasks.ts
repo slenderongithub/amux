@@ -13,17 +13,31 @@
 // Tasks marked `suite: "local"` aim at what small local models get wrong (losing track across
 // files, editing before finding). They run with --suite local, or by default under the local
 // profile; the default suite stays the original seven so cloud baselines stay comparable.
+// `suite: "hard"` (hard.ts) is the capability suite, graded by hidden tests: --suite hard.
 
 export interface Task {
   name: string;
   tests: "navigate" | "edit" | "verify" | "restraint" | "multistep";
-  suite?: "local";
+  suite?: "local" | "hard";
   files: Record<string, string>;
   prompt: string;
   // Returns null when the task passed, or a one-line reason it failed. `read` is project-relative
   // and returns undefined for a file that does not exist.
-  check: (read: (path: string) => string | undefined) => string | null;
+  check?: (read: (path: string) => string | undefined) => string | null;
+  // The hard suite's grading (grade.ts, hard.ts): files put back as they began before grading (the
+  // visible tests: editing one to pass buys nothing), hidden test files written into .eval-hidden/
+  // only after the agent stops, and commands run in the project that must all exit 0.
+  protect?: string[];
+  hidden?: Record<string, string>;
+  run?: string[][];
+  timeoutMs?: number; // per command in `run`; 60 s when unset
+  // The reference answer: files to write over the fixture. validate.ts proves the fixture fails and
+  // this passes, so a task can't be broken or ungradeable without anyone noticing.
+  solution?: Record<string, string>;
 }
+
+import { HARD_TASKS } from "./hard.ts";
+import { XL_TASKS } from "./hard-xl.ts";
 
 // No `scripts` block: detectChecks then finds nothing and these fixtures run without a
 // verification pass, which is what they are meant to measure. A `typecheck: tsc --noEmit` here
@@ -291,4 +305,6 @@ export const TASKS: Task[] = [
       return null;
     },
   },
+  ...HARD_TASKS,
+  ...XL_TASKS,
 ];

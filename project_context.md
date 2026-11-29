@@ -469,7 +469,20 @@ lead × worker on both engines (450 runs, about 4 minutes); `--only=<lead>,<work
 | Desktop app (unit, live, the real app's smoke, lints) | `cd niti-desktop && cargo test --lib && cargo test --test live && cargo build && bun scripts/smoke.ts && cargo clippy --all-targets` |
 | Relay | `cd niti-relay && bun test && bunx tsc --noEmit` |
 | Mobile | `cd niti-mobile && npm run typecheck && bun test ./src && npx expo export --platform ios` |
-| Agent quality (before and after any agent-loop or tool change) | `bun run scripts/eval/run.ts --repeat 3` (cloud) · `--provider local --model <repo>:<quant>` or `--base-url <url> --profile local` (a local model; adds the `suite: local` tasks) |
+| Agent quality (before and after any agent-loop or tool change) | `bun run scripts/eval/run.ts --repeat 3` (cloud) · `--provider local --model <repo>:<quant>` or `--base-url <url> --profile local` (a local model; adds the `suite: local` tasks) · `--suite hard` (the capability suite below) |
+| The hard suite's graders (after adding or changing a hard task) | `bun scripts/eval/validate.ts` |
+
+The default seven eval tasks pass 21/21 on the cheapest Gemini, so they catch regressions but can't
+show an improvement. `--suite hard` (`scripts/eval/hard.ts`, 14 tasks, plus `hard-xl.ts`, 3 tasks the
+size SWE-Bench Pro selects for, with stated requirements) is the capability suite, built the
+SWE-bench way: hidden tests copied into `.eval-hidden/` only after the agent stops, testing only
+what the prompt asks; the project's own suite must still pass, run with its visible tests
+`protect`ed (put back as they began, so editing a test to pass buys nothing; `grade.ts`). Every
+task carries a reference `solution`, and `validate.ts` proves the untouched fixture fails, the
+solution passes, and emptying a protected test without fixing the code still fails.
+Calibration (2026-11-29, single runs): Ornith 9B local 10/14 on the 14; gemini-flash-lite 14/14 and
+5/6 on the XL three, at 50k and 84k tokens per pass, so for cloud models it measures cost and calls
+per task more than pass rate.
 
 ## Releasing
 

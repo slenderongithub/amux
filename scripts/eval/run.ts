@@ -4,6 +4,8 @@
 //   bun run scripts/eval/run.ts --provider google --model gemini-flash-latest
 //   bun run scripts/eval/run.ts --provider google --model gemini-flash-lite-latest --repeat 3
 //   bun run scripts/eval/run.ts --only navigate --keep
+//   bun run scripts/eval/run.ts --suite hard --repeat 3              (the capability suite, hidden tests)
+//   bun scripts/eval/validate.ts                                      (prove every hard task gradeable)
 //   bun run scripts/eval/run.ts --repeat 3 --save-tokens base.json   (then --gate-tokens base.json after a change)
 //   bun run scripts/eval/run.ts --repeat 3 --repo-map off            (A/B the map in the system prompt)
 //   bun run scripts/eval/run.ts --repeat 3 --edit-format hashline    (A/B anchored edits for this model)
@@ -36,6 +38,7 @@ import { repoMapSection } from "../../src/agent/repomap.ts";
 import { environmentSection } from "../../src/agent/environment.ts";
 import { costOf, inputIncludesCache } from "../../src/providers/pricing.ts";
 import { TASKS, type Task } from "./tasks.ts";
+import { grade } from "./grade.ts";
 
 const args = process.argv.slice(2);
 const flag = (name: string, fallback: string): string => {
@@ -230,8 +233,7 @@ async function runOne(task: Task): Promise<Attempt> {
   }
   usage.flushTools();
   const seconds = (Date.now() - started) / 1000;
-  const read = (p: string): string | undefined => (existsSync(join(dir, p)) ? readFileSync(join(dir, p), "utf8") : undefined);
-  const reason = task.check(read) ?? "";
+  const reason = grade(task, dir) ?? "";
   const totals = usage.totals();
   if (keep) console.log(`    fixture kept at ${dir}`);
   else rmSync(dir, { recursive: true, force: true });
@@ -262,9 +264,13 @@ function wilson(k: number, n: number): [number, number] {
   return [Math.round(Math.max(0, c - m) * 100), Math.round(Math.min(1, c + m) * 100)];
 }
 
-// --suite local|all: the local-model tasks run by default under the local profile, else only on request.
-const suite = flag("suite", profileFor({ provider, profile: profileName }).name === "local" ? "all" : "default");
-const inSuite = TASKS.filter((t) => suite === "all" || (suite === "local" ? t.suite === "local" : !t.suite));
+// --suite local|hard|all: the local-model tasks run by default under the local profile, else only on
+// request. The hard suite (hard.ts, graded by hidden tests) runs only when asked for, so the
+// default and local baselines stay comparable with runs from before it existed.
+const suite = flag("suite", profileFor({ provider, profile: profileName }).name === "local" ? "local+default" : "default");
+const inSuite = TASKS.filter((t) =>
+  suite === "all" ? true : suite === "hard" ? t.suite === "hard" : suite === "local" ? t.suite === "local" : suite === "local+default" ? t.suite !== "hard" : !t.suite,
+);
 const selected = only ? inSuite.filter((t) => t.tests === only || t.name.includes(only)) : inSuite;
 if (selected.length === 0) {
   console.error(`no tasks match '${only}'. Tasks: ${TASKS.map((t) => t.name).join(", ")}`);
