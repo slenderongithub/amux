@@ -62,3 +62,26 @@ function newOnly(errors: Diag[], before: string[]): Diag[] {
 export function wholeFileHint(path: string, misses: number): string {
   return `\n[niti: that is ${misses} edits to ${path} in a row that didn't match the file. Stop patching it: read_file ${path} once more, then call write_file with the complete new content of the file.]`;
 }
+
+// Without a language server, a JavaScript or TypeScript file is still compiled by Bun's own
+// transpiler, in-process, right after it is written: a syntax error, a const assigned to, a name
+// declared twice. Two different 9B models failed the same eval task on `const total = …; total =
+// total * 0.9`, an error nothing reported until the code ran. Costs nothing and needs no install.
+const LOADERS: Record<string, "js" | "jsx" | "ts" | "tsx"> = { js: "js", mjs: "js", cjs: "js", jsx: "jsx", ts: "ts", mts: "ts", cts: "ts", tsx: "tsx" };
+
+export function compileCheck(rel: string, content: string): string {
+  const loader = LOADERS[rel.split(".").pop()?.toLowerCase() ?? ""];
+  if (!loader) return "";
+  try {
+    new Bun.Transpiler({ loader }).transformSync(content);
+    return "";
+  } catch (err) {
+    const list = ((err as { errors?: unknown[] })?.errors ?? [err]) as { message?: string; position?: { line?: number; column?: number; lineText?: string } }[];
+    const shown = list.slice(0, 3).map((m) => {
+      const at = m.position?.line ? `${rel}:${m.position.line}:${m.position.column ?? 1} ` : `${rel}: `;
+      const text = m.position?.lineText?.trim();
+      return `${at}${m.message ?? String(m)}${text ? `\n    ${text.slice(0, 160)}` : ""}`;
+    });
+    return `\n\n[niti: ${rel} won't compile. Fix this before you move on:\n${shown.join("\n")}]`;
+  }
+}

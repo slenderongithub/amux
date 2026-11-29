@@ -94,7 +94,9 @@ in one disappears from the others (the core answers by id; a second answer gets 
    **Feedback on writes** (`agent/feedback.ts`): with a language server configured for the file, a
    `write_file` or `edit` result carries the errors it reports right after the change (errors only;
    the first write to a file lists all, later ones only what is new, by message; 10 at most, 5 for a
-   local model). A standard-profile agent that can read may `write_file` over an existing file only
+   local model). With no language server for it, a written JS/TS file is compiled by Bun's own
+   transpiler in-process (`compileCheck`): a syntax error, a const assigned to or a name declared
+   twice comes back with the line, for cloud and local agents alike. A standard-profile agent that can read may `write_file` over an existing file only
    once it has read it as it now is (`Agent.unseen`, by modification time, across the conversation;
    its own writes keep it current): otherwise the call is refused with "read it first". A local
    model's second `edit` in a row to one file that doesn't match is answered with the instruction
@@ -268,7 +270,7 @@ in one disappears from the others (the core answers by id; a second answer gets 
     its chat template renders `tools`. `fit.ts` says Runs well / Tight / Won't fit from the Mac's
     memory and the GPU working-set cap (about ⅔ of memory up to 36 GB, ¾ above), and `bestQuant` picks
     the download (Q4_K_M unless there's room to step up or a need to step down). `downloads.ts`
-    resumes with Range requests, verifies each file's sha256, and writes the manifest last, so only
+    resumes with Range requests', verifies each file's sha256, and writes the manifest last, so only
     whole models count as installed; it also saves the authors' `generation_config.json` sampling.
     `runtime.ts` starts one server per model on first use (127.0.0.1, a free port, a random `--api-key` only this core knows, `--jinja`,
     `--reasoning-format deepseek`, f16 KV cache because a quantized one hurts tool calls), one

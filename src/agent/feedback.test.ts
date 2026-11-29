@@ -2,7 +2,7 @@ import { test, expect } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { editDiagnostics, wholeFileHint, type DiagMemory } from "./feedback.ts";
+import { editDiagnostics, wholeFileHint, compileCheck, type DiagMemory } from "./feedback.ts";
 import { Agent, type AgentConfig } from "./agent.ts";
 import { Bus } from "../events/bus.ts";
 import type { Provider, Turn } from "../providers/provider.ts";
@@ -159,4 +159,17 @@ test("a local model's write_file is not held to it (off in the local profile)", 
   const local = { ...cfg, provider: "local", model: "m", profile: "local" as const };
   await new Agent(local, scripted([{ name: "write_file", input: { path: "a.txt", content: "new\n" } }], seen), new Bus(), { root }).run("go").catch(() => undefined);
   expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("new\n");
+});
+
+test("without a language server, a JS or TS file that won't compile says so right after the write", async () => {
+  expect(compileCheck("a.js", "export const f = (c) => { const t = 1; if (c) t = 2; return t; };\n")).toContain('a.js:1:47 Cannot assign to "t" because it is a constant');
+  expect(compileCheck("b.ts", "let x: number = ;\n")).toContain("b.ts:1:");
+  expect(compileCheck("c.tsx", "export const A = () => <div>{1}</div>;\n")).toBe("");
+  expect(compileCheck("d.md", "const x = 1; x = 2;")).toBe(""); // not code niti compiles
+  const root = mkdtempSync(join(tmpdir(), "niti-fb-"));
+  const seen: Turn[][] = [];
+  await new Agent(cfg, scripted([{ name: "write_file", input: { path: "src/total.js", content: "export function total(c) {\n  const t = 10;\n  if (c) t = t * 0.9;\n  return t;\n}\n" } }], seen), new Bus(), { root }).run("go");
+  expect(lastResult(seen)).toStartWith("wrote src/total.js");
+  expect(lastResult(seen)).toContain("src/total.js won't compile");
+  expect(lastResult(seen)).toContain("src/total.js:3:10");
 });
