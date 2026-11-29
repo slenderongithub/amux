@@ -1,3 +1,4 @@
+import { PATCH_DESCRIPTION } from "./patch.ts";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { lstatSync, realpathSync } from "node:fs";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
@@ -21,7 +22,7 @@ type ToolCall =
   | { tool: "grep"; pattern: string; path?: string; glob?: string; limit?: number; ignoreCase?: boolean };
 
 // Tools that mutate a file at `path` — the set the agent loop checkpoints and locks on.
-export const WRITE_TOOLS = new Set(["write_file", "edit"]);
+export const WRITE_TOOLS = new Set(["write_file", "edit", "apply_patch"]);
 
 // Tools that only look. The agent loop runs a turn's worth of these concurrently instead of one
 // round-trip at a time: four reads and a grep are independent, and serializing them was pure
@@ -1032,9 +1033,26 @@ const HASHLINE_SPECS: Record<string, ToolSpec> = {
   },
 };
 
-export function toolSpecs(allowed: string[], opts: { hashline?: boolean } = {}): ToolSpec[] {
-  return allowed.map((n) => (opts.hashline && HASHLINE_SPECS[n]) || SPECS[n]).filter((s): s is ToolSpec => Boolean(s));
+// patch: `apply_patch` stands where `edit` would (agent.ts runs it as edits and writes).
+export function toolSpecs(allowed: string[], opts: { hashline?: boolean; patch?: boolean } = {}): ToolSpec[] {
+  return allowed
+    .map((n) => (opts.patch && n === "edit" ? PATCH_SPEC : (opts.hashline && HASHLINE_SPECS[n]) || SPECS[n]))
+    .filter((s): s is ToolSpec => Boolean(s));
 }
+
+export const PATCH_SPEC: ToolSpec = {
+  name: "apply_patch",
+  description: PATCH_DESCRIPTION,
+  parameters: {
+    type: "object",
+    properties: { input: { type: "string", description: "The entire contents of the apply_patch command, from *** Begin Patch to *** End Patch" } },
+    required: ["input"],
+  },
+};
+
+// Appended after TOOL_GUIDANCE for a patch agent, whose 'edit' lines describe a tool it doesn't have.
+export const PATCH_GUIDANCE = `
+- To change files use 'apply_patch' rather than rewriting them: one patch may update, add, rename and delete several files. Copy its context lines exactly from what 'read_file' showed, without the line numbers. Use 'write_file' only to write a new file in full.`;
 
 // Provider tool-call → sandbox ToolCall. Throws on unknown tool (caught by the agent loop).
 // POSIX-style word splitting and nothing more: quotes group, backslashes escape, whitespace

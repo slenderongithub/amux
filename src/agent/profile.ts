@@ -11,6 +11,7 @@
 import { CATALOG } from "../providers/catalog.ts";
 import { TOOL_GUIDANCE } from "../tools/tools.ts";
 import type { RepoMapOptions } from "./repomap.ts";
+import { familyOf } from "./steering.ts";
 
 export type ProfileName = "standard" | "local";
 
@@ -37,6 +38,13 @@ export interface Profile {
   actionProtocol: boolean;
   // Turns a task may take when agents.yaml sets none. A local model makes one call a turn.
   maxTurns: number;
+  // Language-server errors appended to a write's result, at most this many (feedback.ts); 0 = none.
+  editDiagnostics: number;
+  // `edit`s in a row to one file whose oldString didn't match before the model is told to rewrite
+  // the file whole with write_file instead (feedback.ts). Unset: never.
+  wholeFileAfterMisses?: number;
+  // write_file over an existing file is refused until the agent has read it as it now is.
+  readBeforeOverwrite: boolean;
 }
 
 export const STANDARD: Profile = {
@@ -56,6 +64,8 @@ export const STANDARD: Profile = {
   shellNetwork: true,
   actionProtocol: false,
   maxTurns: 30,
+  editDiagnostics: 10,
+  readBeforeOverwrite: true,
 };
 
 // Short, imperative, one idea per line: the same conventions as TOOL_GUIDANCE (stay in the project,
@@ -94,6 +104,12 @@ export const LOCAL: Profile = {
   shellNetwork: false,
   actionProtocol: true,
   maxTurns: 60,
+  // Fewer: each one is read in full by a model with a 16–32k window.
+  editDiagnostics: 5,
+  wholeFileAfterMisses: 2,
+  // Off until a local eval says otherwise: a refused write costs a small model a whole turn, and
+  // the action protocol already keeps it to its own files.
+  readBeforeOverwrite: false,
 };
 
 // An explicit `profile:` wins. Otherwise the models served on this Mac — niti's own runtime, Ollama,
@@ -110,4 +126,13 @@ export function capInstructions(text: string, max: number): string {
   if (text.length <= max) return text;
   const cut = text.lastIndexOf("\n", max);
   return `${text.slice(0, cut > max * 0.6 ? cut : max)}\n\n[… the project instructions continue in the file named above — read it with read_file when the task needs it]`;
+}
+
+// The edit tool an agent gets. An explicit `editFormat:` wins. Otherwise a GPT model in the cloud
+// gets apply_patch, the format OpenAI trains it on ("we strongly recommend using our exact
+// apply_patch implementation", the Codex prompting guide); everyone else the str_replace edit. A
+// GPT model on this Mac (gpt-oss) keeps the local profile's edit until a local eval says otherwise.
+export function editFormatFor(cfg: { provider: string; model: string; profile?: ProfileName; editFormat?: "hashline" | "patch" | "str_replace" }): "hashline" | "patch" | "str_replace" {
+  if (cfg.editFormat) return cfg.editFormat;
+  return profileFor(cfg).name === "standard" && familyOf(cfg.provider, cfg.model) === "openai" ? "patch" : "str_replace";
 }

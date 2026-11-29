@@ -1,5 +1,6 @@
 import type { Provider, ToolCall, Turn, Usage } from "../providers/provider.ts";
 import { inputIncludesCache } from "../providers/pricing.ts";
+import { patchPaths } from "../tools/patch.ts";
 
 // A task's turn array grows with every tool round-trip; past a point the model starts ignoring
 // earlier instructions. compactTurns replaces everything but the most recent turns with one
@@ -89,6 +90,14 @@ function factsFrom(turns: Turn[]): string {
     for (const r of t.results) {
       const m = FILE_RESULT.exec(r.output.trim().split("\n")[0]!); // first line: a harness note may follow
       if (m) files.add(m[1]!);
+      // apply_patch: "Success. Updated the following files:" then "M path", "A path", "R old → new".
+      if (r.name === "apply_patch" && r.output.startsWith("Success.")) {
+        for (const line of r.output.split("\n").slice(1)) {
+          const p = /^[MAD] (.+)$/.exec(line)?.[1] ?? /^R .+ → (.+)$/.exec(line)?.[1];
+          if (p) files.add(p);
+          else if (line.trim() === "") break;
+        }
+      }
       // Only the most recent few, and only the first line: a stack trace re-pasted into every
       // later turn is how a context window fills up in the first place.
       if (r.output.startsWith("error:")) errors.push(`${r.name}: ${r.output.split("\n")[0]!.slice(0, 160)}`);
@@ -243,6 +252,11 @@ export function maskObservations(
         // The file changed on disk after these reads, so they no longer describe it.
         for (const stale of readsOfPath.get(path) ?? []) superseded.add(stale);
         readsOfPath.delete(path);
+      } else if (r.name === "apply_patch" && !r.output.startsWith("error:")) {
+        for (const p of patchPaths(String(call?.input.input ?? ""))) {
+          for (const stale of readsOfPath.get(norm(p)) ?? []) superseded.add(stale);
+          readsOfPath.delete(norm(p));
+        }
       }
     });
   }

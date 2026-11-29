@@ -18,12 +18,13 @@ import { AUTO_RULES } from "../permissions.ts";
 import { isSecretPath, shellTouchesSecret } from "../secrets.ts";
 import type { LspRegistry } from "../lsp/registry.ts";
 import { readFile, writeFile } from "node:fs/promises";
+import { statSync } from "node:fs";
 import { contextWindow } from "../providers/catalog.ts";
 import { costOf } from "../providers/pricing.ts";
 import { StallGuard, RepeatGuard, stallNudge, recurringNudge, repeatNudge } from "./stall.ts";
 import { condenseForModel, shellCommandLine } from "../tools/condense.ts";
 import { compactTurns, shouldAutoCompact, NOTES_BOARD_MARKER, promptTokens, resultBudgetChars, truncateMiddle, maskObservations } from "./context.ts";
-import { profileFor, type Profile } from "./profile.ts";
+import { profileFor, editFormatFor, type Profile } from "./profile.ts";
 import { checkArgs, extractTextToolCalls, salvageFiles, unknownToolMessage } from "./toolcalls.ts";
 import { LocalProvider, type TurnOptions } from "../local/provider.ts";
 import { getInstalled } from "../local/store.ts";
@@ -33,6 +34,8 @@ import { runChecks, checkSurface, enforcerFiles, taskEditsCheckFile, failureMess
 import { parseTodos, renderTodos, todoAck, type TodoItem } from "./todo.ts";
 import { acceptMessage, acceptWork, isIntegration } from "./accept.ts";
 import { withBriefs } from "./briefs.ts";
+import { editDiagnostics, wholeFileHint, type DiagMemory } from "./feedback.ts";
+import { parsePatch, applyChunks, minimalEdit, PatchError, unwrapPatch } from "../tools/patch.ts";
 
 const SHELL_OPERATORS = new Set(["&&", "||", "|", ";", ">", ">>", "<", "&", "2>&1", "2>/dev/null", ">/dev/null", "1>&2", "|&"]);
 
@@ -404,7 +407,9 @@ export interface AgentConfig {
   // "hashline": read_file tags each line ("12:a3|text") and edit takes those anchors instead of an
   // exact snippet. Opt-in per agent — it helps most on weaker / cheaper models; measure it with
   // scripts/eval before turning it on for a model (see applyAnchoredEdit in tools.ts).
-  editFormat?: "hashline";
+  // "patch": OpenAI's apply_patch in place of edit (the default for GPT models in the cloud, see
+  // editFormatFor). "str_replace": the plain edit, also for a GPT model.
+  editFormat?: "hashline" | "patch" | "str_replace";
   // How the harness talks to this model (src/agent/profile.ts). Unset: "local" for models on this
   // Mac (provider local, ollama, lmstudio, or a loopback baseURL), "standard" for everything else.
   profile?: "local" | "standard";
@@ -467,6 +472,8 @@ interface LoopCtx {
   todos?: TodoItem[]; // this loop's working checklist (the `todo` tool)
   todosLost?: boolean; // set when compaction summarized the todo call away, cleared once re-stated
   forks?: { used: number }; // spawn_fork breadth, shared with the forks under this run
+  diagnostics?: DiagMemory; // the language server's errors last reported per written file
+  editMisses?: Map<string, number>; // `edit`s in a row whose oldString didn't match, per file
 }
 
 export class Agent {
@@ -1321,7 +1328,7 @@ export class Agent {
     // entirely, so an agent restricted to `read_file` was still handed every write tool of every
     // configured MCP server — a field named allowedTools that did not bound the tools.
     // `"mcp"` in the list is the opt-in for "all of them", so the common case stays one word.
-    const specs = [...toolSpecs(allowed, { hashline: this.config.editFormat === "hashline" }), ...webToolSpecs(allowed, search), ...this.allowedMcpSpecs(allowed), ...lspToolSpecs(this.lsp)].filter((t) => !profile.dropTools.includes(t.name));
+    const specs = [...toolSpecs(allowed, { hashline: this.editFormat === "hashline", patch: this.editFormat === "patch" }), ...webToolSpecs(allowed, search), ...this.allowedMcpSpecs(allowed), ...lspToolSpecs(this.lsp)].filter((t) => !profile.dropTools.includes(t.name));
     // Offered even once the breadth budget is spent — fork() refuses it at call time instead.
     // Dropping it mid-task changed the tool list, which sits first in Anthropic's cache prefix, so
     // the whole cached conversation was rewritten at 1.25× on the next call.
@@ -1660,6 +1667,21 @@ export class Agent {
     // undid the other's work, twice over, on a real run.
     const lane = ctx.protocol && (call.name === "write_file" || call.name === "edit") ? teammateFile(ctx.task ?? "", String(call.input.path ?? ""), this.config.id) : undefined;
     if (lane) return refuse(`error: ${lane.path} is ${lane.owner}'s part of this request — don't write it (or a copy of it elsewhere). Do your own part: if your code needs their file, use it where they put it (serve it from there, link it as it is); if you need something from ${lane.owner}, use send_message.`, `${lane.path} belongs to ${lane.owner}`);
+    // A patch is run as the edits and writes it amounts to, each through every gate below. A GPT model
+    // also writes it as a shell command (`apply_patch <<'EOF' …`), as it would in Codex.
+    if (call.name === "apply_patch" || (this.editFormat === "patch" && call.name === "shell" && /^\s*apply_patch\b/.test(String(call.input.command ?? "")))) {
+      const text = call.name === "apply_patch" ? String(call.input.input ?? "") : [String(call.input.command), ...((call.input.args as unknown[]) ?? []).map(String)].join(" ");
+      this.openCalls.delete(call.id); // the files' own calls carry the start and end events
+      return this.applyPatch(text, call, allowed, ctx, started);
+    }
+    // Claude Code's rule: write_file may replace a file only once you have seen it as it is now.
+    // A model that rewrites a file from memory drops whatever it didn't remember, and the approval
+    // dialog's diff is the only thing standing between that and the disk.
+    // Only for an agent that can read: one given write_file alone is told what to write in full.
+    if (call.name === "write_file" && this.profile.readBeforeOverwrite && allowed.includes("read_file")) {
+      const stale = this.unseen(String(call.input.path ?? ""));
+      if (stale) return refuse(`error: ${stale} — read_file it first${stale.includes("changed") ? " again" : ""}, then write it. To change part of it, use edit.`, `write_file ${call.input.path}: ${stale}`);
+    }
     try {
       canonicalizeShellCall(call);
     } catch (err) {
@@ -1857,7 +1879,7 @@ export class Agent {
             }
             this.onWrite?.(writeRel!); // the watcher keys on the *relative* path fs.watch reports
           }
-          output = await runTool(sandboxCall, allowed, this.root, { onOutput: this.streamOutput(call), allowOutside: outside && !!this.approve, sandbox: this.sandbox, network: this.profile.shellNetwork || approved, ...(this.profile.actionProtocol ? { serverMs: 15_000 } : {}), hashline: this.config.editFormat === "hashline", signal: this.signal() }); // allowOutside / network: only ever past a human's yes
+          output = await runTool(sandboxCall, allowed, this.root, { onOutput: this.streamOutput(call), allowOutside: outside && !!this.approve, sandbox: this.sandbox, network: this.profile.shellNetwork || approved, ...(this.profile.actionProtocol ? { serverMs: 15_000 } : {}), hashline: this.editFormat === "hashline", signal: this.signal() }); // allowOutside / network: only ever past a human's yes
           // Only once the write actually landed. runTool throws on a failed write (a missing
           // directory, an `edit` whose oldString didn't match), and checkpointing before it meant
           // every failed attempt pushed an undo entry for a change that never happened — /undo
@@ -1898,12 +1920,135 @@ export class Agent {
         ...this.endOf(call, started, !shellFailed),
         ...(after === undefined ? { outcome: result.outcome, lines: result.lines, head: result.head, tail: result.tail, body: call.name === "shell" ? result.body : undefined, exitCode: result.exitCode } : diffHunks(before ?? null, after)),
       });
+      if ((call.name === "read_file" || writeRel !== undefined) && !output.startsWith("error:")) this.markSeen(String(writeRel ?? call.input.path ?? ""));
+      if (writeRel !== undefined) {
+        ctx.editMisses?.delete(writeRel);
+        // After the event: the transcript shows the write as soon as it lands, not after the
+        // language server has had its say. Appended past admit's cap, so the cap can't cut it off.
+        if (this.lsp && !outside && after !== undefined) {
+          return this.admit(call, output, ctx) + (await editDiagnostics(this.lsp, safePath(this.root, writeRel), writeRel, (ctx.diagnostics ??= new Map()), this.profile.editDiagnostics));
+        }
+      }
       return this.admit(call, output, ctx);
     } catch (err) {
-      const output = `error: ${err}`;
+      let output = `error: ${err}`;
       this.bus.publish({ agentId: id, type: "error", payload: `${call.name}: ${output}`, time: Date.now(), ...this.endOf(call, started, false), outcome: String(err).slice(0, 160) });
+      // A local model that can't make its patch match is steered to rewriting the file whole.
+      const hintAt = this.profile.wholeFileAfterMisses;
+      if (hintAt && call.name === "edit" && /oldString not found/.test(output) && typeof call.input.path === "string") {
+        const path = String(call.input.path).replace(/^\.\//, "");
+        const misses = ((ctx.editMisses ??= new Map()).get(path) ?? 0) + 1;
+        ctx.editMisses.set(path, misses);
+        if (misses >= hintAt) output += wholeFileHint(path, misses);
+      }
       return output;
     }
+  }
+
+  private get editFormat(): "hashline" | "patch" | "str_replace" {
+    return editFormatFor(this.config);
+  }
+
+  // An apply_patch call. Every file's new content is worked out first, so a hunk that doesn't apply
+  // fails the whole patch with nothing written (the model fixes one patch, not a half-applied one).
+  // Then each file is one ordinary call, run through execToolInner like any other: an update is an
+  // `edit` of the whole file (so a change on disk since the patch was computed fails it rather than
+  // being overwritten), an add a `write_file`, a delete an `rm` through the shell's own approval.
+  private async applyPatch(text: string, call: ToolCall, allowed: string[], ctx: LoopCtx, started: number): Promise<string> {
+    const fail = (message: string) => {
+      this.bus.publish({ agentId: this.config.id, type: "error", payload: `apply_patch: ${message.split("\n")[0]}`, time: Date.now(), callId: call.id, phase: "end", tool: call.name, ok: false, durationMs: Date.now() - started });
+      return `error: apply_patch: ${message}`;
+    };
+    let ops;
+    try {
+      ops = parsePatch(unwrapPatch(text));
+    } catch (err) {
+      return fail(err instanceof PatchError ? err.message : String(err));
+    }
+    type Step = { name: "edit" | "write_file" | "shell"; input: Record<string, unknown>; label: string };
+    const steps: Step[] = [];
+    for (const op of ops) {
+      // Inside the project only: computing a patch reads the file, and outside the project a read
+      // needs a person's yes first. edit and write_file reach outside, one approved call at a time.
+      const outside = [op.path, ...(op.kind === "update" && op.moveTo ? [op.moveTo] : [])].find((p) => leavesProject(this.root, p));
+      if (outside) return fail(`${outside} is outside the project. apply_patch changes the project's files; use edit or write_file for a file elsewhere.`);
+      const before = await this.readForCheckpoint(op.path);
+      if (op.kind === "add") {
+        if (before !== undefined) return fail(`${op.path} already exists. To change it, use "*** Update File: ${op.path}".`);
+        steps.push({ name: "write_file", input: { path: op.path, content: op.content }, label: `A ${op.path}` });
+      } else if (op.kind === "delete") {
+        if (before === undefined) return fail(`${op.path} doesn't exist, so it can't be deleted.`);
+        steps.push({ name: "shell", input: { command: "rm", args: [op.path] }, label: `D ${op.path}` });
+      } else {
+        if (before === undefined) return fail(`${op.path} doesn't exist. To create it, use "*** Add File: ${op.path}".`);
+        this.markSeen(op.path); // the patch was matched against the file as it is now
+        let after: string;
+        try {
+          after = applyChunks(before, op.chunks, op.path);
+        } catch (err) {
+          return fail(err instanceof PatchError ? err.message : String(err));
+        }
+        if (op.moveTo) {
+          if (this.mtime(op.moveTo) !== undefined) return fail(`${op.moveTo} already exists, so ${op.path} can't be moved there.`);
+          steps.push({ name: "write_file", input: { path: op.moveTo, content: after }, label: `R ${op.path} → ${op.moveTo}` });
+          steps.push({ name: "shell", input: { command: "rm", args: [op.path] }, label: "" });
+        } else if (before === "" || after === before) {
+          if (after !== before) steps.push({ name: "write_file", input: { path: op.path, content: after }, label: `M ${op.path}` });
+        } else {
+          steps.push({ name: "edit", input: { path: op.path, ...minimalEdit(before, after) }, label: `M ${op.path}` });
+        }
+      }
+    }
+    const done: string[] = [];
+    const notes: string[] = [];
+    for (const [k, step] of steps.entries()) {
+      const out = await this.execToolInner({ id: `${call.id}#${k + 1}`, name: step.name, input: step.input }, allowed, ctx, Date.now());
+      // Success has one shape per tool; anything else (an error, "not approved", a policy denial)
+      // stops the patch where it is.
+      const failed = !(step.name === "shell" ? /^exit 0\b/ : /^(wrote|edited) /).test(out);
+      if (failed) {
+        const rest = steps.slice(k + 1).filter((s) => s.label).map((s) => s.label);
+        return `${done.length ? `Applied: ${done.join(", ")}.\n` : ""}error: apply_patch stopped at ${step.label || "removing the old file"}: ${out.replace(/^error: /, "").slice(0, 600)}${rest.length ? `\nNot applied: ${rest.join(", ")}.` : ""}`;
+      }
+      if (step.label) done.push(step.label);
+      // A write's result may carry the language server's errors; keep everything after its first line.
+      const extra = out.split("\n").slice(1).join("\n").trim();
+      if (extra && step.name !== "shell") notes.push(extra);
+    }
+    return `Success. Updated the following files:\n${done.join("\n")}${notes.length ? `\n\n${notes.join("\n\n")}` : ""}`;
+  }
+
+  // When this agent last saw each file (read it whole or in part, or wrote it), by its modification
+  // time then. Kept across runs, as a conversation is: what was read two messages ago is still in it.
+  private seen = new Map<string, number>();
+
+  private mtime(path: string): number | undefined {
+    try {
+      return statSync(safePath(this.root, path, true)).mtimeMs;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private markSeen(path: string): void {
+    const m = this.mtime(path);
+    if (m !== undefined) this.seen.set(safePath(this.root, path, true), m);
+  }
+
+  // Why a write_file over `path` would be blind, or undefined when it wouldn't: a new file, or one
+  // unchanged since this agent read or wrote it.
+  private unseen(path: string): string | undefined {
+    let abs: string;
+    try {
+      abs = safePath(this.root, path, true);
+    } catch {
+      return undefined; // the jail refuses it with its own message
+    }
+    const now = this.mtime(path);
+    if (now === undefined) return undefined;
+    const then = this.seen.get(abs);
+    if (then === undefined) return `${path} already exists and you haven't read it`;
+    return now > then ? `${path} has changed since you last read it` : undefined;
   }
 
   // Whether a call can change files: a file write, an MCP tool (whose effects are unknown), or a shell

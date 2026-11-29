@@ -3,6 +3,7 @@ import { isHomeDir } from "./config/config.ts";
 import { sandboxKind } from "./sandbox.ts";
 import { Agent, type AgentConfig } from "./agent/agent.ts";
 import { detectChecks, parseChecks } from "./agent/verify.ts";
+import { environmentSection } from "./agent/environment.ts";
 import { repoMapSection } from "./agent/repomap.ts";
 import { steeringFor } from "./agent/steering.ts";
 import { Bus } from "./events/bus.ts";
@@ -26,8 +27,8 @@ import type { SessionStore } from "./store/session-store.ts";
 import type { AuditLog } from "./store/audit-log.ts";
 import { AUTO_RULES, type PermissionRules } from "./permissions.ts";
 import { watchProject, type ProjectWatcher } from "./watch.ts";
-import { HASHLINE_GUIDANCE } from "./tools/tools.ts";
-import { profileFor, capInstructions, type Profile } from "./agent/profile.ts";
+import { HASHLINE_GUIDANCE, PATCH_GUIDANCE } from "./tools/tools.ts";
+import { profileFor, capInstructions, editFormatFor, type Profile } from "./agent/profile.ts";
 import { saveTasks, resumeConversation } from "./session.ts";
 import { release as releaseAwake } from "./awake.ts";
 import { GoalLoop, type GoalHost, type RoundResult } from "./goal.ts";
@@ -58,6 +59,8 @@ interface EngineOptions {
   // false → no generated project map in the system prompt. On by default; it is skipped
   // automatically for projects too small to need one.
   repoMap?: boolean;
+  // false → no environment snapshot (date, platform, git, installed runtimes) in the system prompt.
+  environment?: boolean;
   // false → shell commands run without the OS sandbox (src/sandbox.ts). On by default.
   sandbox?: boolean;
   // Saves the roster after a live model switch, so it survives a restart (saveAgents, from the
@@ -207,12 +210,15 @@ export class Engine {
       }
       return maps.get(p.name)!;
     };
+    // Taken once and kept for the life of the engine: it is part of every agent's cached prefix.
+    let env: string | undefined;
+    const envSection = () => (env ??= opts.environment === false ? "" : environmentSection(this.root, { git: !broadRoot, checks: checks.map((c) => c.name) }));
     // Per agent, because two agents on the same team routinely run different model families — and
     // since profiles, some on this Mac and some in the cloud. The steering is appended last so it
     // qualifies the shared guidance rather than being buried above it.
     this.composePrompt = (c) => {
       const p = profileFor(c);
-      return (this.declaredPrompts.get(c.id) ?? c.systemPrompt) + capInstructions(opts.systemSuffix ?? "", p.instructionsMax) + mapFor(p) + p.guidance + (c.editFormat === "hashline" ? HASHLINE_GUIDANCE : "") + steeringFor(c.provider, c.model);
+      return (this.declaredPrompts.get(c.id) ?? c.systemPrompt) + capInstructions(opts.systemSuffix ?? "", p.instructionsMax) + envSection() + mapFor(p) + p.guidance + ({ hashline: HASHLINE_GUIDANCE, patch: PATCH_GUIDANCE, str_replace: "" } as const)[editFormatFor(c)] + steeringFor(c.provider, c.model);
     };
 
     for (const c of opts.configs) {

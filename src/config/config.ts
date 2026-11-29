@@ -76,6 +76,7 @@ export interface NitiOptions {
   openAgentsView?: boolean; // launch focused on an agent tab instead of the overview
   projectInstructions?: boolean; // false → don't auto-read .niti.md / AGENTS.md (default true)
   repoMap?: boolean; // false → don't put a generated project map in the system prompt
+  environment?: boolean; // false → don't put the environment snapshot in the system prompt
   sandbox?: boolean; // false → run shell commands without the OS sandbox (src/sandbox.ts); default on
   remote?: boolean; // false → this project stays out of remote control even when the Mac is signed in
 }
@@ -103,6 +104,7 @@ export function loadOptions(path = CONFIG): NitiOptions {
     openAgentsView: raw.openAgentsView === true ? true : undefined,
     projectInstructions: raw.projectInstructions === false ? false : undefined,
     repoMap: raw.repoMap === false ? false : undefined,
+    environment: raw.environment === false ? false : undefined,
     sandbox: raw.sandbox === false ? false : undefined,
     remote: raw.remote === false ? false : undefined,
   };
@@ -173,6 +175,12 @@ export function loadLspServers(path = CONFIG): LspServerConfig[] {
     if (typeof s.command !== "string" || !extensions.length) return [];
     return [{ name, command: s.command, args: Array.isArray(s.args) ? (s.args as string[]) : undefined, extensions }];
   });
+}
+
+// `lsp: false` turns off starting the project's installed language servers on their own
+// (src/lsp/detect.ts); servers it names are always used.
+export function lspDetection(path = CONFIG): boolean {
+  return readConfig(path).lsp !== false;
 }
 
 // MCP servers declared under `mcpServers:` in the same file. Skips malformed entries.
@@ -261,11 +269,12 @@ export function setOption(key: string, value: boolean, path = CONFIG): void {
 
 export const setAuto = (on: boolean, path?: string): void => setOption("auto", on, path);
 
-// Unset is the default str_replace edit; a typo is an error rather than silently the default.
-function parseEditFormat(v: unknown, where: string): "hashline" | undefined {
-  if (v === undefined || v === null || v === "" || v === "str_replace") return undefined;
-  if (v === "hashline") return "hashline";
-  throw new Error(`${where}: editFormat must be "hashline" or "str_replace", got ${JSON.stringify(v)}`);
+// Unset is the model's default (apply_patch for GPT models, str_replace for the rest; see
+// editFormatFor); a typo is an error rather than silently the default.
+function parseEditFormat(v: unknown, where: string): "hashline" | "patch" | "str_replace" | undefined {
+  if (v === undefined || v === null || v === "") return undefined;
+  if (v === "hashline" || v === "patch" || v === "str_replace") return v;
+  throw new Error(`${where}: editFormat must be "hashline", "patch" or "str_replace", got ${JSON.stringify(v)}`);
 }
 
 // Unset picks the profile from the provider (src/agent/profile.ts); a typo is an error.

@@ -85,6 +85,30 @@ in one disappears from the others (the core answers by id; a second answer gets 
    Malformed calls are answered, never run blind (`agent/toolcalls.ts`): arguments are repaired when
    they are nearly JSON and otherwise refused with the parse error; a missing or mistyped required
    argument is named; a tool that doesn't exist gets the nearest real one.
+   **Environment** (`agent/environment.ts`): every agent's system prompt carries a snapshot taken
+   once per engine (it is in the cached prefix): the date and platform, the git branch and how many
+   changes are uncommitted, the runtimes the project's files point at with their versions (node,
+   bun, python3 for an empty folder) and which are missing, the package manager from the lockfile,
+   the package.json scripts that test, check, build or run it, and the checks niti will run.
+   `environment: false` leaves it out; eval's `--environment off` A/Bs it.
+   **Feedback on writes** (`agent/feedback.ts`): with a language server configured for the file, a
+   `write_file` or `edit` result carries the errors it reports right after the change (errors only;
+   the first write to a file lists all, later ones only what is new, by message; 10 at most, 5 for a
+   local model). A standard-profile agent that can read may `write_file` over an existing file only
+   once it has read it as it now is (`Agent.unseen`, by modification time, across the conversation;
+   its own writes keep it current): otherwise the call is refused with "read it first". A local
+   model's second `edit` in a row to one file that doesn't match is answered with the instruction
+   to read it and rewrite it whole with `write_file`.
+   **apply_patch** (`tools/patch.ts`): a GPT model in the cloud (`editFormatFor`: family `openai`,
+   standard profile) gets OpenAI's `apply_patch` in place of `edit`, the format Codex trains it on
+   (`*** Begin Patch`, Add/Update/Delete/Move, `@@` hunks found by context; exact, then trailing
+   whitespace, trimmed, typographic punctuation folded; context lines keep the file's own text). It
+   is also read from a shell call `apply_patch <<'EOF' …`. Every file is worked out first, so a hunk
+   that doesn't apply fails the whole patch with nothing written; then each file is one ordinary
+   call through every gate (approval, locks, checkpoint, teammates): an update is the smallest
+   unique `edit` covering the change (`minimalEdit`, so the approval shows those lines), an add a
+   `write_file`, a delete or the old side of a move an `rm`. A refusal stops the patch and says what
+   landed. Paths stay inside the project. `editFormat: str_replace` opts a GPT model out.
    **Profiles** (`agent/profile.ts`): how the harness talks to a model. `standard` (cloud) is the
    above unchanged. `local` (provider `local`, `ollama`, `lmstudio`, or `profile: local` on the agent)
    is for 4–30B models on a laptop: a short `LOCAL_GUIDANCE` instead of `TOOL_GUIDANCE` (one call at a
@@ -197,6 +221,9 @@ in one disappears from the others (the core answers by id; a second answer gets 
     only. `/awake off` checks `pmset` itself, because lid-closed sleep is Mac-wide and survives a
     reboot or a dead watchdog: if it is still off, it asks for admin once and turns it back on.
 12. **LSP and MCP** side by side in the tool list; a missing server is a message, never a crash.
+    Besides the servers `lsp:` names, the core starts the installed one for each of the project's
+    languages (`lsp/detect.ts`: typescript-language-server, the project's own first; gopls;
+    basedpyright or pyright; rust-analyzer), lazily, on a file of that language; `lsp: false` stops it.
     `watch.ts` reports edits made outside niti.
     **The web** (`tools/web.ts`, `web` in `allowedTools` grants all three): `web_fetch` reads a page
     as markdown (main content only, 3 MB and 12k characters by default, public addresses only:
@@ -319,15 +346,16 @@ agents:
     allowedTools, autoApprove: string[]
     baseURL: string         # custom OpenAI-compatible endpoint
     profile: local|standard # how the harness talks to it; default from the provider
+    editFormat: patch|str_replace|hashline  # the edit tool; default patch for GPT models in the cloud, else str_replace
     permissions: {tool: {pattern: allow|ask|deny}}
 permissions: {tool: {pattern: allow|ask|deny}}   # project default
-lsp: {name: {command, args?, extensions}}
+lsp: {name: {command, args?, extensions}} | false   # false: no servers started on their own
 mcpServers: [{name, command, args?}]
 # options, all optional
 theme · auto · watch · instructions: [files] · maxTurns · maxAgents · worktree · verify: [cmds]|false
 approvalTimeout: seconds   # unanswered approvals are refused after it; 0 = never; default 300
 autoCompact · thinkingMode · lightMode · reduceMotion · showTurnDuration · openAgentsView
-projectInstructions · repoMap · sandbox · remote   # remote: false keeps this project off phones
+projectInstructions · repoMap · environment · sandbox · remote   # remote: false keeps this project off phones
 ```
 
 ## The API every client speaks (`src/server/server.ts`)
