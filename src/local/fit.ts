@@ -121,3 +121,16 @@ export function bestQuant(quants: QuantFile[], params: number, dev: Pick<Device,
   const smallest = ranked[ranked.length - 1]!;
   return { quant: smallest, fit: fitOf(smallest) };
 }
+
+// How many layers' expert weights a mixture-of-experts model keeps on the CPU so the rest fits the
+// GPU budget (llama-server --n-cpu-moe), or undefined when it fits as it is or isn't MoE. llama.cpp's
+// own gpt-oss guide runs gpt-oss-20b on 16 GB Macs this way ("--n-cpu-moe 12"): only the experts a
+// token picks are read, so the CPU's share costs speed, not correctness, where loading it all on the
+// GPU past its working set pages the Mac to a crawl (0.3 tokens/s measured on a 16 GB M5).
+// Experts are most of an MoE model's weights; 0.9 of the file is the planning share.
+export function moeOffload(need: number, budget: number, weightBytes: number, blockCount?: number, expertCount?: number): number | undefined {
+  if (!blockCount || !expertCount || expertCount < 2 || need <= budget) return undefined;
+  const perLayer = (weightBytes * 0.9) / blockCount;
+  const over = need - budget * 0.9; // a margin for the compute buffers that grow while it runs
+  return Math.min(blockCount, Math.ceil(over / perLayer));
+}

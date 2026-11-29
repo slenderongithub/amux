@@ -35,7 +35,7 @@ const USAGE = `niti-core — the headless engine + scripting CLI.
     niti-core serve [--port=N]    start the local core server (what the Go TUI connects to)
     niti-core --web ["<task>"]    start the server + open the live web dashboard
     niti-core auth login|list|logout <provider>   (auth login tavily: the web-search key)
-    niti-core models [search <q> | get <repo>[:<quant>] | list | found | add <id> | rm <id>]
+    niti-core models [search <q> | get <repo>[:<quant>] [--force] | list | found | add <id> | rm <id>]
                                   models that run on this Mac (recommended by default)
     niti-core keys set <provider> store a BYOK key (legacy; 'auth login' is preferred)
     niti-core login copilot       sign in with a GitHub Copilot subscription
@@ -76,8 +76,10 @@ const SUBCOMMANDS = new Set(["keys", "login", "auth", "serve", "init", "resume",
 // (ensureTrusted) is skipped for these, and for "trust" itself (it IS the trust UI).
 // `models` manages the models folder in Application Support and reads nothing in the project.
 const TRUST_EXEMPT = new Set(["keys", "login", "auth", "trust", "help", "models"]);
+// Flags a subcommand reads itself: `models get … --force`.
+const SUBCOMMAND_FLAGS: Record<string, Set<string>> = { models: new Set(["--force"]) };
 for (const a of args) {
-  if (a.startsWith("-") && !KNOWN_FLAGS.has(a) && !a.startsWith("--port=")) {
+  if (a.startsWith("-") && !KNOWN_FLAGS.has(a) && !a.startsWith("--port=") && !SUBCOMMAND_FLAGS[args[0] ?? ""]?.has(a)) {
     die(`unknown flag '${a}'\n\n${USAGE}`);
   }
 }

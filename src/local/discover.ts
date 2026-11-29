@@ -58,7 +58,15 @@ const size = (p: string) => {
 
 // GGUF v2/v3: magic, version, tensor count, kv count, then typed key/value pairs. Reads at most the
 // first 16 MB (a chat template and a vocabulary sit there; the weights come after).
-export function ggufMetadata(file: string): { architecture?: string; contextLength?: number; params?: number; chatTemplate?: string } {
+export interface GgufMeta {
+  architecture?: string;
+  contextLength?: number;
+  params?: number;
+  chatTemplate?: string;
+  blockCount?: number; // layers
+  expertCount?: number; // experts per MoE layer; absent or 0 for a dense model
+}
+export function ggufMetadata(file: string): GgufMeta {
   const fd = openSync(file, "r");
   try {
     const buf = Buffer.alloc(16 * 1024 * 1024);
@@ -91,7 +99,7 @@ export function ggufMetadata(file: string): { architecture?: string; contextLeng
       o += sz;
       return v;
     };
-    const out: { architecture?: string; contextLength?: number; params?: number; chatTemplate?: string } = {};
+    const out: GgufMeta = {};
     for (let i = 0; i < kv && o < n - 16; i++) {
       const key = str();
       const t = buf.readUInt32LE(o);
@@ -101,6 +109,8 @@ export function ggufMetadata(file: string): { architecture?: string; contextLeng
       else if (key.endsWith(".context_length") && typeof v === "number") out.contextLength = v;
       else if (key === "general.parameter_count" && typeof v === "number") out.params = v;
       else if (key === "tokenizer.chat_template" && typeof v === "string") out.chatTemplate = v;
+      else if (key.endsWith(".block_count") && typeof v === "number") out.blockCount = v;
+      else if (key.endsWith(".expert_count") && typeof v === "number") out.expertCount = v;
     }
     return out;
   } catch {

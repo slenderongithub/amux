@@ -278,7 +278,12 @@ in one disappears from the others (the core answers by id; a second answer gets 
     `--reasoning-format deepseek`, f16 KV cache because a quantized one hurts tool calls), one
     full-context slot per agent using it (`-np N --no-kv-unified`) so each agent's prompt prefix stays
     cached, learns the real per-slot context from `/props`, and unloads after 15 idle minutes or when
-    the core exits. **Memory:** a model loads only beside models it fits with (`admit`, by `fit.ts`
+    the core exits. **MoE past the budget:** a mixture-of-experts model too big for the GPU on its own
+    (its GGUF header's `expert_count`) keeps just enough layers' experts on the CPU
+    (`--n-cpu-moe N --load-mode none`, `fit.ts moeOffload`), as llama.cpp's gpt-oss guide runs
+    gpt-oss-20b on 16 GB Macs, instead of paging the Mac; its GPU share is what admission counts.
+    A repo's speculative-decoding draft (`eagle3-…`, `draft`) and any file too small to hold the
+    weights is never offered as a quant (`isAuxiliary`, `plausibleSize`). **Memory:** a model loads only beside models it fits with (`admit`, by `fit.ts`
     need against the GPU budget). Models that don't fit together take turns: ones idle for the swap
     grace (30 s, `NITI_LOCAL_SWAP_GRACE_MS`) give way at once, busy ones are waited for (state
     `waiting`, `waitingFor`). The swap is a `model_swap` note in the waiting agents' transcripts, and

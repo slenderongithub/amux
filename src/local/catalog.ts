@@ -3,7 +3,7 @@
 // call tools — and what this Mac can run. One list request carries everything the rows show
 // (`expand[]=gguf` returns parameters, architecture, context and chat template per repo); the exact
 // file sizes and checksums come from a per-repo request when the detail sheet opens.
-import { quantFiles, estimateBytes, mlxBitsPerWeight, mlxBits, paramsFromName, type QuantFile } from "./quant.ts";
+import { quantFiles, plausibleSize, estimateBytes, mlxBitsPerWeight, mlxBits, paramsFromName, type QuantFile } from "./quant.ts";
 import { mlxSupported } from "./mlx.ts";
 import { bestQuant, fitModel, type Device, type Fit } from "./fit.ts";
 import { listInstalled, type Sampling } from "./store.ts";
@@ -159,8 +159,11 @@ function toMlxModel(m: HubModel, dev: Pick<Device, "gpuBudget">, installed: stri
 
 export function toCatalogModel(m: HubModel, dev: Pick<Device, "gpuBudget">, installed: string[] = []): CatalogModel {
   if (isMlxRepo(m)) return toMlxModel(m, dev, installed);
-  const quants = quantFiles(m.siblings ?? []);
   const params = m.gguf?.total;
+  // A file too small to hold the weights is dropped when the repo also has one that can: it is
+  // a draft model or the like, not a quant to offer.
+  const all = quantFiles(m.siblings ?? []);
+  const quants = all.some((q) => q.size && plausibleSize(q.size, params)) ? all.filter((q) => plausibleSize(q.size, params)) : all;
   const pick = params ? bestQuant(quants, params, dev, 1, m.gguf?.context_length) : undefined;
   const name = m.id.slice(m.id.indexOf("/") + 1).replace(/[-_.]?GGUF$/i, "");
   return {

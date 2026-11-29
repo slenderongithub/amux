@@ -71,8 +71,19 @@ export function bitsPerWeight(quant: string): number {
 
 // Files that sit beside the weights in a GGUF repo but are not a model you can chat with: vision
 // projectors, imatrix calibration data, draft models for speculative decoding.
+// Files in a GGUF repo that aren't the model: vision projectors, importance matrices, and the small
+// draft models some repos ship for speculative decoding (ggml-org/gpt-oss-20b-GGUF's
+// eagle3-gpt-oss-20b-Q8_0.gguf, 0.9 GB, was offered as gpt-oss-20b's "Q8_0").
 export function isAuxiliary(file: string): boolean {
-  return /mmproj|imatrix|draft|vocab|\.dat$/i.test(file);
+  return /mmproj|imatrix|draft|eagle|speculat|vocab|\.dat$/i.test(file);
+}
+
+// Whether a quant's real size can hold `params` weights at all. Below ~1.5 bits a weight it is some
+// other file (a draft model, a projector under an unfamiliar name), whatever its name says: the
+// smallest real quants (IQ1_S) are ~1.6.
+export function plausibleSize(sizeBytes: number | undefined, params: number | undefined): boolean {
+  if (!sizeBytes || !params) return true;
+  return (sizeBytes * 8) / params >= 1.5;
 }
 
 // Groups a repo's .gguf files by quantization; split models become one entry with all shards.

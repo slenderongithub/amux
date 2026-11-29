@@ -13,7 +13,7 @@ process.env.NITI_MLX_ENGINE_DIR = join(dir, "engine");
 delete process.env.NITI_HF_URL;
 delete process.env.NITI_OFFLINE;
 
-const { quantOf, quantFiles, bitsPerWeight, isAuxiliary } = await import("./quant.ts");
+const { quantOf, quantFiles, bitsPerWeight, isAuxiliary, plausibleSize } = await import("./quant.ts");
 const { fitModel, bestQuant, gpuBudget } = await import("./fit.ts");
 const { searchCatalog, modelDetail, clearCatalogCache, templateHasTools, cleanReadme } = await import("./catalog.ts");
 const { parseModelId, listInstalled, getInstalled, saveManifest, removeInstalled, repoDir } = await import("./store.ts");
@@ -139,6 +139,13 @@ test("quantFiles groups shards, drops projectors and orders smallest first", () 
   expect(q[1]!.sha256).toEqual(["a", "b"]);
   expect(q[1]!.size).toBe(30);
   expect(isAuxiliary("mmproj-model-f16.gguf")).toBe(true);
+  // A repo's speculative-decoding draft model is not a quant of the model.
+  expect(isAuxiliary("eagle3-gpt-oss-20b-Q8_0.gguf")).toBe(true);
+  expect(quantFiles([{ rfilename: "gpt-oss-20b-MXFP4.gguf", size: 12.1e9 }, { rfilename: "eagle3-gpt-oss-20b-Q8_0.gguf", size: 0.92e9 }]).map((x) => x.quant)).toEqual(["MXFP4"]);
+  // And whatever its name, a file too small to hold the weights is not one either.
+  expect(plausibleSize(0.92e9, 20.9e9)).toBe(false);
+  expect(plausibleSize(5.7e9, 9e9)).toBe(true);
+  expect(plausibleSize(undefined, 9e9)).toBe(true);
   expect(bitsPerWeight("UD-Q4_K_XL")).toBeGreaterThan(4);
 });
 
@@ -347,6 +354,22 @@ test("serverArgs: loopback only, jinja, reasoning extracted, one full-context sl
   expect(args).toContain("--no-kv-unified");
   expect(args).not.toContain("-ctk");
   expect(at("--api-key")).toBe("k");
+  expect(args).not.toContain("--n-cpu-moe"); // everything on the GPU unless it can't fit
+  const moe = serverArgs({ id: "a/b-GGUF:Q4_K_M", repo: "a/b-GGUF", quant: "Q4_K_M", files: ["b-Q4_K_M.gguf"], bytes: 1, installedAt: 0 }, { port: 1, slots: 1, ctx: 8192, cpuMoe: 9 });
+  expect(moe[moe.indexOf("--n-cpu-moe") + 1]).toBe("9");
+  expect(moe[moe.indexOf("--load-mode") + 1]).toBe("none");
+});
+
+test("moeOffload: an MoE model past the GPU budget keeps just enough layers' experts on the CPU", async () => {
+  const { moeOffload } = await import("./fit.ts");
+  // gpt-oss-20b on a 16 GB Mac: a 12.1 GB file, 24 layers of 32 experts, 14.4 GB needed at 8k context.
+  const n = moeOffload(14.36e9, 11.51e9, 12.11e9, 24, 32)!;
+  expect(n).toBeGreaterThan(0);
+  expect(n).toBeLessThan(24);
+  expect(14.36e9 - (n * 12.11e9 * 0.9) / 24).toBeLessThanOrEqual(11.51e9 * 0.9); // what stays on the GPU fits
+  expect(moeOffload(8e9, 11.51e9, 7e9, 24, 32)).toBeUndefined(); // fits already
+  expect(moeOffload(14e9, 11.51e9, 12e9, 32, 0)).toBeUndefined(); // dense: no experts to move
+  expect(moeOffload(90e9, 11.51e9, 58e9, 24, 32)).toBe(24); // never more layers than it has
 });
 
 test("requestExtras: the model's sampling over the defaults, the slot, and the thinking switch", () => {
