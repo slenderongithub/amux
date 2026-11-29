@@ -255,6 +255,52 @@ test("a download resumes from its .part, verifies the checksum, and installs wit
   await expect(dm.start("unsloth/Qwen3-4B-GGUF", "Q4_K_M")).rejects.toThrow("already installed");
 });
 
+test("a connection dropped mid-file is resumed from the .part, not the end of the download", async () => {
+  removeInstalled("unsloth/Qwen3-4B-GGUF:Q4_K_M");
+  rmSync(repoDir("unsloth/Qwen3-4B-GGUF"), { recursive: true, force: true });
+  let drops = 0;
+  const flaky = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const res = await fakeHub(input, init);
+    // The first two weight requests send some bytes, then the socket closes.
+    if (String(input).includes("/resolve/main/") && drops < 2) {
+      drops++;
+      const bytes = new Uint8Array(await res.arrayBuffer()).subarray(0, 700);
+      const body = new ReadableStream({
+        start(c) {
+          c.enqueue(bytes);
+          c.error(new Error("The socket connection was closed unexpectedly"));
+        },
+      });
+      return new Response(body, { status: res.status });
+    }
+    return res;
+  }) as typeof fetch;
+  const events: { state: string; error?: string }[] = [];
+  const dm = new DownloadManager((p) => events.push({ state: p.state, error: p.error }), MAC16, flaky, 1);
+  await dm.start("unsloth/Qwen3-4B-GGUF", "Q4_K_M");
+  await waitFor(() => events.find((e) => e.state === "done" || e.state === "error"));
+  expect(events.at(-1)).toEqual({ state: "done", error: undefined });
+  expect(drops).toBe(2);
+  expect(readFileSync(join(repoDir("unsloth/Qwen3-4B-GGUF"), "Qwen3-4B-Q4_K_M.gguf")).equals(WEIGHTS)).toBe(true);
+});
+
+test("a download that is gone (404) fails at once, without retrying", async () => {
+  let asked = 0;
+  const gone = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes("/resolve/main/")) {
+      asked++;
+      return new Response("gone", { status: 404 });
+    }
+    return fakeHub(input, init);
+  }) as typeof fetch;
+  const events: { state: string; error?: string }[] = [];
+  const dm = new DownloadManager((p) => events.push({ state: p.state, error: p.error }), MAC16, gone, 1);
+  await dm.start("unsloth/Qwen3-4B-GGUF", "Q8_0");
+  await waitFor(() => events.find((e) => e.state === "error"));
+  expect(events.at(-1)!.error).toContain("HTTP 404");
+  expect(asked).toBe(1);
+});
+
 test("a corrupted download fails its checksum and installs nothing", async () => {
   const events: { state: string; error?: string }[] = [];
   const dm = new DownloadManager((p) => events.push({ state: p.state, error: p.error }), MAC16, fakeHub);
@@ -412,6 +458,27 @@ test("niti-core models: recommended, search, get the best quant, list, rm", asyn
   expect(await modelsCommand(["rm", "unsloth/Qwen3-4B-GGUF:Q4_K_M"], out, fakeHub)).toBe(0);
   expect(await modelsCommand(["rm", "nope"], out, fakeHub)).toBe(2);
   expect(await modelsCommand(["bogus"], out, fakeHub)).toBe(2);
+});
+
+test("models get checks the exact file size before downloading: a model too big for this Mac is refused", async () => {
+  const { modelsCommand } = await import("./cli.ts");
+  // The Hub's exact size for this quant is 12 GB, as gpt-oss-20b's Q2_K really is; the list estimated far less.
+  const big = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/api/models/unsloth/gpt-oss-20b-GGUF") {
+      return Response.json({ ...hubModel("unsloth/gpt-oss-20b-GGUF", { gguf: { total: 20.9e9, architecture: "gpt-oss", context_length: 131072, chat_template: TOOLS_TEMPLATE } }), siblings: [{ rfilename: "gpt-oss-20b-Q2_K.gguf", size: 11.47e9, lfs: { sha256: SHA, size: 11.47e9 } }] });
+    }
+    return fakeHub(input, init);
+  }) as typeof fetch;
+  const lines: string[] = [];
+  expect(await modelsCommand(["get", "unsloth/gpt-oss-20b-GGUF:Q2_K"], (l) => lines.push(l), big)).toBe(1);
+  expect(lines.at(-1)).toContain("is 11.5 GB, more than this Mac has for models");
+  expect(lines.at(-1)).toContain("--force");
+  expect(lines.some((l) => l.startsWith("Downloading"))).toBe(false);
+  // Search sizes are estimates, and say so.
+  lines.length = 0;
+  expect(await modelsCommand(["search", "qwen"], (l) => lines.push(l), fakeHub)).toBe(0);
+  expect(lines.join("\n")).toContain("(estimated)");
 });
 
 // ---- MLX ---------------------------------------------------------------------------------------

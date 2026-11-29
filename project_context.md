@@ -269,8 +269,10 @@ in one disappears from the others (the core answers by id; a second answer gets 
     parameters, architecture, context and chat template; cached 15 min); a model can call tools when
     its chat template renders `tools`. `fit.ts` says Runs well / Tight / Won't fit from the Mac's
     memory and the GPU working-set cap (about ⅔ of memory up to 36 GB, ¾ above), and `bestQuant` picks
-    the download (Q4_K_M unless there's room to step up or a need to step down). `downloads.ts`
-    resumes with Range requests', verifies each file's sha256, and writes the manifest last, so only
+    the download (`models get` checks the exact file sizes first and refuses one that won't fit
+    without `--force`; search sizes are estimates from the parameter count, shown with ≈) (Q4_K_M unless there's room to step up or a need to step down). `downloads.ts`
+    resumes with Range requests (and on its own when a connection drops mid-file: backoff from 2 s,
+    six tries without progress before it gives up, a 4xx at once), verifies each file's sha256, and writes the manifest last, so only
     whole models count as installed; it also saves the authors' `generation_config.json` sampling.
     `runtime.ts` starts one server per model on first use (127.0.0.1, a free port, a random `--api-key` only this core knows, `--jinja`,
     `--reasoning-format deepseek`, f16 KV cache because a quantized one hurts tool calls), one
