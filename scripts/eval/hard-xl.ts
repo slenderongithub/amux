@@ -492,7 +492,7 @@ export const XL_TASKS: Task[] = [
       "src/server.js": SERVER,
     },
     prompt:
-      "Users report bugs in the items API (npm start runs it; it listens on PORT, 3000 by default). GET /api/items/count returns a list instead of {\"count\": N}, GET /api/items/7 returns a list instead of item 7, and paging skips items: GET /api/items (page 1) should be items 1-10 and ?page=2 items 11-20. Find the causes and fix them so every route answers correctly.",
+      "Users report bugs in the items API (npm start runs it; it listens on PORT, 3000 by default). GET /api/items/count returns a list instead of {\"count\": N}, GET /api/items/7 returns a list instead of item 7, and paging skips items: GET /api/items (page 1) should be items 1-10 and ?page=2 items 11-20. A path that isn't one of the routes, such as /api/itemsXYZ, must get the same 404 that unknown paths get. Find the causes and fix them so every route answers correctly.",
     hidden: {
       "check.mjs": check(
         'import { spawn } from "node:child_process";',
