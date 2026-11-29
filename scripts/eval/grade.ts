@@ -48,8 +48,22 @@ export function grade(task: Task, dir: string): string | null {
 // The line that says what went wrong: an assertion's message, a thrown error, a failing test's name.
 // "Expected values to be strictly equal:" says nothing without the values after it, so a line that
 // ends in a colon takes the next few with it.
-function firstFailure(out: string): string {
+export function firstFailure(out: string): string {
   const lines = out.split("\n").map((l) => l.trim()).filter(Boolean);
+  // node --test prints each failure twice: a bare "✖ name" as it runs, then under "✖ failing tests:"
+  // the name followed by its error. The error is what tells a harness bug from a model's mistake.
+  const summary = lines.indexOf("✖ failing tests:");
+  if (summary >= 0) {
+    const name = lines.findIndex((l, i) => i > summary && l.startsWith("✖"));
+    if (name >= 0) {
+      const rest = lines.slice(name + 1);
+      const err = rest.findIndex((l) => /^\w*(Error|Exception)\b/.test(l));
+      if (err >= 0 && !rest.slice(0, err).some((l) => l.startsWith("✖"))) {
+        const why = rest[err]!.endsWith(":") ? rest.slice(err, err + 2).join(" ") : rest[err]!;
+        return `${lines[name]!.replace(/\s*\([\d.]+m?s\)$/, "")}: ${why}`.slice(0, 300);
+      }
+    }
+  }
   let at = lines.findIndex((l) => /^(AssertionError|Error|TypeError|RangeError|ReferenceError|SyntaxError)\b|^not ok\b|^✖/.test(l));
   if (at < 0) at = lines.findIndex((l) => /expected|actual|fail/i.test(l));
   if (at < 0) return (lines[0] ?? "failed").slice(0, 200);
