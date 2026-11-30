@@ -862,17 +862,39 @@ pub enum ToastKind {
 }
 
 /// A toast, sonner-style: what happened, and a line under it.
+///
+/// The content is laid out here, not by gpui-component's typed notification: that pins its icon 18px
+/// from the top whatever the text's line height, so with the app's 14px type the icon sat below the
+/// title's line, and its close button floats over the top-right corner, where a long title ran under
+/// it. Here the icon is centred on the title's line and the text keeps clear of the close button.
 pub fn toast(window: &mut Window, cx: &mut App, kind: ToastKind, title: impl Into<SharedString>, body: Option<String>) {
-    use gpui_component::notification::{Notification, NotificationType};
-    let ty = match kind {
-        ToastKind::Info => NotificationType::Info,
-        ToastKind::Success => NotificationType::Success,
-        ToastKind::Warning => NotificationType::Warning,
-        ToastKind::Error => NotificationType::Error,
+    use gpui_component::notification::Notification;
+    let t = super::theme::tokens(cx).clone();
+    let (name, color) = match kind {
+        ToastKind::Info => ("info", t.info),
+        ToastKind::Success => ("check-circle", t.success),
+        ToastKind::Warning => ("triangle-alert", t.warning),
+        ToastKind::Error => ("circle-alert", t.destructive),
     };
-    let mut n = Notification::new().with_type(ty).title(title.into());
-    if let Some(b) = body {
-        n = n.message(b);
-    }
+    let title: SharedString = title.into();
+    let n = Notification::new().content(move |_, _, _| {
+        div()
+            .flex()
+            .items_start()
+            .gap(px(10.))
+            .pr(px(16.)) // the close button's room
+            .child(div().h(px(20.)).flex().items_center().child(super::kit::icon(name, 16., color)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(div().text_size(px(14.)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).child(title.clone()))
+                    .when_some(body.clone(), |d, b| d.child(div().text_size(px(13.)).line_height(px(18.)).text_color(t.muted_fg).child(b))),
+            )
+            .into_any_element()
+    });
     window.push_notification(n, cx);
 }

@@ -95,6 +95,9 @@ pub struct Tokens {
 /// yellow arch (assets/avatars).
 const FACES: [u32; 6] = [0x3b7bf6, 0x8b5cf6, 0xf2820c, 0x12b5a2, 0xec4899, 0xe5b80b];
 
+/// The title bar's height (shell.rs), which overlays like the toasts are placed below.
+pub const TITLE_BAR_H: f32 = 52.;
+
 fn c(hex: u32) -> Hsla {
     rgb(hex).into()
 }
@@ -391,6 +394,9 @@ pub fn apply(dark: bool, window: Option<&mut Window>, cx: &mut App) {
         th.mono_font_size = px(12.5);
         th.radius = px(R_SM);
         th.radius_lg = px(R_LG);
+        // Toasts sit inside the page panel's top-right corner: below the app's own title bar (taller
+        // than the 34px gpui-component assumes, so they overlapped it) and in from its right edge.
+        th.notification.margins = gpui_component::Edges { top: px(TITLE_BAR_H + 12.), right: px(20.), bottom: px(20.), left: px(20.) };
         th.shadow = true;
         let k = &mut th.colors;
         k.background = t.background;
