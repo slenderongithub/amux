@@ -193,6 +193,16 @@ test("a fix or a rename in an existing project gets no build briefs and isn't as
   writeFileSync(join(app, "src/api/customers.js"), "export const getCustomer = () => 1;\n");
   const r = await acceptWork(app, { task: rename, written: ["src/api/customers.js"] });
   expect(r.checks.some((c) => c.name === "a server that starts")).toBe(false);
+  // A rename that moved and rewrote every file is still a change to an existing project: what the
+  // project held when the task started decides, not which files this run happened to write.
+  const moved = project({ "package.json": "{}", "src/api/customers.js": "export const getCustomer = () => 1;\n", "src/customers/index.js": "export const x = 1;\n" });
+  const all = ["src/api/customers.js", "src/customers/index.js"];
+  expect((await acceptWork(moved, { task: rename, written: all, hadCode: true })).checks.some((c) => c.name === "a server that starts")).toBe(false);
+  expect((await acceptWork(moved, { task: rename, written: all })).checks.some((c) => c.name === "a server that starts")).toBe(true); // the old guess
+  // And a server the agent wrote anyway isn't then held to an API the task never asked for.
+  writeFileSync(join(moved, "server.js"), 'import http from "node:http";\nhttp.createServer((q, s) => s.end("ok")).listen(process.env.PORT ?? 3000);\n');
+  const withServer = await acceptWork(moved, { task: rename, written: [...all, "server.js"], hadCode: true });
+  expect(withServer.checks.some((c) => c.name === "the API the task asks for")).toBe(false);
 });
 
 test("a contact form's 'Your name' label is real copy, not a placeholder", async () => {

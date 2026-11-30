@@ -37,6 +37,7 @@ export interface AcceptInput {
   sandbox?: boolean;
   signal?: AbortSignal;
   tests?: Check; // the project's test command, which passed when the task started (verify.ts greenTests)
+  hadCode?: boolean; // the project held code when the task started (projectHasCode)
 }
 
 // The task as planned: what the scheduler appends after it (teammates' outputs) is not this task's
@@ -101,10 +102,19 @@ const read = (root: string, rel: string): string | undefined => {
 // write a server.js and a start script, and Gemma swap a fixture's items for invented coffee data.
 const MAKES = /\b(build|create|make|write|set up|setup|scaffold|add|implement|develop|generate|new|design|redesign|style|restyle)\b/i;
 const PROJECT_CODE = [".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".py", ".html", ".go", ".rs", ".rb"];
-export function buildsNew(own: string, root: string | undefined, written: string[] = []): boolean {
+// `hadCode`: whether the project held code when the task started, recorded then (projectHasCode).
+// Guessed afterwards from "this run wrote every code file", a rename that moved and edited every
+// file passed for a new project: gpt-oss's rename was told to start a server, wrote server.js, and
+// was then sent back for an API it was never asked for.
+export function buildsNew(own: string, root: string | undefined, written: string[] = [], hadCode?: boolean): boolean {
   if (MAKES.test(own) || !root) return true;
+  if (hadCode !== undefined) return !hadCode;
   const mine = new Set(written);
   return projectFiles(root, PROJECT_CODE, 200).every((f) => mine.has(f));
+}
+
+export function projectHasCode(root: string): boolean {
+  return projectFiles(root, PROJECT_CODE, 1).length > 0;
 }
 
 // The project's own files with these extensions, at most `max`, four levels deep. Never into a name
@@ -297,12 +307,12 @@ const answering = (port: number) =>
 
 // Start it (inside the sandbox, no network but this Mac), wait for it to answer, ask it the routes
 // that matter, stop it.
-async function serverChecks(root: string, written: string[], task: string, sandbox: boolean, checks: AcceptCheck[], signal?: AbortSignal): Promise<void> {
+async function serverChecks(root: string, written: string[], task: string, sandbox: boolean, checks: AcceptCheck[], signal?: AbortSignal, hadCode?: boolean): Promise<void> {
   const start = startCommand(root, written);
   const own = ownPart(task);
   const wantsServer = /\b(server|api|backend|endpoint|express|flask|fastapi|package\.json|start script)\b/i.test(own) || DEPLOY_WORDS.test(own);
   if (!start) {
-    if (wantsServer && (isIntegration(task) || (written.some((f) => CODE_FILE.test(f)) && buildsNew(own, root, written)))) {
+    if (wantsServer && (isIntegration(task) || (written.some((f) => CODE_FILE.test(f)) && buildsNew(own, root, written, hadCode)))) {
       const has = existsSync(join(root, "package.json"));
       checks.push({ name: "a server that starts", ok: false, grade: "must", detail: `There's no way to start the server: ${has ? "package.json has no \"start\" script" : "no package.json with a \"start\" script"} and no server file that listens on a port. Add one (e.g. "scripts": { "start": "node server.js" }).` });
     }
@@ -379,7 +389,8 @@ async function serverChecks(root: string, written: string[], task: string, sandb
     }
     if (named.length) checks.push({ name: "the routes the task names answer", ok: !broken.length, grade: "must", detail: broken.length ? `GET ${broken.join(", ")}. Add ${broken.length > 1 ? "these routes" : "this route"} to ${start.source}.` : undefined });
     // An API asked for by name ("APIs for menu, contact") but none written: a file server passed as one.
-    else if (/\b(apis?|endpoints?)\b/i.test(own) && !src.includes("/api") && !routePaths(src).some((r) => r !== "/"))
+    // Only for something being made: a rename of an existing app's API module asks for no new API.
+    else if (/\b(apis?|endpoints?)\b/i.test(own) && buildsNew(own, root, written, hadCode) && !src.includes("/api") && !routePaths(src).some((r) => r !== "/"))
       checks.push({ name: "the API the task asks for", ok: false, grade: "must", detail: `The task asks for an API, but ${start.source} only serves files. Add JSON routes under /api/ for what the task names (e.g. GET /api/menu) returning real data, and 404 for the rest.` });
   } finally {
     stop();
@@ -415,7 +426,7 @@ export async function acceptWork(root: string, input: AcceptInput): Promise<Acce
   const own = ownPart(task);
   const wroteServer = written.some((f) => f === "package.json" || (CODE_FILE.test(f) && SERVES.test(read(root, f) ?? "")));
   if (wroteServer || integration || (!serverIsTheirs(task) && /\b(server|api|backend|deploy\w*)\b/i.test(own) && written.some((f) => /\.(m?js|cjs|ts|py|json)$/.test(f)))) {
-    await serverChecks(root, written, task, input.sandbox ?? false, checks, input.signal);
+    await serverChecks(root, written, task, input.sandbox ?? false, checks, input.signal, input.hadCode);
   }
 
   // How the parts meet: what the page fetches, the server routes.

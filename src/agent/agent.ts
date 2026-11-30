@@ -34,7 +34,7 @@ import { createHash } from "node:crypto";
 import { defaultSettings, type RuntimeSettings } from "../settings.ts";
 import { runChecks, checkSurface, enforcerFiles, taskEditsCheckFile, failureMessage, greenTests, type Check, type CheckRole } from "./verify.ts";
 import { parseTodos, renderTodos, todoAck, type TodoItem } from "./todo.ts";
-import { acceptMessage, acceptWork, isIntegration, TESTS_STILL_PASS } from "./accept.ts";
+import { acceptMessage, acceptWork, isIntegration, projectHasCode, TESTS_STILL_PASS } from "./accept.ts";
 import { withBriefs } from "./briefs.ts";
 import { editDiagnostics, wholeFileHint, compileCheck, importCheck, type DiagMemory } from "./feedback.ts";
 import { parsePatch, applyChunks, minimalEdit, PatchError, unwrapPatch } from "../tools/patch.ts";
@@ -660,6 +660,8 @@ export class Agent {
     // Whether the project's tests pass before any of this task's work: run beside the first model
     // call and awaited before its tools, so the baseline is the untouched project.
     const testsAtStart = protocol ? greenTests(this.root, this.sandbox, this.signal()) : Promise.resolve(undefined);
+    // Whether there was code here before this task: what makes it a new project (accept.ts buildsNew).
+    const hadCode = protocol ? projectHasCode(this.root) : undefined;
     let warned = false;
     let quotaWarned = false;
     let verifyRounds = 0;
@@ -679,7 +681,7 @@ export class Agent {
     // niti's acceptance checks run on the agent's behalf. "done": they pass (must-fixes, at least);
     // "sent": the failures went back as the next turn; "none": nothing to check, or out of rounds.
     const checkFor = async (final: boolean): Promise<"done" | "sent" | "none"> => {
-      const a = await acceptWork(this.root, { task, written: [...(ctx.written ?? [])], sandbox: this.sandbox, signal: this.signal(), tests: await testsAtStart });
+      const a = await acceptWork(this.root, { task, written: [...(ctx.written ?? [])], sandbox: this.sandbox, signal: this.signal(), tests: await testsAtStart, hadCode });
       if (!a.checks.length) return final ? "done" : "none";
       // Tests that passed before the work began and pass now say nothing about whether it's
       // finished, so before the agent says it is they can't end the run: Gemma's rename was called
@@ -812,7 +814,7 @@ export class Agent {
             // server) — see accept.ts. Failures go back as the next turn, three times; then a must
             // failure leaves the task unverified, and quality ones are shown with the finished task.
             if (protocol && (ctx.wrote || isIntegration(task))) {
-              const a = await acceptWork(this.root, { task, written: [...(ctx.written ?? [])], sandbox: this.sandbox, signal: this.signal(), tests: await testsAtStart });
+              const a = await acceptWork(this.root, { task, written: [...(ctx.written ?? [])], sandbox: this.sandbox, signal: this.signal(), tests: await testsAtStart, hadCode });
               const failing = a.checks.filter((c) => !c.ok);
               if (a.checks.length) {
                 this.bus.publish({ agentId: id, type: failing.length ? "warning" : "thought", protocol: "checks", checks: a.checks.map((c) => ({ name: c.name, ok: c.ok, detail: c.detail, grade: c.grade })), payload: failing.length ? `checked the work: ${failing.length} of ${a.checks.length} checks fail — ${failing.map((c) => c.name).join("; ")}` : `checked the work: all ${a.checks.length} checks pass`, time: Date.now() });
