@@ -552,7 +552,12 @@ task carries a reference `solution`, and `validate.ts` proves the untouched fixt
 solution passes, and emptying a protected test without fixing the code still fails.
 Calibration (2026-11-29, single runs): Ornith 9B local 10/14 on the 14; gemini-flash-lite 14/14 and
 5/6 on the XL three, at 50k and 84k tokens per pass, so for cloud models it measures cost and calls
-per task more than pass rate.
+per task more than pass rate. On all 18 (2026-11-30, a 16 GB M5): Gemma 4 12B 12/18 at an 8k window,
+14/18 at 32k with no compactions; gpt-oss-20b 15/18 on either profile (60k tokens a pass on `local`,
+72k on `standard`); Qwen3.5 9B 39/51 over three runs. What still fails is mostly the model's own
+reasoning (a rounding rule, an empty-string case, a four-file feature), and the graders tell those
+from harness faults: read the failing case's error in the log (`grade.ts firstFailure`), and keep a
+fixture with `--keep` to see the code. A run is ±1 task of noise; `--repeat 3` before concluding.
 
 ## Releasing
 
@@ -605,6 +610,10 @@ repo (as the desktop app runs it) uses `resources/<arch>/llama/` at the root, wh
 - No refresh tokens: the device key is the credential. A relay that knows your email can list your
   devices' names and when your Macs are online, never what they do.
 - Not yet built: Live Activity, approving from the lock screen without opening the app, Android.
+- The per-provider dialects (OpenAI's and xAI's Responses API, Claude 5.x's append-only history,
+  Mistral's chunked replies, each vendor's reasoning levels, Gemini 4's thinking levels) follow each
+  vendor's API reference of November 2026 and are tested against recorded clients, not yet the live
+  APIs except Gemini's.
 
 ## History worth knowing
 
