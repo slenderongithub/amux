@@ -214,3 +214,16 @@ test("an agent's write that imports a missing name is told so in the write's res
   expect(lastResult(seen)).toStartWith("wrote report.js");
   expect(lastResult(seen)).toContain("report.js imports getRecord from ./service.js, which exports sell");
 });
+
+test("an import of a path that doesn't exist names the file of that name elsewhere, with the path to it", async () => {
+  const { importCheck } = await import("./feedback.ts");
+  const { mkdirSync } = await import("node:fs");
+  const root = mkdtempSync(join(tmpdir(), "niti-fb-"));
+  mkdirSync(join(root, "src"), { recursive: true });
+  writeFileSync(join(root, "src/duration.js"), "export function parseDuration() {}\n");
+  const out = importCheck(root, "test.js", 'import { parseDuration } from "./duration.js";\n');
+  expect(out).toContain("test.js imports ./duration.js, which doesn't exist — src/duration.js does");
+  expect(out).toContain('"./src/duration.js"');
+  // Nothing of that name anywhere: likely about to be written, so nothing is said.
+  expect(importCheck(root, "test.js", 'import { x } from "./later.js";\n')).toBe("");
+});

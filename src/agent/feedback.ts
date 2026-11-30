@@ -182,6 +182,21 @@ export function importCheck(root: string, rel: string, content: string): string 
   // What this file takes from others.
   for (const { names, spec } of importsOf(content)) {
     const target = resolveFrom(root, rel, spec);
+    if (!target) {
+      // A path that leads nowhere, when a file of that name is elsewhere in the project: a test
+      // written at the root importing "./duration.js" for src/duration.js. Gemma 4 12B ran one four
+      // times on "Cannot find module" without seeing why. Said only when such a file exists, so a
+      // module the agent is about to write isn't flagged.
+      const name = posix.basename(spec);
+      const elsewhere = JS_MODULE.test(spec) && !existsSync(`${root}/${posix.normalize(posix.join(posix.dirname(rel), spec))}`)
+        ? projectFiles(root, [".js", ".mjs", ".jsx"], 200).filter((f) => posix.basename(f) === name && f !== rel)
+        : [];
+      if (elsewhere.length) {
+        const fix = posix.relative(posix.dirname(rel), elsewhere[0]!);
+        problems.push(`${rel} imports ${spec}, which doesn't exist — ${elsewhere.join(", ")} does. Paths are relative to ${rel}: "${fix.startsWith(".") ? fix : `./${fix}`}"`);
+      }
+      continue;
+    }
     const has = target && exportsOf(root, target, undefined);
     if (!has) continue;
     const missing = names.filter((n) => !has.has(n));
@@ -206,5 +221,5 @@ export function importCheck(root: string, rel: string, content: string): string 
     }
   }
   if (!problems.length) return "";
-  return `\n\n[niti: Node won't load a module that imports a name its source doesn't export:\n${problems.slice(0, MAX_IMPORT_PROBLEMS).map((p) => `- ${p}`).join("\n")}]`;
+  return `\n\n[niti: Node won't load a module whose imports don't resolve:\n${problems.slice(0, MAX_IMPORT_PROBLEMS).map((p) => `- ${p}`).join("\n")}]`;
 }
