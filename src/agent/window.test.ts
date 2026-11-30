@@ -31,3 +31,37 @@ test("tool results are sized by the context window learned after the run began, 
   // About 2.8k tokens are left below the compaction line, at ~3 chars a token: far under the file's 75k chars.
   expect(tool.results[0]!.output.length).toBeLessThan(10_000);
 });
+
+// After a compaction the last usage figure no longer describes the history, and the result was sized
+// by the fixed ceiling alone (16k characters for a local model, the whole of an 8k window): the read
+// Gemma made right after one overflowed. Now the room comes from what the compacted history weighs.
+test("a read right after a compaction is sized to the room the compacted history leaves", async () => {
+  const root = mkdtempSync(join(tmpdir(), "niti-window-"));
+  writeFileSync(join(root, "big.js"), Array.from({ length: 3000 }, (_, i) => `export const v${i} = ${i};`).join("\n"));
+  writeFileSync(join(root, "a.js"), "export const a = 1;\n");
+  learnContext("window-compact", "m", 4_000);
+  const cfg: AgentConfig = { id: "a", provider: "window-compact", model: "m", role: "r", systemPrompt: "s", allowedTools: ["read_file"] };
+  const seen: Turn[][] = [];
+  let n = 0;
+  const provider: Provider = {
+    async send(_s, turns, tools) {
+      if (!tools?.length) return { text: "Summary: read a.js a few times.", toolCalls: [] }; // the compaction
+      seen.push(structuredClone(turns));
+      n++;
+      if (n <= 6) return { text: "", toolCalls: [{ id: `r${n}`, name: "read_file", input: { path: "a.js", offset: n } }], usage: { inputTokens: 500, outputTokens: 10 } };
+      // Past 95% of the window: this turn compacts, then reads the big file.
+      if (n === 7) return { text: "", toolCalls: [{ id: "big", name: "read_file", input: { path: "big.js" } }], usage: { inputTokens: 3_900, outputTokens: 10 } };
+      return { text: "done", toolCalls: [] };
+    },
+  };
+  const bus = new Bus();
+  let compacted = false;
+  bus.subscribe((e) => {
+    if (e.type === "warning" && String(e.payload).includes("compacted")) compacted = true;
+  });
+  await new Agent(cfg, provider, bus, { root }).run("read things");
+  expect(compacted).toBe(true);
+  const tool = seen.at(-1)!.flatMap((t) => (t.role === "tool" ? t.results : [])).find((r) => r.id === "big")!;
+  // ~3.8k tokens of room at 3 characters each would be ~11k; the ceiling alone was 60k.
+  expect(tool.output.length).toBeLessThan(15_000);
+});

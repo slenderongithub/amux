@@ -876,7 +876,7 @@ export class Agent {
             this.bus.publish({ agentId: id, type: "done", payload: "", time: Date.now() });
             return { outcome: "done", text: finalText, error: "" };
           }
-          ctx.resultBudget = this.resultBudgetFor(reply, context, compacted);
+          ctx.resultBudget = this.resultBudgetFor(reply, context, compacted, turns);
           const writtenBefore = ctx.written?.size ?? 0;
           if (reply.toolCalls.some((c) => c.name !== "todo" && c.name !== "finish")) acted = true;
           let results = await this.execCalls(reply.toolCalls, allowed, ctx);
@@ -1159,7 +1159,7 @@ export class Agent {
           if (i < o.maxTurns - 1 && this.pendingInbox() > 0) continue;
           break;
         }
-        ctx.resultBudget = this.resultBudgetFor(reply, context, compacted);
+        ctx.resultBudget = this.resultBudgetFor(reply, context, compacted, turns);
         const results = await this.execCalls(reply.toolCalls, allowed, ctx);
         // See run(): pushed after execution so any input mutation from execTool (e.g. the diff) persists.
         this.push(turns, { role: "assistant", text: reply.text, toolCalls: reply.toolCalls, raw: reply.raw }, sessionId, reply.usage);
@@ -1489,9 +1489,16 @@ export class Agent {
   }
 
   // Room for this turn's tool results, from the request that just returned. After a compaction the
-  // usage figure describes a history that no longer exists, so only the fixed ceiling applies.
-  private resultBudgetFor(reply: { usage?: Usage; toolCalls: ToolCall[] }, context: number, compacted: boolean): number | undefined {
-    if (compacted || !reply.usage) return undefined;
+  // usage figure describes a history that no longer exists, so the room is reckoned from what the
+  // compacted history weighs instead (its characters at the profile's rate, without the providers'
+  // raw payloads, which aren't sent). The fixed ceiling alone was 8k tokens: a whole 8k local
+  // window, and Gemma's next request after a compaction overflowed it.
+  private resultBudgetFor(reply: { usage?: Usage; toolCalls: ToolCall[] }, context: number, compacted: boolean, turns: Turn[]): number | undefined {
+    if (compacted) {
+      const chars = this.config.systemPrompt.length + JSON.stringify(turns, (k, v) => (k === "raw" ? undefined : v)).length;
+      return resultBudgetChars(Math.ceil(chars / this.profile.charsPerToken), context, this.profile.compactRatio, reply.toolCalls.length, this.profile.charsPerToken);
+    }
+    if (!reply.usage) return undefined;
     return resultBudgetChars(this.contextFill(reply.usage) + reply.usage.outputTokens, context, this.profile.compactRatio, reply.toolCalls.length, this.profile.charsPerToken);
   }
 
