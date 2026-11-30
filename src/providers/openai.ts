@@ -169,11 +169,11 @@ export class OpenAIProvider implements Provider {
     const params = {
       model: this.model,
       messages: sent,
+      ...vendorDefaults(vendor, this.model, maxOutput),
+      // After the defaults: an explicit level replaces Z.ai's `thinking` object when it turns thinking off.
       ...reasoningEffort(thinking ? this.reasoning : undefined, vendor, this.model),
-      ...(vendor === "openai" && cacheKey ? { prompt_cache_key: cacheKey } : {}),
+      ...(vendor && CACHE_KEY_VENDORS.has(vendor) && cacheKey ? { prompt_cache_key: cacheKey } : {}),
       ...(maxOutput ? (vendor === "openai" ? { max_completion_tokens: maxOutput } : { max_tokens: maxOutput }) : {}),
-      // OpenRouter reports cached and reasoning tokens (and the real cost) only when asked.
-      ...(vendor === "openrouter" ? { usage: { include: true } } : {}),
       ...this.extraBody,
       ...(tools.length
         ? {
@@ -317,18 +317,59 @@ function mapUsage(
   };
 }
 
-// o-series and GPT-5 models take reasoning_effort; everything else 400s on it. Sent only when the
-// user opted in, for the same reason as Gemini's thinkingConfig — this catalog covers 29 providers
-// and most of their models have no reasoning mode to configure.
-//
-// The encoding is per vendor: OpenRouter normalises reasoning under its own `reasoning` object, and
-// "minimal" exists only on OpenAI's GPT-5 family — Groq, xAI and the rest reject it, so "off" maps
-// to the lowest level every vendor accepts.
+// niti's portable reasoning level, in each vendor's own dialect. Sent only when the user chose a
+// level ("auto" and unset send nothing: the model's own default). Each vendor accepts a different
+// set, and sending one it lacks is a 400, so a level is mapped to the nearest the endpoint takes
+// (each vendor's API reference, November 2026):
+//   OpenAI      none…max per model; "minimal" only on the original GPT-5 family, none/minimal
+//               refused by GPT-6.x, so "off" is "low" everywhere else.
+//   OpenRouter  its own `reasoning: {effort}` object, translated per upstream model.
+//   DeepSeek    `thinking: {type: "disabled"}` turns thinking off outright; effort low/high/max.
+//   Z.ai        GLM-5.3 can't turn thinking off ("off" is effort "low"); effort low/high/max.
+//   Moonshot    Kimi K3: effort low/high/max only, no `thinking` field; K2 takes no effort at all.
+//   Alibaba     Qwen's switch is `enable_thinking`; it has no effort levels.
+//   Mistral     Large 4: low/medium/high; the GLM it serves: low/high/max. "off" is "low".
+//   xAI         low/medium/high/xhigh; reasoning can't be turned off.
 export function reasoningEffort(r?: Reasoning, vendor?: string, model = ""): Record<string, unknown> {
-  if (!r || r === "auto") return {}; // auto = whatever the model does on its own
-  // "minimal" belongs to the original GPT-5 family only; later GPT-5.x and GPT-6 renamed their
-  // lowest level, and "low" is the one every reasoning model accepts.
-  const level = r === "off" ? (vendor === "openai" && /^gpt-5(-mini|-nano)?$/.test(model) ? "minimal" : "low") : r;
-  if (vendor === "openrouter") return { reasoning: { effort: level } };
-  return { reasoning_effort: level };
+  if (!r || r === "auto") return {};
+  const m = model.toLowerCase();
+  // Endpoints whose ladder is low/high/max: "medium" isn't on it.
+  const threeStep = vendor === "zai" || vendor === "moonshot" || /glm/.test(m);
+  const level = (lvl: Exclude<Reasoning, "auto" | "off">) => (threeStep && lvl === "medium" ? "high" : lvl);
+  switch (vendor) {
+    case "openrouter":
+      return { reasoning: { effort: r === "off" ? "low" : r } };
+    case "deepseek":
+      return r === "off" ? { thinking: { type: "disabled" } } : { reasoning_effort: level(r) };
+    case "alibaba":
+      if (/deepseek/.test(m)) return r === "off" ? { reasoning_effort: "none" } : { reasoning_effort: level(r) };
+      return { enable_thinking: r !== "off" };
+    case "moonshot":
+      if (/kimi-k2|moonshot-v1/.test(m)) return {};
+      return { reasoning_effort: r === "off" ? "low" : level(r) };
+    case "zai":
+      // GLM before 5.3 can still be switched off; 5.3 refuses `disabled`.
+      if (r === "off" && !/glm-5\.[3-9]|glm-[6-9]/.test(m)) return { thinking: { type: "disabled" } };
+      return { reasoning_effort: r === "off" ? "low" : level(r) };
+  }
+  if (r === "off") return { reasoning_effort: vendor === "openai" && /^gpt-5(-mini|-nano)?$/.test(m) ? "minimal" : "low" };
+  return { reasoning_effort: level(r) };
+}
+
+// Endpoints that route a conversation's requests to one server for its prompt cache when told
+// which conversation they belong to. xAI: without it "you often pay full input price on a
+// cache-cold server". OpenRouter uses it to keep a conversation on one upstream provider. Mistral
+// and OpenAI accept it beside their automatic caching.
+const CACHE_KEY_VENDORS = new Set(["openai", "xai", "mistral", "openrouter"]);
+
+// What a vendor needs on every request, whatever the reasoning level:
+//   Z.ai: Preserved Thinking (`clear_thinking: false`) — earlier turns' reasoning stays in context,
+//   which Z.ai recommends for coding agents and says raises cache hits. Before GLM-5.4 it is off by
+//   default on the standard endpoint. niti already sends the reasoning back (reasoningOf).
+//   Moonshot: Kimi K3's thinking counts against max_tokens, and its docs ask for at least 16k so
+//   the reasoning and answer aren't cut off.
+export function vendorDefaults(vendor: string | undefined, model: string, maxOutput?: number): Record<string, unknown> {
+  if (vendor === "zai") return { thinking: { type: "enabled", clear_thinking: false } };
+  if (vendor === "moonshot" && !maxOutput && /kimi-k3/i.test(model)) return { max_tokens: 32_768 };
+  return {};
 }

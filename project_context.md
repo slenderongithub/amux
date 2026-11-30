@@ -251,7 +251,12 @@ in one disappears from the others (the core answers by id; a second answer gets 
    `custom` for any other OpenAI-compatible endpoint (`providers/catalog.ts`; the generated half
    comes from models.dev, `scripts/gen-catalog.ts`). A saved agent on a provider niti dropped
    (GitHub Copilot, Groq, Together, Fireworks, Cerebras and the smaller gateways) is told what to use
-   instead (`RETIRED_PROVIDERS`). Keys in the OS keychain with env-var fallback (`auth/auth-store.ts`).
+   instead (`RETIRED_PROVIDERS`). Each OpenAI-compatible vendor gets its own dialect
+   (`providers/openai.ts`): reasoning levels mapped to the ones it accepts (`reasoningEffort`),
+   `prompt_cache_key` where it routes to a warm cache (OpenAI, xAI, Mistral, OpenRouter), Z.ai's
+   Preserved Thinking and Kimi K3's 32k output floor (`vendorDefaults`), each vendor's reasoning
+   replayed in its own field, and Mistral's chunk-list replies read. Keys in the OS keychain with
+   env-var fallback (`auth/auth-store.ts`).
 8. **Persistence.** Every turn is stored as sessions → messages → parts in SQLite (`.niti/niti.db`),
    so conversations survive a restart. Each write is checkpointed first, which `/rewind` reverts.
    `/branch` snapshots the tree to a git branch. The task board saves to `.niti/session.json`.
