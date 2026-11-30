@@ -244,8 +244,10 @@ in one disappears from the others (the core answers by id; a second answer gets 
    `store/audit-log.ts` keeps a hash-chained log of tool calls and approvals (`niti-core audit verify`).
    `secrets.ts` names credential files: an agent reads one only when you approve that exact call, and
    grep never scans one, so a key can't reach a model's context.
-7. **Providers.** One `Provider` interface: native Anthropic and Gemini clients, one OpenAI-compatible
-   client for the rest. niti offers the ten most used cloud providers (Nov 2026: Stack Overflow's
+7. **Providers.** One `Provider` interface: native Anthropic and Gemini clients, OpenAI's own models
+   on the Responses API (`providers/openai-responses.ts`: stateless, each reply's output — encrypted
+   reasoning included — replayed in order; Chat Completions has no tool calling on GPT-6 Astra or
+   GPT-6.1 Sol), and one OpenAI-compatible Chat Completions client for the rest. niti offers the ten most used cloud providers (Nov 2026: Stack Overflow's
    survey, OpenRouter's request share, Menlo's spend data): Anthropic, OpenAI, Google, OpenRouter,
    DeepSeek, Alibaba (Qwen), Mistral, xAI, Moonshot (Kimi) and Z.ai (GLM), plus the local runtimes and
    `custom` for any other OpenAI-compatible endpoint (`providers/catalog.ts`; the generated half

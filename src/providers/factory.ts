@@ -2,6 +2,7 @@ import type { Provider } from "./provider.ts";
 import type { AgentConfig } from "../agent/agent.ts";
 import { AnthropicProvider } from "./anthropic.ts";
 import { OpenAIProvider } from "./openai.ts";
+import { OpenAIResponsesProvider } from "./openai-responses.ts";
 import { GeminiProvider } from "./gemini.ts";
 import { CATALOG, RETIRED_PROVIDERS, providerKeys, probeOllamaContext } from "./catalog.ts";
 import { resolveApiKey, resolveBaseURL } from "../auth/auth-store.ts";
@@ -37,6 +38,12 @@ export function makeProvider(cfg: AgentConfig): Provider {
     case "gemini":
       return new GeminiProvider(cfg.model, apiKey, baseURL, cfg.reasoning, cfg.maxOutput);
     case "openai":
+      // OpenAI's own models: the Responses API, the only one with tool calling on GPT-6 Astra and
+      // GPT-6.1 Sol. A custom baseURL on the openai provider is a proxy that may speak only Chat
+      // Completions, so it keeps that.
+      if (cfg.provider === "openai" && !cfg.baseURL && !resolveBaseURL(cfg.provider)) {
+        return new OpenAIResponsesProvider(cfg.model, apiKey, undefined, cfg.reasoning, { cacheKey: `niti-${cfg.id}`, maxOutput: cfg.maxOutput });
+      }
       if (cfg.provider === "ollama") void probeOllamaContext(cfg.model, baseURL);
       // cacheKey is per agent: one agent's calls share a system prompt + tool list, so they are the
       // requests OpenAI's prefix cache should route together.
