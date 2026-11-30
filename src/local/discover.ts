@@ -58,7 +58,26 @@ const size = (p: string) => {
 
 // GGUF v2/v3: magic, version, tensor count, kv count, then typed key/value pairs. Reads at most the
 // first 16 MB (a chat template and a vocabulary sit there; the weights come after).
+// The model's attention shape, from its GGUF header: what its KV cache costs (fit.ts kvBytes).
+// Per-layer arrays where the model varies by layer (Gemma 4: 8 KV heads on sliding-window layers, 1
+// on global ones). `swa` marks the sliding-window layers; without it every layer is treated as full.
+export interface KvShape {
+  layers: number;
+  headsKv: number[]; // one per layer, or one for all
+  key: number; // key/value widths per head on full-attention layers
+  value: number;
+  keySwa?: number; // and on sliding-window layers, when they differ
+  valueSwa?: number;
+  window?: number; // tokens a sliding-window layer attends to
+  swa?: boolean[];
+  // A hybrid model (Qwen3.5: three linear-attention layers to each attention layer): only every
+  // `fullEvery`th layer has a KV cache, and each of the others a fixed state of `stateBytes`.
+  fullEvery?: number;
+  stateBytes?: number;
+}
+
 export interface GgufMeta {
+  kv?: KvShape;
   architecture?: string;
   contextLength?: number;
   params?: number;
@@ -90,21 +109,32 @@ export function ggufMetadata(file: string): GgufMeta {
         const et = buf.readUInt32LE(o);
         const len = Number(buf.readBigUInt64LE(o + 4));
         o += 12;
-        for (let i = 0; i < len; i++) value(et); // skipped: only scalars are kept
-        return undefined;
+        // Short arrays of numbers or flags are kept (a per-layer setting); strings and long ones
+        // (the tokenizer's vocabulary and scores) are skipped.
+        const keep = et !== 8 && et !== 9 && len <= 4096;
+        const items: unknown[] = [];
+        for (let i = 0; i < len; i++) {
+          const v = value(et);
+          if (keep) items.push(v);
+        }
+        return keep ? items : undefined;
       }
       const sz = SIZES[t];
       if (sz === undefined) throw new Error("unknown GGUF type");
-      const v = t === 4 ? buf.readUInt32LE(o) : t === 5 ? buf.readInt32LE(o) : t === 10 ? Number(buf.readBigUInt64LE(o)) : t === 11 ? Number(buf.readBigInt64LE(o)) : undefined;
+      const v =
+        t === 0 ? buf.readUInt8(o) : t === 2 ? buf.readUInt16LE(o) : t === 4 ? buf.readUInt32LE(o) : t === 5 ? buf.readInt32LE(o) : t === 7 ? buf.readUInt8(o) !== 0 : t === 10 ? Number(buf.readBigUInt64LE(o)) : t === 11 ? Number(buf.readBigInt64LE(o)) : undefined;
       o += sz;
       return v;
     };
     const out: GgufMeta = {};
+    const att: Record<string, unknown> = {};
     for (let i = 0; i < kv && o < n - 16; i++) {
       const key = str();
       const t = buf.readUInt32LE(o);
       o += 4;
       const v = value(t);
+      const a = /\.(attention\.(?:head_count_kv|head_count|key_length(?:_swa)?|value_length(?:_swa)?|sliding_window(?:_pattern)?)|embedding_length|full_attention_interval|ssm\.(?:inner_size|state_size|conv_kernel))$/.exec(key)?.[1];
+      if (a) att[a] = v;
       if (key === "general.architecture" && typeof v === "string") out.architecture = v;
       else if (key.endsWith(".context_length") && typeof v === "number") out.contextLength = v;
       else if (key === "general.parameter_count" && typeof v === "number") out.params = v;
@@ -112,12 +142,36 @@ export function ggufMetadata(file: string): GgufMeta {
       else if (key.endsWith(".block_count") && typeof v === "number") out.blockCount = v;
       else if (key.endsWith(".expert_count") && typeof v === "number") out.expertCount = v;
     }
+    const kvShape = shapeOf(att, out.blockCount);
+    if (kvShape) out.kv = kvShape;
     return out;
   } catch {
     return {}; // truncated read or an unexpected type: the model is still addable, just less described
   } finally {
     closeSync(fd);
   }
+}
+
+// The attention shape from the header's keys; undefined when they don't say enough to count.
+function shapeOf(a: Record<string, unknown>, layers: number | undefined): KvShape | undefined {
+  const num = (v: unknown) => (typeof v === "number" && v > 0 ? v : undefined);
+  const raw = a["attention.head_count_kv"];
+  const headsKv = Array.isArray(raw) ? raw.filter((x): x is number => typeof x === "number") : num(raw) ? [raw as number] : [];
+  const heads = num(a["attention.head_count"]);
+  const perHead = num(a["embedding_length"]) && heads ? (a["embedding_length"] as number) / heads : undefined;
+  const key = num(a["attention.key_length"]) ?? perHead;
+  const value = num(a["attention.value_length"]) ?? perHead;
+  if (!layers || !headsKv.length || !key || !value) return undefined;
+  const pattern = a["attention.sliding_window_pattern"];
+  const swa = Array.isArray(pattern) && pattern.length === layers && pattern.every((x) => typeof x === "boolean") ? (pattern as boolean[]) : undefined;
+  const window = num(a["attention.sliding_window"]);
+  // A linear-attention layer's state: the SSM state and its convolution window, in f32, doubled for
+  // what llama.cpp keeps beside them. Megabytes, where a KV cache is gigabytes.
+  const fullEvery = num(a["full_attention_interval"]);
+  const inner = num(a["ssm.inner_size"]);
+  const state = num(a["ssm.state_size"]);
+  const hybrid = fullEvery && fullEvery > 1 && inner && state ? { fullEvery, stateBytes: inner * (state + (num(a["ssm.conv_kernel"]) ?? 4)) * 4 * 2 } : {};
+  return { layers, headsKv, key, value, keySwa: num(a["attention.key_length_swa"]), valueSwa: num(a["attention.value_length_swa"]), ...(swa && window ? { swa, window } : {}), ...hybrid };
 }
 
 // ---- one directory → what it holds ----------------------------------------------------------------

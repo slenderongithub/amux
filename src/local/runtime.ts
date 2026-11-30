@@ -9,7 +9,7 @@ import type { Subprocess } from "bun";
 import { getInstalled, modelPath, modelsDir, updateManifest, formatOf, type InstalledModel } from "./store.ts";
 import { ensureMlxEngine } from "./mlx.ts";
 import { fitModel, device, teamFit, moeOffload, MIN_CONTEXT } from "./fit.ts";
-import { ggufMetadata } from "./discover.ts";
+import { ggufMetadata, type KvShape } from "./discover.ts";
 import { learnContext } from "../providers/catalog.ts";
 
 // "waiting": this model doesn't fit beside the ones in use; it loads when they're idle (`waitingFor`).
@@ -127,6 +127,24 @@ interface Server {
   need: number; // bytes it holds: weights, KV for its slots, overhead (fit.ts)
 }
 
+// A GGUF model's attention shape, read from its header once per file: its KV cache sized exactly
+// (fit.ts kvBytes) rather than estimated from its parameter count.
+const KV_SHAPES = new Map<string, KvShape | undefined>();
+function kvShapeOf(m: InstalledModel): KvShape | undefined {
+  if (formatOf(m) === "mlx") return undefined;
+  const path = modelPath(m);
+  if (!KV_SHAPES.has(path)) {
+    let shape: KvShape | undefined;
+    try {
+      shape = existsSync(path) ? ggufMetadata(path).kv : undefined;
+    } catch {
+      shape = undefined;
+    }
+    KV_SHAPES.set(path, shape);
+  }
+  return KV_SHAPES.get(path);
+}
+
 const IDLE_MS = Number(process.env.NITI_LOCAL_IDLE_MS ?? 15 * 60_000);
 // A loaded model keeps its memory while its agents are working: through a request, and for this long
 // after one (the tool runs between turns). A model waiting for room takes it after that — also when
@@ -226,7 +244,7 @@ export class LocalRuntime {
   private needOf(m: InstalledModel): number {
     const mlx = formatOf(m) === "mlx";
     const agents = Math.max(1, this.wanted.get(m.id)?.size ?? 1);
-    return fitModel({ params: m.params ?? 0, fileBytes: m.bytes, quant: m.quant, contextLength: m.contextLength, slots: mlx ? 1 : agents }, device()).need;
+    return fitModel({ params: m.params ?? 0, fileBytes: m.bytes, quant: m.quant, contextLength: m.contextLength, slots: mlx ? 1 : agents, kv: kvShapeOf(m) }, device()).need;
   }
 
   // Waits until `m` fits beside the models already loaded. Ones that are idle (no request for the
@@ -272,7 +290,7 @@ export class LocalRuntime {
     // memory mid-batch and the engine's generation thread died).
     const slots = mlx ? (agents > 1 && fitModel({ params: m.params ?? 0, fileBytes: m.bytes, quant: m.quant, contextLength: m.contextLength, slots: 2 }, device()).tier === "runs-well" ? 2 : 1) : agents;
     const dev = device();
-    const fit = fitModel({ params: m.params ?? 0, fileBytes: m.bytes, quant: m.quant, contextLength: m.contextLength, slots }, dev);
+    const fit = fitModel({ params: m.params ?? 0, fileBytes: m.bytes, quant: m.quant, contextLength: m.contextLength, slots, kv: mlx ? undefined : kvShapeOf(m) }, dev);
     const ctx = Math.max(MIN_CONTEXT, fit.ctx);
     // An MoE model too big for the GPU on its own keeps some layers' experts on the CPU.
     const meta = mlx || fit.need <= dev.gpuBudget ? undefined : ggufMetadata(modelPath(m));

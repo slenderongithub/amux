@@ -281,7 +281,11 @@ in one disappears from the others (the core answers by id; a second answer gets 
     LM Studio). `catalog.ts` reads the Hub live (one list request with `expand[]=gguf` carries
     parameters, architecture, context and chat template; cached 15 min); a model can call tools when
     its chat template renders `tools`. `fit.ts` says Runs well / Tight / Won't fit from the Mac's
-    memory and the GPU working-set cap (about ⅔ of memory up to 36 GB, ¾ above), and `bestQuant` picks
+    memory and the GPU working-set cap (about ⅔ of memory up to 36 GB, ¾ above): the KV cache is
+    estimated from the parameter count before download, and counted from the GGUF header's attention
+    shape once installed (`discover.ts KvShape`, `fit.ts kvBytes`: sliding-window layers hold only
+    their window, a hybrid's linear-attention layers a small state), which is what gives Gemma 4 12B
+    and Qwen3.5 9B 32k rather than 8k–16k on a 16 GB Mac. `bestQuant` picks
     the download (`models get` checks the exact file sizes first and refuses one that won't fit
     without `--force`; search sizes are estimates from the parameter count, shown with ≈) (Q4_K_M unless there's room to step up or a need to step down). `downloads.ts`
     resumes with Range requests (and on its own when a connection drops mid-file: backoff from 2 s,

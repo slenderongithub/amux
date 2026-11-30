@@ -3,6 +3,7 @@
 // downloaded, and the runtime can pick a context size that leaves room for every agent using it.
 import { totalmem, cpus } from "node:os";
 import { bitsPerWeight, estimateBytes, type QuantFile } from "./quant.ts";
+import type { KvShape } from "./discover.ts";
 
 export type FitTier = "runs-well" | "tight" | "wont-fit";
 
@@ -47,6 +48,30 @@ export function kvBytesPerToken(params: number): number {
   return Math.round(Math.min(400, Math.max(64, 110 + 3 * b)) * 1024);
 }
 
+// The KV cache of `slots` contexts of `ctx` tokens, from the model's own attention shape (its GGUF
+// header), at f16. A sliding-window layer holds only its window and one batch, as llama.cpp
+// allocates it; the estimate above counts every layer at full length. For Gemma 4 12B (40 of 48
+// layers sliding, 1 KV head on the rest) that is ~1 GB at 32k against the estimate's 4.7 GB: on a
+// 16 GB Mac the estimate left it 8k, a window it compacted every few turns.
+const UBATCH = 512; // llama-server's default physical batch
+export function kvBytes(shape: KvShape, ctx: number, slots: number): number {
+  let perToken = 0;
+  let fixed = 0;
+  for (let i = 0; i < shape.layers; i++) {
+    // llama.cpp's rule for a hybrid model: layer i is recurrent unless (i + 1) % interval is 0.
+    if (shape.fullEvery && shape.stateBytes && (i + 1) % shape.fullEvery !== 0) {
+      fixed += shape.stateBytes;
+      continue;
+    }
+    const sliding = !!shape.window && shape.swa?.[i] === true;
+    const heads = shape.headsKv.length === shape.layers ? shape.headsKv[i]! : shape.headsKv[0]!;
+    const width = heads * ((sliding ? (shape.keySwa ?? shape.key) : shape.key) + (sliding ? (shape.valueSwa ?? shape.value) : shape.value)) * 2;
+    if (sliding) fixed += width * Math.min(ctx, shape.window! + UBATCH);
+    else perToken += width;
+  }
+  return (perToken * ctx + fixed) * slots;
+}
+
 // llama.cpp's compute buffers and the Metal context, independent of model size.
 const OVERHEAD = 768 * 1024 ** 2;
 
@@ -57,6 +82,7 @@ export interface FitInput {
   contextLength?: number; // the model's trained window
   slots?: number; // agents sharing the loaded model; each gets its own context
   ctx?: number; // per-slot context; chosen below when absent
+  kv?: KvShape; // the model's attention shape, once it's on disk: its KV cache exactly
 }
 
 export interface Fit {
@@ -77,7 +103,7 @@ export function fitModel(f: FitInput, dev: Pick<Device, "gpuBudget">): Fit {
   const slots = Math.max(1, f.slots ?? 1);
   const cap = f.contextLength && f.contextLength > 0 ? f.contextLength : 32_768;
   const options = f.ctx ? [f.ctx] : CONTEXTS.map((c) => Math.min(c, cap)).filter((c, i, a) => a.indexOf(c) === i);
-  const needAt = (ctx: number) => weights + kvBytesPerToken(f.params) * ctx * slots + OVERHEAD;
+  const needAt = (ctx: number) => weights + (f.kv ? kvBytes(f.kv, ctx, slots) : kvBytesPerToken(f.params) * ctx * slots) + OVERHEAD;
   for (const ctx of options) {
     const need = needAt(ctx);
     if (need <= dev.gpuBudget * 0.85) return { tier: "runs-well", need, budget: dev.gpuBudget, ctx };
