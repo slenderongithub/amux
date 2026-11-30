@@ -13,6 +13,7 @@ import { spawn } from "node:child_process";
 import { createConnection, createServer } from "node:net";
 import { dirname, extname, join, normalize } from "node:path";
 import { wrap } from "../sandbox.ts";
+import { IGNORE } from "../graph/filegraph.ts";
 
 export interface AcceptCheck {
   name: string; // what was checked, in a few words ("linked files exist")
@@ -101,7 +102,9 @@ export function buildsNew(own: string, root: string | undefined, written: string
   return projectFiles(root, PROJECT_CODE, 200).every((f) => mine.has(f));
 }
 
-function projectFiles(root: string, exts: string[], max = 400): string[] {
+// The project's own files with these extensions, at most `max`, four levels deep. Never into a name
+// filegraph.ts IGNOREs (CLAUDE.md rule 4): every lister of project files agrees on what the project is.
+export function projectFiles(root: string, exts: string[], max = 400): string[] {
   const out: string[] = [];
   const walk = (dir: string, depth: number) => {
     if (depth > 4 || out.length >= max) return;
@@ -112,7 +115,7 @@ function projectFiles(root: string, exts: string[], max = 400): string[] {
       return;
     }
     for (const n of names) {
-      if (SKIP_DIRS.has(n) || n.startsWith(".")) continue;
+      if (IGNORE.has(n) || SKIP_DIRS.has(n) || n.startsWith(".")) continue;
       const rel = dir ? `${dir}/${n}` : n;
       let st;
       try {

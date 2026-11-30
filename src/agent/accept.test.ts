@@ -202,3 +202,11 @@ test("a contact form's 'Your name' label is real copy, not a placeholder", async
   const stand = project({ "index.html": page("<h1>Bean There</h1><footer>© Your Company Name</footer>"), "styles.css": RICH_CSS });
   expect((await acceptWork(stand, { task: TASK, written: ["index.html"] })).checks.find((c) => c.name.includes("no placeholders"))!.ok).toBe(false);
 });
+
+test("the acceptance checks' file list never goes into a directory filegraph.ts ignores", async () => {
+  const { projectFiles } = await import("./accept.ts");
+  const root = mkdtempSync(join(tmpdir(), "niti-accept-"));
+  for (const d of ["src", "niti-desktop/src", "coverage", "target"]) mkdirSync(join(root, d), { recursive: true });
+  for (const f of ["src/a.js", "niti-desktop/src/b.js", "coverage/c.js", "target/d.js"]) writeFileSync(join(root, f), "");
+  expect(projectFiles(root, [".js"])).toEqual(["src/a.js"]);
+});
