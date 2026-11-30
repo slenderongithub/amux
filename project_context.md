@@ -75,7 +75,9 @@ in one disappears from the others (the core answers by id; a second answer gets 
 3. **The agent loop** (`agent/agent.ts`): multi-turn tool use (read-only calls in a turn run
    concurrently), a verification pass before a task that changed files may report done
    (`agent/verify.ts`, with a guard against gaming its own checks), stall detection (`agent/stall.ts`),
-   context compaction near the ceiling (`agent/context.ts`), a todo list (`agent/todo.ts`),
+   context compaction near the ceiling (`agent/context.ts`; a request a provider still refuses as
+   too big has its largest tool results cut to fit, or the history compacted, and is sent again,
+   at most twice, with the window it reported learned), a todo list (`agent/todo.ts`),
    per-model-family steering (`agent/steering.ts`), a PageRank repo map in the system prompt
    (`agent/repomap.ts`), and forks (`spawn_fork`, same tools and permissions, depth-capped).
    A reply that is nothing but one call with broken JSON (a file's quotes unescaped, its lines as

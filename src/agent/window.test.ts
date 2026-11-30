@@ -65,3 +65,50 @@ test("a read right after a compaction is sized to the room the compacted history
   // ~3.8k tokens of room at 3 characters each would be ~11k; the ceiling alone was 60k.
   expect(tool.output.length).toBeLessThan(15_000);
 });
+
+// A request the server refused as too big ended the task. Now the result that overflowed it is cut
+// to what fits, the real window is learned from the refusal, and the same turn is sent again.
+test("a request refused as too big for the window is cut down and sent again", async () => {
+  const root = mkdtempSync(join(tmpdir(), "niti-window-"));
+  writeFileSync(join(root, "big.js"), Array.from({ length: 3000 }, (_, i) => `export const v${i} = ${i};`).join("\n"));
+  const cfg: AgentConfig = { id: "a", provider: "window-overflow", model: "m", role: "r", systemPrompt: "s", allowedTools: ["read_file"] };
+  const sizes: number[] = [];
+  let n = 0;
+  const provider: Provider = {
+    async send(_s, turns) {
+      n++;
+      if (n === 1) return { text: "", toolCalls: [{ id: "r1", name: "read_file", input: { path: "big.js" } }] };
+      const chars = JSON.stringify(turns).length;
+      sizes.push(chars);
+      // The server holds 4k tokens and counts 2 characters a token.
+      if (chars / 2 > 4_000) throw new Error(`400 request (${Math.ceil(chars / 2)} tokens) exceeds the available context size (4000 tokens), try increasing it`);
+      return { text: "done", toolCalls: [] };
+    },
+  };
+  const bus = new Bus();
+  const warnings: string[] = [];
+  bus.subscribe((e) => e.type === "warning" && warnings.push(String(e.payload)));
+  const r = await new Agent(cfg, provider, bus, { root }).runDetailed("read big.js");
+  expect(r.outcome).toBe("done");
+  expect(sizes.length).toBe(2); // refused once, then fit
+  expect(sizes[1]! / 2).toBeLessThan(4_000);
+  expect(warnings.some((w) => w.includes("too big for the model's 4,000-token window"))).toBe(true);
+  const { contextWindow } = await import("../providers/catalog.ts");
+  expect(contextWindow("window-overflow", "m")).toBe(4_000);
+});
+
+test("a refusal nothing can be cut for still ends the task, after no more than two tries", async () => {
+  const root = mkdtempSync(join(tmpdir(), "niti-window-"));
+  const cfg: AgentConfig = { id: "a", provider: "window-hopeless", model: "m", role: "r", systemPrompt: "s", allowedTools: ["read_file"] };
+  let n = 0;
+  const provider: Provider = {
+    async send() {
+      n++;
+      throw new Error("prompt is too long: 900000 tokens > 200000 maximum");
+    },
+  };
+  const r = await new Agent(cfg, provider, new Bus(), { root }).runDetailed("hi");
+  expect(r.outcome).toBe("failed");
+  expect(r.error).toContain("prompt is too long");
+  expect(n).toBeLessThanOrEqual(3);
+});

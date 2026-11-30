@@ -143,6 +143,71 @@ export function resultBudgetChars(usedTokens: number, context: number, ratio: nu
   return Math.min(MAX_RESULT_CHARS, Math.floor(share * charsPerToken));
 }
 
+// --- Recovering from an overflow ---------------------------------------------------------------
+//
+// What each provider says when a request doesn't fit its window. They share no status or code, so
+// the words are all there is — the phrases litellm, pi and Codex's clients match on. Narrow on
+// purpose: a false positive costs a needless cut, and nothing here reads like a rate limit.
+const OVERFLOW_PHRASES = [
+  "exceeds the available context size", // llama.cpp
+  "exceed_context_size_error",
+  "context_length_exceeded", // OpenAI and the gateways that copy its shape
+  "maximum context length",
+  "exceeds the context window",
+  "maximum prompt length is",
+  "reduce the length of the messages", // vLLM
+  "prompt is too long", // Anthropic
+  "exceed context limit",
+  "exceeds the maximum number of tokens", // Gemini
+];
+
+// Undefined unless `err` says the request was too big for the model's window; otherwise what it
+// said about the sizes, in tokens: what was sent and what fits, when it gave them.
+export function contextOverflow(err: unknown): { sent?: number; limit?: number } | undefined {
+  const text = String((err as { message?: string })?.message ?? err).toLowerCase();
+  if (text.includes("string_above_max_length") || !OVERFLOW_PHRASES.some((p) => text.includes(p))) return undefined;
+  const pairs = [
+    /\((\d+) tokens\) exceeds the available context size \((\d+) tokens\)/, // llama.cpp
+    /(\d+) tokens > (\d+) maximum/, // Anthropic
+    /input token count \((\d+)\) exceeds the maximum number of tokens allowed \((\d+)\)/, // Gemini 2.0
+  ];
+  for (const re of pairs) {
+    const m = re.exec(text);
+    if (m) return { sent: Number(m[1]), limit: Number(m[2]) };
+  }
+  const limit = /maximum (?:context|prompt) length is (\d+)/.exec(text)?.[1]; // OpenAI, Grok
+  const sent = /(?:resulted in|requested|contains) (\d+) tokens/.exec(text)?.[1];
+  return { ...(sent ? { sent: Number(sent) } : {}), ...(limit ? { limit: Number(limit) } : {}) };
+}
+
+// How many characters of conversation the turns are: what a provider is sent, less the opaque
+// provider blocks it replays.
+export function turnChars(turns: Turn[]): number {
+  return JSON.stringify(turns, (k, v) => (k === "raw" ? undefined : v)).length;
+}
+
+// Every result keeps at least this much: a cut to nothing tells the model nothing about the file.
+const MIN_CUT_CHARS = 1_000;
+// Room for the note truncateMiddle puts where the middle was.
+const CUT_NOTE_CHARS = 300;
+
+// Cut the largest tool results, the middle of each, until the turns weigh `target` characters or
+// less. The one that overflowed a request is nearly always the result just added: a whole file read
+// into a window too small for it. True if they now fit.
+export function cutResults(turns: Turn[], target: number): boolean {
+  let excess = turnChars(turns) - target;
+  const results = turns.flatMap((t) => (t.role === "tool" ? t.results : [])).sort((a, b) => b.output.length - a.output.length);
+  for (const r of results) {
+    if (excess <= 0) break;
+    const to = Math.max(MIN_CUT_CHARS, r.output.length - excess - CUT_NOTE_CHARS);
+    if (to >= r.output.length) continue;
+    const before = r.output.length;
+    r.output = truncateMiddle(r.output, to);
+    excess -= before - r.output.length;
+  }
+  return excess <= 0;
+}
+
 // Keep the start and the end, drop the middle, and say so. The end is kept because it is where a
 // failure summary or a file's final lines live; the note says how to ask for the part that was cut.
 export function truncateMiddle(text: string, maxChars: number): string {

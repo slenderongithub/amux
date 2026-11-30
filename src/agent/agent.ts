@@ -19,11 +19,11 @@ import { isSecretPath, shellTouchesSecret } from "../secrets.ts";
 import type { LspRegistry } from "../lsp/registry.ts";
 import { readFile, writeFile } from "node:fs/promises";
 import { statSync } from "node:fs";
-import { contextWindow } from "../providers/catalog.ts";
+import { contextWindow, learnContext } from "../providers/catalog.ts";
 import { costOf } from "../providers/pricing.ts";
 import { StallGuard, RepeatGuard, stallNudge, recurringNudge, repeatNudge } from "./stall.ts";
 import { condenseForModel, shellCommandLine } from "../tools/condense.ts";
-import { compactTurns, shouldAutoCompact, NOTES_BOARD_MARKER, promptTokens, resultBudgetChars, truncateMiddle, maskObservations } from "./context.ts";
+import { compactTurns, shouldAutoCompact, NOTES_BOARD_MARKER, promptTokens, resultBudgetChars, truncateMiddle, maskObservations, contextOverflow, cutResults, turnChars } from "./context.ts";
 import { profileFor, editFormatFor, type Profile } from "./profile.ts";
 import { checkArgs, extractTextToolCalls, salvageFiles, unknownToolMessage } from "./toolcalls.ts";
 import { LocalProvider, type TurnOptions } from "../local/provider.ts";
@@ -103,6 +103,8 @@ const MAX_FORKS_PER_RUN = 4;
 // re-asserting the same fix, and the honest outcome is a failing task a human can see, not a loop.
 const MAX_VERIFY_ROUNDS = 2;
 const MAX_ACCEPT_ROUNDS = 3;
+// Times one model call is cut down and sent again after the provider refused it as too big.
+const MAX_OVERFLOW_RETRIES = 2;
 const IDLE_CHECK_TURNS = 8;
 const WARN_RATIO = 0.85; // heads-up when input tokens pass this fraction of the context window
 // The context thresholds (warn, compact) and result caps come from the agent's profile
@@ -702,7 +704,7 @@ export class Agent {
           // A checklist is written once; until something is done, the tool to rewrite it isn't offered
           // (a forced turn could otherwise pick it again and again).
           const tools = protocol && (ctx.todoCalls ?? 0) > 0 && !acted ? this.buildTools(allowed, ctx).filter((t) => t.name !== "todo") : this.buildTools(allowed, ctx);
-          const reply = protocol ? await this.localTurn(turns, tools, onDelta, i === 0 || rejected > 0) : await this.send(turns, tools, onDelta);
+          const reply = await this.fitting(turns, ctx, () => (protocol ? this.localTurn(turns, tools, onDelta, i === 0 || rejected > 0) : this.send(turns, tools, onDelta)));
           // Under the protocol a reply with no call is either refused (and must not reach the chat)
           // or never happens; finish's summary is published where it's read, below.
           if (reply.text && !(protocol && reply.toolCalls.length === 0)) {
@@ -1141,7 +1143,8 @@ export class Agent {
         this.injectNotes(turns, sessionId);
         this.restateTodos(turns, ctx);
         this.maskOldObservations(turns, ctx);
-        const reply = await this.send(turns, this.buildTools(allowed, ctx), onDelta);
+        const tools = this.buildTools(allowed, ctx);
+        const reply = await this.fitting(turns, ctx, () => this.send(turns, tools, onDelta));
         if (reply.text) text = reply.text;
         this.record(reply.usage, reply.rateLimit);
         context = contextWindow(this.config.provider, this.config.model);
@@ -1227,6 +1230,10 @@ export class Agent {
   // send(), so a rate limit is waited out and /cancel interrupts it like any other call.
   private async compact(turns: Turn[], ctx: LoopCtx, reply: ProviderReply, context: number, label: string): Promise<boolean> {
     if (reply.toolCalls.length === 0 || !reply.usage || !shouldAutoCompact(this.settings.autoCompact, this.contextFill(reply.usage), context, this.profile.compactRatio)) return false;
+    return this.compactNow(turns, ctx, label);
+  }
+
+  private async compactNow(turns: Turn[], ctx: LoopCtx, label: string): Promise<boolean> {
     const before = turns.length;
     const summarizer: Provider = { send: (system, t, tools) => this.send(t, tools, undefined, system) };
     turns.splice(0, turns.length, ...(await compactTurns(turns, summarizer, undefined, (u) => this.record(u, undefined, false))));
@@ -1234,6 +1241,49 @@ export class Agent {
     ctx.todosLost = true;
     ctx.reads?.clear();
     this.bus.publish({ agentId: this.config.id, type: "warning", payload: `${label} (${before} → ${turns.length} turns)`, time: Date.now() });
+    return true;
+  }
+
+  // One model call of a loop, made again when the provider refuses it as too big for the window.
+  // Codex compacts and resumes the turn (openai/codex#22141); this first cuts the tool results that
+  // overflowed it — nearly always the file just read — to what fits, and compacts only if that isn't
+  // enough. Before, the refusal ended the task: Gemma's read of a large file did, 3 runs in 3.
+  private async fitting(turns: Turn[], ctx: LoopCtx, call: () => Promise<ProviderReply>): Promise<ProviderReply> {
+    for (let tries = 0; ; tries++) {
+      try {
+        return await call();
+      } catch (err) {
+        if (tries >= MAX_OVERFLOW_RETRIES || this.signal().aborted || !(await this.fitAfterOverflow(err, turns, ctx))) throw err;
+      }
+    }
+  }
+
+  // True if `err` is an overflow and the turns were made smaller. The sizes the provider reported,
+  // when it gives them, teach niti the real window and say how many characters a token was in the
+  // request it refused (tool definitions included, so the estimate errs small).
+  private async fitAfterOverflow(err: unknown, turns: Turn[], ctx: LoopCtx): Promise<boolean> {
+    const o = contextOverflow(err);
+    if (!o) return false;
+    const { provider, model } = this.config;
+    let context = contextWindow(provider, model);
+    if (o.limit && (o.limit < context || context <= 0)) {
+      learnContext(provider, model, o.limit);
+      context = o.limit;
+    }
+    const system = this.config.systemPrompt.length;
+    const perToken = o.sent ? (system + turnChars(turns)) / o.sent : this.profile.charsPerToken;
+    const target = Math.floor(context * this.profile.compactRatio * perToken) - system;
+    const before = turnChars(turns);
+    const say = (how: string) => this.bus.publish({ agentId: this.config.id, type: "warning", payload: `the request was too big for the model's ${context.toLocaleString()}-token window — ${how}, trying again`, time: Date.now() });
+    if (target > 0 && cutResults(turns, target)) {
+      say("cut the largest tool results");
+      return true;
+    }
+    // With auto-compact off the user chose to keep the history whole: only results are cut.
+    const compacted = this.settings.autoCompact && (await this.compactNow(turns, ctx, "context compacted after an overflow"));
+    if (target > 0) cutResults(turns, target);
+    if (!compacted && turnChars(turns) >= before) return false;
+    say(compacted ? "compacted the conversation" : "cut the largest tool results");
     return true;
   }
 
