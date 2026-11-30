@@ -32,7 +32,7 @@ import { createHash } from "node:crypto";
 import { defaultSettings, type RuntimeSettings } from "../settings.ts";
 import { runChecks, checkSurface, enforcerFiles, taskEditsCheckFile, failureMessage, greenTests, type Check, type CheckRole } from "./verify.ts";
 import { parseTodos, renderTodos, todoAck, type TodoItem } from "./todo.ts";
-import { acceptMessage, acceptWork, isIntegration } from "./accept.ts";
+import { acceptMessage, acceptWork, isIntegration, TESTS_STILL_PASS } from "./accept.ts";
 import { withBriefs } from "./briefs.ts";
 import { editDiagnostics, wholeFileHint, compileCheck, importCheck, type DiagMemory } from "./feedback.ts";
 import { parsePatch, applyChunks, minimalEdit, PatchError, unwrapPatch } from "../tools/patch.ts";
@@ -670,6 +670,10 @@ export class Agent {
     const checkFor = async (final: boolean): Promise<"done" | "sent" | "none"> => {
       const a = await acceptWork(this.root, { task, written: [...(ctx.written ?? [])], sandbox: this.sandbox, signal: this.signal(), tests: await testsAtStart });
       if (!a.checks.length) return final ? "done" : "none";
+      // Tests that passed before the work began and pass now say nothing about whether it's
+      // finished, so before the agent says it is they can't end the run: Gemma's rename was called
+      // done halfway, between two failed moves, because the untouched tests were green.
+      if (!final && a.checks.every((c) => c.name === TESTS_STILL_PASS && c.ok)) return "none";
       const failing = a.checks.filter((c) => !c.ok);
       this.bus.publish({ agentId: id, type: failing.length ? "warning" : "thought", protocol: "checks", checks: a.checks.map((c) => ({ name: c.name, ok: c.ok, detail: c.detail, grade: c.grade })), payload: failing.length ? `checked the work: ${failing.length} of ${a.checks.length} checks fail — ${failing.map((c) => c.name).join("; ")}` : `checked the work: all ${a.checks.length} checks pass`, time: Date.now() });
       if (failing.every((c) => c.grade !== "must") && (failing.length === 0 || final)) return "done";

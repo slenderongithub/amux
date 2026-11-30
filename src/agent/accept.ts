@@ -28,6 +28,9 @@ export interface AcceptResult {
   checks: AcceptCheck[];
 }
 
+// The check that tests which passed before the work still pass (below).
+export const TESTS_STILL_PASS = "the project's tests still pass";
+
 export interface AcceptInput {
   task: string; // the task text (a local task carries the whole request with it)
   written: string[]; // project-relative paths this run wrote
@@ -442,7 +445,7 @@ export async function acceptWork(root: string, input: AcceptInput): Promise<Acce
   // initialization"): it never ran it, and nothing else did.
   if (input.tests) {
     const r = await runChecks(root, [input.tests], input.sandbox ?? false, input.signal);
-    checks.push({ name: "the project's tests still pass", ok: r.ok, grade: "must", detail: r.ok ? undefined : `\`${input.tests.name}\` passed before you started and fails now. Fix the code so they pass again (change a test only if the task changes what it checks):\n${r.report}` });
+    checks.push({ name: TESTS_STILL_PASS, ok: r.ok, grade: "must", detail: r.ok ? undefined : `\`${input.tests.name}\` passed before you started and fails now. Fix the code so they pass again (change a test only if the task changes what it checks):\n${r.report}` });
   }
 
   return { ok: checks.every((c) => c.ok), checks };

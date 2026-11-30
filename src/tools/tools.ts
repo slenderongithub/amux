@@ -1134,9 +1134,13 @@ export function splitCommand(line: string): string[] {
 // the documented shape and always wins; tokenizing only fills in when it is absent.
 // A model that sends both (`{"command":"git push --force","args":["origin"]}`) means the line followed
 // by the args — keeping only the first word of `command` silently ran `git origin`.
+// A model that repeats the command as the first arg (`{"command":"mv","args":["mv","a","b"]}`) means
+// it once: run as written it was `mv mv a b`, which Gemma 4 12B retried six times in a rename.
 export function normalizeShellInput(input: Record<string, unknown>): { command: string; args: string[] } {
   const [command = "", ...rest] = splitCommand(String(input.command ?? "").trim());
-  return { command, args: [...rest, ...(Array.isArray(input.args) ? input.args.map(String) : [])] };
+  const args = Array.isArray(input.args) ? input.args.map(String) : [];
+  if (rest.length === 0 && args.length > 1 && args[0] === command) args.shift();
+  return { command, args: [...rest, ...args] };
 }
 
 // Inputs already rewritten to {command, args}. A command that legitimately contains a space (a path

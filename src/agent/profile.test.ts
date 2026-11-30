@@ -475,3 +475,27 @@ test("local: work that breaks a test which passed when the task started is sent 
   expect(sentBack).toContain("`npm test` passed before you started and fails now");
   expect(r.outcome).toBe("done");
 });
+
+test("local: untouched tests passing don't end a run the agent hasn't finished", async () => {
+  const root = mkdtempSync(join(tmpdir(), "niti-profile-"));
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "x", type: "module", scripts: { test: "node --test" } }));
+  writeFileSync(join(root, "a.test.js"), 'import { test } from "node:test";\ntest("ok", () => {});\n');
+  const seen = { tools: [] as string[][], formats: [] as (string | undefined)[], turns: [] as Turn[][] };
+  let n = 0;
+  // One write, then a long run of looking around without changing anything (a stuck rename), then finish.
+  const p = scripted(
+    [
+      () => ({ text: "", toolCalls: [{ id: "w", name: "write_file", input: { path: "notes.txt", content: "plan\n" } }] }),
+      ...Array.from({ length: 12 }, () => () => ({ text: "", toolCalls: [{ id: `r${n++}`, name: "read_file", input: { path: "package.json", offset: n } }] })),
+      () => finishCall(),
+    ],
+    seen,
+  );
+  const bus = new Bus();
+  const said: string[] = [];
+  bus.subscribe((e) => said.push(String(e.payload)));
+  const r = await new Agent({ ...localCfg, allowedTools: ["write_file", "read_file"] }, p, bus, { root }).runDetailed("rename the clients module to customers");
+  expect(r.outcome).toBe("done");
+  expect(r.text).toBe("made it"); // ended by its finish, not by "niti's checks pass" mid-way
+  expect(said.some((s) => s.includes("Done — niti's checks pass"))).toBe(false);
+});
