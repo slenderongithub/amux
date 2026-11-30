@@ -8,7 +8,7 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::Sizable as _;
 
 use super::kit::{self, ic};
-use super::theme::{MONO, R_LG, Tokens, tint, tokens};
+use super::theme::{MONO, R_LG, Tokens, tokens};
 use super::workspace::Workspace;
 use crate::core::types::{DayStat, Stats};
 use crate::state::format::{fmt_ago, fmt_cost, fmt_int, fmt_tokens};
@@ -415,11 +415,6 @@ fn heatmap(w: &mut Workspace, per_day: &[DayStat], today: i64, cx: &mut Context<
 fn mix(a: Hsla, b: Hsla, f: f32) -> Hsla {
     let (a, b) = (a.to_rgb(), b.to_rgb());
     Rgba { r: b.r + (a.r - b.r) * f, g: b.g + (a.g - b.g) * f, b: b.b + (a.b - b.b) * f, a: 1.0 }.into()
-}
-
-#[allow(dead_code)]
-fn unused(t: &Tokens) -> Hsla {
-    tint(t.primary, 10.)
 }
 
 /// One context window as the reference's dot grid: 50 dots, 2% each; used ones in the agent's

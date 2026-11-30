@@ -4,6 +4,8 @@
 //   bun run scripts/eval/run.ts --provider google --model gemini-flash-latest
 //   bun run scripts/eval/run.ts --provider google --model gemini-flash-lite-latest --repeat 3
 //   bun run scripts/eval/run.ts --only navigate --keep
+//   bun run scripts/eval/run.ts --suite hard --repeat 3              (the capability suite, hidden tests)
+//   bun scripts/eval/validate.ts                                      (prove every hard task gradeable)
 //   bun run scripts/eval/run.ts --repeat 3 --save-tokens base.json   (then --gate-tokens base.json after a change)
 //   bun run scripts/eval/run.ts --repeat 3 --repo-map off            (A/B the map in the system prompt)
 //   bun run scripts/eval/run.ts --repeat 3 --edit-format hashline    (A/B anchored edits for this model)
@@ -29,12 +31,14 @@ import { UsageTracker } from "../../src/usage.ts";
 import { makeProvider } from "../../src/providers/factory.ts";
 import type { Provider } from "../../src/providers/provider.ts";
 import { detectChecks } from "../../src/agent/verify.ts";
-import { HASHLINE_GUIDANCE } from "../../src/tools/tools.ts";
-import { profileFor } from "../../src/agent/profile.ts";
+import { HASHLINE_GUIDANCE, PATCH_GUIDANCE } from "../../src/tools/tools.ts";
+import { profileFor, editFormatFor } from "../../src/agent/profile.ts";
 import { steeringFor } from "../../src/agent/steering.ts";
 import { repoMapSection } from "../../src/agent/repomap.ts";
+import { environmentSection } from "../../src/agent/environment.ts";
 import { costOf, inputIncludesCache } from "../../src/providers/pricing.ts";
 import { TASKS, type Task } from "./tasks.ts";
+import { grade } from "./grade.ts";
 
 const args = process.argv.slice(2);
 const flag = (name: string, fallback: string): string => {
@@ -52,13 +56,17 @@ const baseURL = flag("base-url", "") || undefined;
 const profileFlag = flag("profile", "");
 const profileName = profileFlag === "local" || profileFlag === "standard" ? profileFlag : undefined;
 const only = flag("only", "");
-// --edit-format hashline: run the suite with anchored edits instead of str_replace, to decide per
-// model whether to turn it on (agents.yaml `editFormat: hashline`).
-const editFormat = flag("edit-format", "") === "hashline" ? "hashline" : undefined;
+// --edit-format hashline|patch|str_replace: run the suite with that edit tool instead of the model's
+// default (editFormatFor: apply_patch for GPT models in the cloud, str_replace otherwise), to decide
+// per model what agents.yaml `editFormat:` should say.
+const formatFlag = flag("edit-format", "");
+const editFormat = formatFlag === "hashline" || formatFlag === "patch" || formatFlag === "str_replace" ? formatFlag : undefined;
 // --repo-map off: the same suite without the ranked map in the system prompt (the repo_map tool
 // stays). Context-file studies found overviews in the prompt raise cost >20% without helping; this
 // is how to find out whether niti's does, on dollars per solved task.
 const repoMap = flag("repo-map", "on") !== "off";
+// --environment off: the same suite without the environment snapshot in the system prompt.
+const environment = flag("environment", "on") !== "off";
 const keep = args.includes("--keep");
 const verbose = args.includes("--verbose");
 // --save-tokens out.json writes this run's tokens-per-pass; --gate-tokens base.json fails the run
@@ -178,7 +186,7 @@ function paced(inner: Provider): Provider {
 async function runOne(task: Task): Promise<Attempt> {
   const dir = setup(task);
   const usage = new TracingUsage();
-  const prof = profileFor({ provider, profile: profileName });
+  const prof = profileFor({ provider, model, profile: profileName });
   const cfg: AgentConfig = {
     id: "eval",
     provider,
@@ -187,7 +195,7 @@ async function runOne(task: Task): Promise<Attempt> {
     // Same prompt the Engine assembles, for the same profile. repoMapSection is empty below its file
     // threshold, so the small fixtures run map-less exactly as they would under the Engine, and the
     // larger one gets the map. Leaving the per-model steering out would measure a harness nobody runs.
-    systemPrompt: SYSTEM_PROMPT + (repoMap ? repoMapSection(dir, prof.repoMap, prof.repoMap.hint) : "") + prof.guidance + (editFormat ? HASHLINE_GUIDANCE : "") + steeringFor(provider, model),
+    systemPrompt: SYSTEM_PROMPT + (environment ? environmentSection(dir) : "") + (repoMap ? repoMapSection(dir, prof.repoMap, prof.repoMap.hint) : "") + prof.guidance + ({ hashline: HASHLINE_GUIDANCE, patch: PATCH_GUIDANCE, str_replace: "" } as const)[editFormatFor({ provider, model, profile: profileName, editFormat })] + steeringFor(provider, model),
     allowedTools: ["read_file", "write_file", "edit", "shell"],
     ...(editFormat ? { editFormat } : {}),
     ...(baseURL ? { baseURL } : {}),
@@ -225,8 +233,7 @@ async function runOne(task: Task): Promise<Attempt> {
   }
   usage.flushTools();
   const seconds = (Date.now() - started) / 1000;
-  const read = (p: string): string | undefined => (existsSync(join(dir, p)) ? readFileSync(join(dir, p), "utf8") : undefined);
-  const reason = task.check(read) ?? "";
+  const reason = grade(task, dir) ?? "";
   const totals = usage.totals();
   if (keep) console.log(`    fixture kept at ${dir}`);
   else rmSync(dir, { recursive: true, force: true });
@@ -257,16 +264,20 @@ function wilson(k: number, n: number): [number, number] {
   return [Math.round(Math.max(0, c - m) * 100), Math.round(Math.min(1, c + m) * 100)];
 }
 
-// --suite local|all: the local-model tasks run by default under the local profile, else only on request.
-const suite = flag("suite", profileFor({ provider, profile: profileName }).name === "local" ? "all" : "default");
-const inSuite = TASKS.filter((t) => suite === "all" || (suite === "local" ? t.suite === "local" : !t.suite));
+// --suite local|hard|all: the local-model tasks run by default under the local profile, else only on
+// request. The hard suite (hard.ts, graded by hidden tests) runs only when asked for, so the
+// default and local baselines stay comparable with runs from before it existed.
+const suite = flag("suite", profileFor({ provider, model, profile: profileName }).name === "local" ? "local+default" : "default");
+const inSuite = TASKS.filter((t) =>
+  suite === "all" ? true : suite === "hard" ? t.suite === "hard" : suite === "local" ? t.suite === "local" : suite === "local+default" ? t.suite !== "hard" : !t.suite,
+);
 const selected = only ? inSuite.filter((t) => t.tests === only || t.name.includes(only)) : inSuite;
 if (selected.length === 0) {
   console.error(`no tasks match '${only}'. Tasks: ${TASKS.map((t) => t.name).join(", ")}`);
   process.exit(1);
 }
 
-console.log(`\n  ${provider}/${model} · ${profileFor({ provider, profile: profileName }).name} profile${editFormat ? " · hashline edits" : ""}${repoMap ? "" : " · no repo map"} · ${selected.length} tasks${repeat > 1 ? ` × ${repeat}` : ""}\n`);
+console.log(`\n  ${provider}/${model} · ${profileFor({ provider, model, profile: profileName }).name} profile${` · ${editFormatFor({ provider, model, profile: profileName, editFormat })} edits`}${repoMap ? "" : " · no repo map"} · ${selected.length} tasks${repeat > 1 ? ` × ${repeat}` : ""}\n`);
 
 let passed = 0;
 let scored = 0;

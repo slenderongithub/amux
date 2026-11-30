@@ -8,7 +8,8 @@ import { dirname, join } from "node:path";
 import type { Subprocess } from "bun";
 import { getInstalled, modelPath, modelsDir, updateManifest, formatOf, type InstalledModel } from "./store.ts";
 import { ensureMlxEngine } from "./mlx.ts";
-import { fitModel, device, teamFit, MIN_CONTEXT } from "./fit.ts";
+import { fitModel, device, teamFit, moeOffload, MIN_CONTEXT } from "./fit.ts";
+import { ggufMetadata, type KvShape } from "./discover.ts";
 import { learnContext } from "../providers/catalog.ts";
 
 // "waiting": this model doesn't fit beside the ones in use; it loads when they're idle (`waitingFor`).
@@ -60,7 +61,9 @@ async function freePort(): Promise<number> {
 }
 
 // Arguments for one server. Kept pure so a test can check what a model is launched with.
-export function serverArgs(m: InstalledModel, opts: { port: number; slots: number; ctx: number; apiKey?: string; log?: string }): string[] {
+// cpuMoe: layers whose expert weights stay on the CPU (fit.ts moeOffload), for an MoE model the GPU
+// budget can't hold whole; read from disk once rather than memory-mapped, as llama.cpp's guide does.
+export function serverArgs(m: InstalledModel, opts: { port: number; slots: number; ctx: number; apiKey?: string; log?: string; cpuMoe?: number }): string[] {
   return [
     "-m", modelPath(m),
     "--host", "127.0.0.1",
@@ -71,6 +74,7 @@ export function serverArgs(m: InstalledModel, opts: { port: number; slots: numbe
     // Thoughts go to reasoning_content, never into the answer the user (and the next turn) sees.
     "--reasoning-format", "deepseek",
     "-ngl", "999",
+    ...(opts.cpuMoe ? ["--n-cpu-moe", String(opts.cpuMoe), "--load-mode", "none"] : []),
     // One slot per agent, each with the full context. A unified pool would let one agent's long
     // conversation evict another's cache.
     "-np", String(opts.slots),
@@ -121,6 +125,24 @@ interface Server {
   slotOf: Map<string, number>; // agent id → slot
   error?: string;
   need: number; // bytes it holds: weights, KV for its slots, overhead (fit.ts)
+}
+
+// A GGUF model's attention shape, read from its header once per file: its KV cache sized exactly
+// (fit.ts kvBytes) rather than estimated from its parameter count.
+const KV_SHAPES = new Map<string, KvShape | undefined>();
+function kvShapeOf(m: InstalledModel): KvShape | undefined {
+  if (formatOf(m) === "mlx") return undefined;
+  const path = modelPath(m);
+  if (!KV_SHAPES.has(path)) {
+    let shape: KvShape | undefined;
+    try {
+      shape = existsSync(path) ? ggufMetadata(path).kv : undefined;
+    } catch {
+      shape = undefined;
+    }
+    KV_SHAPES.set(path, shape);
+  }
+  return KV_SHAPES.get(path);
 }
 
 const IDLE_MS = Number(process.env.NITI_LOCAL_IDLE_MS ?? 15 * 60_000);
@@ -222,7 +244,7 @@ export class LocalRuntime {
   private needOf(m: InstalledModel): number {
     const mlx = formatOf(m) === "mlx";
     const agents = Math.max(1, this.wanted.get(m.id)?.size ?? 1);
-    return fitModel({ params: m.params ?? 0, fileBytes: m.bytes, quant: m.quant, contextLength: m.contextLength, slots: mlx ? 1 : agents }, device()).need;
+    return fitModel({ params: m.params ?? 0, fileBytes: m.bytes, quant: m.quant, contextLength: m.contextLength, slots: mlx ? 1 : agents, kv: kvShapeOf(m) }, device()).need;
   }
 
   // Waits until `m` fits beside the models already loaded. Ones that are idle (no request for the
@@ -268,13 +290,18 @@ export class LocalRuntime {
     // memory mid-batch and the engine's generation thread died).
     const slots = mlx ? (agents > 1 && fitModel({ params: m.params ?? 0, fileBytes: m.bytes, quant: m.quant, contextLength: m.contextLength, slots: 2 }, device()).tier === "runs-well" ? 2 : 1) : agents;
     const dev = device();
-    const fit = fitModel({ params: m.params ?? 0, fileBytes: m.bytes, quant: m.quant, contextLength: m.contextLength, slots }, dev);
+    const fit = fitModel({ params: m.params ?? 0, fileBytes: m.bytes, quant: m.quant, contextLength: m.contextLength, slots, kv: mlx ? undefined : kvShapeOf(m) }, dev);
     const ctx = Math.max(MIN_CONTEXT, fit.ctx);
+    // An MoE model too big for the GPU on its own keeps some layers' experts on the CPU.
+    const meta = mlx || fit.need <= dev.gpuBudget ? undefined : ggufMetadata(modelPath(m));
+    const cpuMoe = meta ? moeOffload(fit.need, dev.gpuBudget, m.bytes ?? fit.need, meta.blockCount, meta.expertCount) : undefined;
     const port = await freePort();
     mkdirSync(modelsDir(), { recursive: true });
     const apiKey = crypto.randomUUID();
-    const cmd = mlx ? [...mlxCmd!, ...mlxServerArgs(m, { port, concurrency: slots, cacheBytes: Math.max(256 * 1024 ** 2, Math.min(4 * 1024 ** 3, dev.gpuBudget - fit.need)) })] : [...bin!, ...serverArgs(m, { port, slots, ctx, apiKey, log: join(modelsDir(), "llama-server.log") })];
-    const s: Server = { model: m.id, port, slots, ctx, apiKey, state: "loading", inFlight: 0, lastUsed: Date.now(), slotOf: new Map(), ready: Promise.resolve(), need: fit.need };
+    const cmd = mlx ? [...mlxCmd!, ...mlxServerArgs(m, { port, concurrency: slots, cacheBytes: Math.max(256 * 1024 ** 2, Math.min(4 * 1024 ** 3, dev.gpuBudget - fit.need)) })] : [...bin!, ...serverArgs(m, { port, slots, ctx, apiKey, log: join(modelsDir(), "llama-server.log"), cpuMoe })];
+    // What it holds on the GPU: less the experts left on the CPU, so a smaller model can load beside it.
+    const gpuNeed = cpuMoe && meta?.blockCount ? Math.max(0, fit.need - (cpuMoe * ((m.bytes ?? 0) * 0.9)) / meta.blockCount) : fit.need;
+    const s: Server = { model: m.id, port, slots, ctx, apiKey, state: "loading", inFlight: 0, lastUsed: Date.now(), slotOf: new Map(), ready: Promise.resolve(), need: gpuNeed };
     this.servers.set(m.id, s);
     this.onStatus({ model: m.id, engine: mlx ? "mlx" : "llama.cpp", state: "loading", ctx, slots });
     // The MLX wrapper reads its key from the environment, never the command line (which ps shows).

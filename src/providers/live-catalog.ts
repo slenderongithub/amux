@@ -61,9 +61,40 @@ function usable(m: RawModel, vendor: string): boolean {
   // deep-research agents, which return images) cannot sit in a chat-completions tool loop.
   const out = m.modalities?.output ?? ["text"];
   if (!out.includes("text") || out.some((o) => o !== "text")) return false;
-  // OpenAI's -pro and -codex models are served by the Responses API only; niti speaks Chat Completions.
-  if (vendor === "openai" && /(^|-)(pro|codex)/.test(m.family ?? "")) return false;
+  // OpenAI's -pro models cost several times their base model for long, slow answers: a "custom…"
+  // away for whoever wants one. (-codex models are offered: niti speaks the Responses API they need.)
+  if (vendor === "openai" && /(^|-)pro/.test(m.family ?? "")) return false;
   return true;
+}
+
+// Variants tuned for another field (healthcare, legal) aren't for a coding agent.
+const DOMAIN_VARIANT = /-(healthcare|legal)(-|$)/;
+
+// The first model in a provider's list is what a new agent gets, and "newest first" put OpenAI's
+// healthcare variants, a DeepSeek model Mistral hosts, and GLM's legal variant there. Each
+// provider's most used coding models lead instead (November 2026: OpenRouter's rankings, Menlo's
+// survey, each lab's own coding recommendation); the rest follow newest first. Only reorders what
+// models.dev lists: a name that isn't there is skipped.
+const LEAD: Record<string, RegExp[]> = {
+  anthropic: [/^claude-sonnet-5-5$/, /^claude-opus-5-5$/, /^claude-haiku-5-5$/],
+  openai: [/^gpt-6\.2-sol$/, /^gpt-6\.2-astra$/, /^gpt-6\.1-sol$/, /^gpt-6-luna$/],
+  google: [/^gemini-4-carbon$/, /^gemini-flash-latest$/],
+  openrouter: [/^anthropic\/claude-sonnet-5\.5$/, /^deepseek\/deepseek-v4\.1-flash/, /^openai\/gpt-6\.2-sol$/, /^z-ai\/glm-5\.3$/],
+  deepseek: [/^deepseek-flash$/, /^deepseek-v4-pro$/],
+  alibaba: [/^qwen4-max$/, /^qwen3\.8-max$/, /^qwen3\.8-flash$/],
+  mistral: [/^devstral-latest$/, /^mistral-large-4$/, /^mistral-large-latest$/],
+  xai: [/^grok-4\.7$/],
+  moonshot: [/^kimi-k3\.1-pro$/, /^kimi-k3$/],
+  zai: [/^glm-5\.3$/, /^glm-5\.3-flash$/],
+};
+
+function leadFirst(ids: string[], vendor: string): string[] {
+  const lead = LEAD[vendor] ?? [];
+  const rank = (id: string) => {
+    const i = lead.findIndex((re) => re.test(id));
+    return i < 0 ? lead.length : i;
+  };
+  return ids.map((id, i) => [id, rank(id), i] as const).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map(([id]) => id);
 }
 
 // A gateway lists hundreds of models, and "newest first" there is whatever a small reseller
@@ -80,13 +111,13 @@ function gatewayOk(id: string, vendor: string): boolean {
 // model, and listing both just pushes a real choice off the end of the list.
 export function pickModels(models: Record<string, RawModel>, vendor: string, max = MAX_MODELS): string[] {
   const ids = Object.entries(models)
-    .filter(([id, m]) => usable(m, vendor) && gatewayOk(id, vendor))
+    .filter(([id, m]) => usable(m, vendor) && gatewayOk(id, vendor) && !DOMAIN_VARIANT.test(id))
     .sort(([a, ma], [b, mb]) => (mb.release_date ?? "").localeCompare(ma.release_date ?? "") || a.localeCompare(b))
     .map(([id]) => id);
   const all = new Set(ids);
   const dated = /^(.*)-(\d{8}|\d{4}-\d{2}-\d{2})$/;
   const copyOf = (id: string) => (id.includes("@") ? id.slice(0, id.indexOf("@")) : dated.exec(id)?.[1]) ?? "";
-  return ids.filter((id) => !all.has(copyOf(id))).slice(0, max);
+  return leadFirst(ids.filter((id) => !all.has(copyOf(id))), vendor).slice(0, max);
 }
 
 // The models.dev registry boiled down to what niti keeps for each of its own providers.

@@ -18,7 +18,32 @@ function toCall(id: string, name: string, args: string | undefined): ToolCall {
 // thinking mode with tools, Kimi K2 thinking). Tagged with the vendor so a history replayed to a
 // different endpoint never carries a field that endpoint has never seen.
 interface OpenAIRaw {
-  openaiReasoning: { vendor: string; content?: string; details?: unknown[] };
+  openaiReasoning: { vendor: string; content?: string; details?: unknown[]; chunks?: unknown[] };
+}
+
+// Mistral's reasoning models (Large 4, Medium 3.5 at high effort, and the GLM it serves) answer
+// with `content` as a list of chunks — `{type: "thinking", thinking: [{type: "text", text}]}`, then
+// `{type: "text", text}` — not a string; streamed, the list form lasts until the answer starts.
+// Read as a string, the answer was lost. Mistral asks for the thinking chunks back on later turns:
+// "stripping them … significantly degrades output quality".
+// https://docs.mistral.ai/inference/conversations/reasoning
+export function contentParts(content: unknown): { text: string; thinking: unknown[] } {
+  if (typeof content === "string") return { text: content, thinking: [] };
+  if (!Array.isArray(content)) return { text: "", thinking: [] };
+  let text = "";
+  const thinking: unknown[] = [];
+  for (const c of content as { type?: string; text?: string }[]) {
+    if (c?.type === "text") text += c.text ?? "";
+    else if (c?.type === "thinking") thinking.push(c);
+  }
+  return { text, thinking };
+}
+
+// Streamed thinking chunks, joined into one, as the non-streamed reply carries it.
+function joinThinking(chunks: unknown[]): unknown[] {
+  if (chunks.length < 2) return chunks;
+  const text = chunks.flatMap((c) => ((c as { thinking?: { text?: string }[] }).thinking ?? []).map((t) => t.text ?? "")).join("");
+  return [{ type: "thinking", thinking: [{ type: "text", text }] }];
 }
 
 function reasoningOf(raw: unknown, vendor: string): OpenAIRaw["openaiReasoning"] | undefined {
@@ -29,9 +54,9 @@ function reasoningOf(raw: unknown, vendor: string): OpenAIRaw["openaiReasoning"]
 // The vendors' field names differ: DeepSeek, Kimi, GLM and Qwen use `reasoning_content`; OpenRouter
 // sends a plain `reasoning` string plus structured `reasoning_details` (which carry the encrypted /
 // signed blocks Claude and Gemini need back); MiniMax uses `reasoning_details` alone.
-function captureReasoning(vendor: string, content: string, details: unknown[]): OpenAIRaw | undefined {
-  if (!content && details.length === 0) return undefined;
-  return { openaiReasoning: { vendor, ...(content ? { content } : {}), ...(details.length ? { details } : {}) } };
+function captureReasoning(vendor: string, content: string, details: unknown[], chunks: unknown[] = []): OpenAIRaw | undefined {
+  if (!content && details.length === 0 && chunks.length === 0) return undefined;
+  return { openaiReasoning: { vendor, ...(content ? { content } : {}), ...(details.length ? { details } : {}), ...(chunks.length ? { chunks } : {}) } };
 }
 
 // Streamed reasoning_details arrive as fragments sharing an `index`; concatenate their text fields.
@@ -115,7 +140,7 @@ export class OpenAIProvider implements Provider {
         reasoningLive = !!r;
         messages.push({
           role: "assistant",
-          content: t.text || null,
+          content: r?.chunks ? [...r.chunks, ...(t.text ? [{ type: "text", text: t.text }] : [])] : t.text || null,
           ...(r?.content ? { reasoning_content: r.content } : {}),
           ...(r?.details ? { reasoning_details: r.details } : {}),
           ...(t.toolCalls.length
@@ -144,11 +169,11 @@ export class OpenAIProvider implements Provider {
     const params = {
       model: this.model,
       messages: sent,
+      ...vendorDefaults(vendor, this.model, maxOutput),
+      // After the defaults: an explicit level replaces Z.ai's `thinking` object when it turns thinking off.
       ...reasoningEffort(thinking ? this.reasoning : undefined, vendor, this.model),
-      ...(vendor === "openai" && cacheKey ? { prompt_cache_key: cacheKey } : {}),
+      ...(vendor && CACHE_KEY_VENDORS.has(vendor) && cacheKey ? { prompt_cache_key: cacheKey } : {}),
       ...(maxOutput ? (vendor === "openai" ? { max_completion_tokens: maxOutput } : { max_tokens: maxOutput }) : {}),
-      // OpenRouter reports cached and reasoning tokens (and the real cost) only when asked.
-      ...(vendor === "openrouter" ? { usage: { include: true } } : {}),
       ...this.extraBody,
       ...(tools.length
         ? {
@@ -166,8 +191,9 @@ export class OpenAIProvider implements Provider {
       const toolCalls: ToolCall[] = (msg?.tool_calls ?? []).flatMap((tc) => (tc.type === "function" ? [toCall(tc.id, tc.function.name, tc.function.arguments)] : []));
       // Inline thinking is dropped, not replayed as reasoning_content: a runtime that put it in the
       // content has no such field, and chat templates strip earlier turns' thinking anyway.
-      const { answer } = splitThinking(msg?.content ?? "", LOCAL_VENDORS.has(tag));
-      const raw = captureReasoning(tag, msg?.reasoning_content ?? msg?.reasoning ?? "", Array.isArray(msg?.reasoning_details) ? msg.reasoning_details : []);
+      const parts = contentParts(msg?.content);
+      const { answer } = splitThinking(parts.text, LOCAL_VENDORS.has(tag));
+      const raw = captureReasoning(tag, msg?.reasoning_content ?? msg?.reasoning ?? "", Array.isArray(msg?.reasoning_details) ? msg.reasoning_details : [], parts.thinking);
       const truncated = res.choices[0]?.finish_reason === "length";
       return { text: answer, toolCalls, usage: mapUsage(res.usage), rateLimit: this.lastRateLimit, truncated, ...(raw ? { raw } : {}) };
     }
@@ -186,6 +212,7 @@ export class OpenAIProvider implements Provider {
     let shown = 0; // characters of the answer already streamed (thinking excluded)
     let reasoning = "";
     const details: Record<string, unknown>[] = [];
+    const thinkChunks: unknown[] = [];
     let usage: ReturnType<typeof mapUsage>;
     let truncated = false;
     const acc: Record<number, { id?: string; name?: string; args: string }> = {};
@@ -199,7 +226,9 @@ export class OpenAIProvider implements Provider {
       reasoning += d?.reasoning_content ?? d?.reasoning ?? "";
       if (d?.reasoning_details) mergeDetails(details, d.reasoning_details);
       if (d?.content) {
-        text += d.content;
+        const parts = contentParts(d.content);
+        thinkChunks.push(...parts.thinking);
+        text += parts.text;
         // Inline thinking is held back from the live stream: only the answer after it is shown —
         // and so is a start that may still become "<think>" once its next chunk arrives.
         const head = text.trimStart();
@@ -222,7 +251,7 @@ export class OpenAIProvider implements Provider {
       // the UI's live blocks and observation masking pair on, across the whole conversation.
       .map((a) => toCall(a.id ?? `${a.name}-${crypto.randomUUID().slice(0, 8)}`, a.name!, a.args));
     const { answer } = splitThinking(text, LOCAL_VENDORS.has(tag));
-    const raw = captureReasoning(tag, reasoning, details);
+    const raw = captureReasoning(tag, reasoning, details, joinThinking(thinkChunks));
     return { text: answer, toolCalls, usage, rateLimit: this.lastRateLimit, truncated, ...(raw ? { raw } : {}) };
   }
 }
@@ -288,18 +317,59 @@ function mapUsage(
   };
 }
 
-// o-series and GPT-5 models take reasoning_effort; everything else 400s on it. Sent only when the
-// user opted in, for the same reason as Gemini's thinkingConfig — this catalog covers 29 providers
-// and most of their models have no reasoning mode to configure.
-//
-// The encoding is per vendor: OpenRouter normalises reasoning under its own `reasoning` object, and
-// "minimal" exists only on OpenAI's GPT-5 family — Groq, xAI and the rest reject it, so "off" maps
-// to the lowest level every vendor accepts.
+// niti's portable reasoning level, in each vendor's own dialect. Sent only when the user chose a
+// level ("auto" and unset send nothing: the model's own default). Each vendor accepts a different
+// set, and sending one it lacks is a 400, so a level is mapped to the nearest the endpoint takes
+// (each vendor's API reference, November 2026):
+//   OpenAI      none…max per model; "minimal" only on the original GPT-5 family, none/minimal
+//               refused by GPT-6.x, so "off" is "low" everywhere else.
+//   OpenRouter  its own `reasoning: {effort}` object, translated per upstream model.
+//   DeepSeek    `thinking: {type: "disabled"}` turns thinking off outright; effort low/high/max.
+//   Z.ai        GLM-5.3 can't turn thinking off ("off" is effort "low"); effort low/high/max.
+//   Moonshot    Kimi K3: effort low/high/max only, no `thinking` field; K2 takes no effort at all.
+//   Alibaba     Qwen's switch is `enable_thinking`; it has no effort levels.
+//   Mistral     Large 4: low/medium/high; the GLM it serves: low/high/max. "off" is "low".
+//   xAI         low/medium/high/xhigh; reasoning can't be turned off.
 export function reasoningEffort(r?: Reasoning, vendor?: string, model = ""): Record<string, unknown> {
-  if (!r || r === "auto") return {}; // auto = whatever the model does on its own
-  // "minimal" belongs to the original GPT-5 family only; later GPT-5.x and GPT-6 renamed their
-  // lowest level, and "low" is the one every reasoning model accepts.
-  const level = r === "off" ? (vendor === "openai" && /^gpt-5(-mini|-nano)?$/.test(model) ? "minimal" : "low") : r;
-  if (vendor === "openrouter") return { reasoning: { effort: level } };
-  return { reasoning_effort: level };
+  if (!r || r === "auto") return {};
+  const m = model.toLowerCase();
+  // Endpoints whose ladder is low/high/max: "medium" isn't on it.
+  const threeStep = vendor === "zai" || vendor === "moonshot" || /glm/.test(m);
+  const level = (lvl: Exclude<Reasoning, "auto" | "off">) => (threeStep && lvl === "medium" ? "high" : lvl);
+  switch (vendor) {
+    case "openrouter":
+      return { reasoning: { effort: r === "off" ? "low" : r } };
+    case "deepseek":
+      return r === "off" ? { thinking: { type: "disabled" } } : { reasoning_effort: level(r) };
+    case "alibaba":
+      if (/deepseek/.test(m)) return r === "off" ? { reasoning_effort: "none" } : { reasoning_effort: level(r) };
+      return { enable_thinking: r !== "off" };
+    case "moonshot":
+      if (/kimi-k2|moonshot-v1/.test(m)) return {};
+      return { reasoning_effort: r === "off" ? "low" : level(r) };
+    case "zai":
+      // GLM before 5.3 can still be switched off; 5.3 refuses `disabled`.
+      if (r === "off" && !/glm-5\.[3-9]|glm-[6-9]/.test(m)) return { thinking: { type: "disabled" } };
+      return { reasoning_effort: r === "off" ? "low" : level(r) };
+  }
+  if (r === "off") return { reasoning_effort: vendor === "openai" && /^gpt-5(-mini|-nano)?$/.test(m) ? "minimal" : "low" };
+  return { reasoning_effort: level(r) };
+}
+
+// Endpoints that route a conversation's requests to one server for its prompt cache when told
+// which conversation they belong to. xAI: without it "you often pay full input price on a
+// cache-cold server". OpenRouter uses it to keep a conversation on one upstream provider. Mistral
+// and OpenAI accept it beside their automatic caching.
+const CACHE_KEY_VENDORS = new Set(["openai", "xai", "mistral", "openrouter"]);
+
+// What a vendor needs on every request, whatever the reasoning level:
+//   Z.ai: Preserved Thinking (`clear_thinking: false`) — earlier turns' reasoning stays in context,
+//   which Z.ai recommends for coding agents and says raises cache hits. Before GLM-5.4 it is off by
+//   default on the standard endpoint. niti already sends the reasoning back (reasoningOf).
+//   Moonshot: Kimi K3's thinking counts against max_tokens, and its docs ask for at least 16k so
+//   the reasoning and answer aren't cut off.
+export function vendorDefaults(vendor: string | undefined, model: string, maxOutput?: number): Record<string, unknown> {
+  if (vendor === "zai") return { thinking: { type: "enabled", clear_thinking: false } };
+  if (vendor === "moonshot" && !maxOutput && /kimi-k3/i.test(model)) return { max_tokens: 32_768 };
+  return {};
 }

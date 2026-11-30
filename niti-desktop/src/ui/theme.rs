@@ -69,6 +69,9 @@ pub struct Tokens {
     pub agents: [Hsla; 6],
     /// The data palette: blue, violet, magenta, orange, green, teal, pink, amber.
     pub data: [Hsla; 8],
+    /// The project graph's node groups, in the chosen accent's own scheme (graph_palette): the
+    /// accent's hue first, the biggest folder wearing it.
+    pub graph: [Hsla; 8],
     /// The page panel set into the rail.
     pub panel: Hsla,
     /// Primary actions: ink on light, paper on dark.
@@ -91,6 +94,9 @@ pub struct Tokens {
 /// The agents' colours: blue circle, violet squircle, orange triangle, teal hexagon, pink clover,
 /// yellow arch (assets/avatars).
 const FACES: [u32; 6] = [0x3b7bf6, 0x8b5cf6, 0xf2820c, 0x12b5a2, 0xec4899, 0xe5b80b];
+
+/// The title bar's height (shell.rs), which overlays like the toasts are placed below.
+pub const TITLE_BAR_H: f32 = 52.;
 
 fn c(hex: u32) -> Hsla {
     rgb(hex).into()
@@ -134,6 +140,7 @@ impl Tokens {
             pink: c(0xdb2777),
             agents: [c(0x2f6fe4), c(0x8b5cf6), c(0xea6c0a), c(0x4f46e5), c(0xe11d48), c(0x0d9488)],
             data: [c(0x3b7bf6), c(0x8b5cf6), c(0xc026d3), c(0xf08c0b), c(0x10b981), c(0x14b8a6), c(0xec4899), c(0xeab308)],
+            graph: graph_palette(Accent::Sky, false, c(0xfafaf9)),
             panel: c(0xfcfcfb),
             ink: c(0x141414),
             ink_fg: c(0xffffff),
@@ -183,6 +190,7 @@ impl Tokens {
             pink: c(0xf472b6),
             agents: [c(0x6ea8fe), c(0xc084fc), c(0xfb923c), c(0x8b8cff), c(0xfb7185), c(0x2dd4bf)],
             data: [c(0x6ea8fe), c(0xa78bfa), c(0xd946ef), c(0xf59e0b), c(0x10b981), c(0x2dd4bf), c(0xf472b6), c(0xfacc15)],
+            graph: graph_palette(Accent::Sky, true, c(0x161616)),
             panel: c(0x161616),
             ink: c(0xf5f5f3),
             ink_fg: c(0x111111),
@@ -228,6 +236,7 @@ impl Tokens {
             t.primary = c(deep);
             t.ring = c(deep);
         }
+        t.graph = graph_palette(accent, dark, t.background);
         t
     }
 
@@ -330,6 +339,40 @@ impl Accent {
     }
 }
 
+/// The project graph's palette for an accent: eight hues 45° apart, starting at the accent's own
+/// and then nearest it first, so every accent has a scheme of its own and the biggest folders
+/// stay in its family. Saturation follows the accent's (Sand and Sage give a muted graph, Rose a
+/// lively one). Each colour is then darkened (light) or lightened (dark) until a node stands 3:1
+/// against the canvas, WCAG's bar for graphics: a yellow at the accent's lightness washes out on
+/// paper. Whole-wheel spacing keeps eight groups apart; the legend and hover name them too.
+pub fn graph_palette(accent: Accent, dark: bool, canvas: Hsla) -> [Hsla; 8] {
+    const STEPS: [f32; 8] = [0., 45., -45., 90., -90., 135., -135., 180.];
+    let (_, _, deep, _) = accent.hex();
+    let base = c(deep);
+    let sat = base.s.clamp(0.38, 0.72);
+    STEPS.map(|deg| {
+        let mut col = gpui::hsla((base.h + deg / 360.).rem_euclid(1.), sat, if dark { 0.68 } else { 0.5 }, 1.);
+        for _ in 0..25 {
+            if contrast(col, canvas) >= 3. {
+                break;
+            }
+            col.l = (col.l + if dark { 0.02 } else { -0.02 }).clamp(0.05, 0.95);
+        }
+        col
+    })
+}
+
+/// WCAG contrast ratio between two opaque colours.
+pub fn contrast(a: Hsla, b: Hsla) -> f32 {
+    let lum = |c: Hsla| {
+        let r = c.to_rgb();
+        let lin = |v: f32| if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        0.2126 * lin(r.r) + 0.7152 * lin(r.g) + 0.0722 * lin(r.b)
+    };
+    let (x, y) = (lum(a), lum(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
 pub fn resolve_dark(pref: Appearance, window: Option<&Window>) -> bool {
     match pref {
         Appearance::Light => false,
@@ -351,6 +394,9 @@ pub fn apply(dark: bool, window: Option<&mut Window>, cx: &mut App) {
         th.mono_font_size = px(12.5);
         th.radius = px(R_SM);
         th.radius_lg = px(R_LG);
+        // Toasts sit inside the page panel's top-right corner: below the app's own title bar (taller
+        // than the 34px gpui-component assumes, so they overlapped it) and in from its right edge.
+        th.notification.margins = gpui_component::Edges { top: px(TITLE_BAR_H + 12.), right: px(20.), bottom: px(20.), left: px(20.) };
         th.shadow = true;
         let k = &mut th.colors;
         k.background = t.background;
@@ -425,4 +471,42 @@ pub fn apply(dark: bool, window: Option<&mut Window>, cx: &mut App) {
     }
     cx.set_global(Ui(t));
     cx.refresh_windows();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_accent_has_its_own_graph_scheme_that_stands_on_the_canvas() {
+        let mut firsts = Vec::new();
+        for dark in [false, true] {
+            for a in Accent::ALL {
+                let t = Tokens::with_accent(dark, a);
+                // Each node stands 3:1 on the canvas (WCAG 1.4.11, graphics).
+                for col in t.graph {
+                    assert!(contrast(col, t.background) >= 3., "{:?} dark={dark}: {col:?} on the canvas", a.label());
+                }
+                // The scheme starts at the accent's own hue.
+                let (_, _, deep, _) = a.hex();
+                assert!((t.graph[0].h - c(deep).h).abs() < 0.01, "{:?}", a.label());
+                // Eight groups that can be told apart: no two hues closer than 40°.
+                for i in 0..8 {
+                    for j in i + 1..8 {
+                        let d = (t.graph[i].h - t.graph[j].h).abs();
+                        assert!(d.min(1. - d) * 360. > 40., "{:?}: {i} and {j}", a.label());
+                    }
+                }
+                if !dark {
+                    firsts.push(t.graph[0]);
+                }
+            }
+        }
+        // And no two accents wear the same scheme.
+        for i in 0..firsts.len() {
+            for j in i + 1..firsts.len() {
+                assert_ne!(firsts[i], firsts[j]);
+            }
+        }
+    }
 }

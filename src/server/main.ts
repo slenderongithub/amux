@@ -1,8 +1,9 @@
 import { existsSync } from "node:fs";
 import { Engine } from "../engine.ts";
-import { loadAgents, loadMcpServers, loadPermissions, loadLspServers, loadOptions, loadInstructions, saveAgents, type NitiOptions } from "../config/config.ts";
+import { loadAgents, loadMcpServers, loadPermissions, loadLspServers, lspDetection, loadHooks, loadOptions, loadInstructions, saveAgents, type NitiOptions } from "../config/config.ts";
 import type { AgentConfig } from "../agent/agent.ts";
 import { LspRegistry } from "../lsp/registry.ts";
+import { detectLspServers } from "../lsp/detect.ts";
 import { makeProvider } from "../providers/factory.ts";
 import { McpManager } from "../mcp/mcp.ts";
 import { loadSkills, skillsPrompt } from "../skills/skills.ts";
@@ -43,12 +44,14 @@ export async function buildEngine(o: { configs: AgentConfig[]; interactive: bool
     permissions: loadPermissions(),
     settings: { autoCompact: options.autoCompact, thinkingMode: options.thinkingMode },
     auto: o.auto || options.auto,
-    lsp: new LspRegistry(loadLspServers()),
+    lsp: lspRegistry(),
+    hooks: loadHooks(),
     watch: options.watch ?? o.watch,
     maxTurns: options.maxTurns,
     approvalTimeoutMs: options.approvalTimeout === undefined ? undefined : options.approvalTimeout * 1000,
     verify: options.verify,
     repoMap: options.repoMap,
+    environment: options.environment,
     sandbox: options.sandbox,
     worktree: o.worktree || options.worktree,
     persist: (configs) => saveAgents(configs),
@@ -132,4 +135,11 @@ if (import.meta.main) {
     console.error(`niti-core serve: ${err instanceof Error ? err.message : err}`);
     process.exit(1);
   });
+}
+
+// The servers agents.yaml names under `lsp:`, plus the installed ones for this project's languages
+// (src/lsp/detect.ts) unless it says `lsp: false`.
+function lspRegistry(): LspRegistry {
+  const configured = loadLspServers();
+  return new LspRegistry(lspDetection() ? [...configured, ...detectLspServers(process.cwd(), configured)] : configured);
 }

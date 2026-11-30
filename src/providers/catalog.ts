@@ -3,7 +3,7 @@ import { GENERATED_CATALOG, GENERATED_CONTEXT, GENERATED_MODELS } from "./catalo
 // Provider catalog — the single source of provider metadata (client, baseURL, env var, models).
 // Anthropic and Google use native clients; everything else speaks the OpenAI chat API via baseURL,
 // which is how opencode/models.dev cover dozens of providers with one client.
-type ClientKind = "anthropic" | "gemini" | "openai" | "copilot" | "local";
+type ClientKind = "anthropic" | "gemini" | "openai" | "local";
 
 export type Category = "byok" | "local" | "login";
 
@@ -114,7 +114,7 @@ export function contextWindow(provider: string, model = ""): number {
 
 // ponytail: model lists are seeds, not exhaustive — provider catalogs drift. The selector's
 // "custom…" entry is the escape hatch for any model id not listed here.
-// Hand-maintained entries — native clients, local runtimes, and Copilot login — take priority
+// Hand-maintained entries — native clients and local runtimes — take priority
 // over the generated list below on id collision (they carry client/category info the generator
 // can't infer). Everything else (a curated slice of models.dev, incl. z.ai) comes from GENERATED_CATALOG.
 const MANUAL_CATALOG: Record<string, CatalogEntry> = {
@@ -163,13 +163,6 @@ const MANUAL_CATALOG: Record<string, CatalogEntry> = {
     // which put the same vendor in the picker twice).
     models: ["kimi-k2.5", "kimi-k2-thinking-turbo", "kimi-k2.7-code", "kimi-k2.6", "kimi-k2-turbo-preview", "kimi-k2-0905-preview", "kimi-k2-0711-preview", "moonshot-v1-128k"],
   },
-  groq: {
-    label: "Groq",
-    client: "openai",
-    baseURL: "https://api.groq.com/openai/v1",
-    envVar: "GROQ_API_KEY",
-    models: ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"],
-  },
   xai: {
     label: "xAI Grok",
     client: "openai",
@@ -183,28 +176,6 @@ const MANUAL_CATALOG: Record<string, CatalogEntry> = {
     baseURL: "https://api.mistral.ai/v1",
     envVar: "MISTRAL_API_KEY",
     models: ["mistral-large-latest", "mistral-small-latest", "codestral-latest"],
-  },
-  together: {
-    label: "Together",
-    client: "openai",
-    baseURL: "https://api.together.xyz/v1",
-    envVar: "TOGETHER_API_KEY",
-    models: ["meta-llama/Llama-3.3-70B-Instruct-Turbo", "Qwen/Qwen2.5-Coder-32B-Instruct"],
-  },
-  fireworks: {
-    label: "Fireworks",
-    client: "openai",
-    baseURL: "https://api.fireworks.ai/inference/v1",
-    envVar: "FIREWORKS_API_KEY",
-    // Folded in from models.dev, same reason as moonshot above.
-    models: ["accounts/fireworks/routers/kimi-k3-fast", "accounts/fireworks/routers/glm-5p2-fast", "accounts/fireworks/routers/kimi-k2p7-code-fast", "accounts/fireworks/models/qwen3p7-plus", "accounts/fireworks/models/deepseek-v4-flash", "accounts/fireworks/models/gpt-oss-20b", "accounts/fireworks/models/llama-v3p3-70b-instruct"],
-  },
-  cerebras: {
-    label: "Cerebras",
-    client: "openai",
-    baseURL: "https://api.cerebras.ai/v1",
-    envVar: "CEREBRAS_API_KEY",
-    models: ["llama-3.3-70b", "llama-3.1-8b"],
   },
   // Models niti downloads and runs itself (src/local/): no key, no server to install. The model id
   // is "<huggingface repo>:<quant>"; the runtime picks the address when it loads the model.
@@ -235,13 +206,6 @@ const MANUAL_CATALOG: Record<string, CatalogEntry> = {
     category: "local",
     models: ["local-model"], // LM Studio serves whatever model you loaded; use custom… for its id
   },
-  "github-copilot": {
-    label: "GitHub Copilot",
-    client: "copilot",
-    envVar: "GITHUB_COPILOT_TOKEN", // env fallback; normally set by `niti login copilot`
-    category: "login",
-    models: ["gpt-4o", "claude-3.7-sonnet", "o1", "gemini-2.0-flash"],
-  },
   // Any OpenAI-compatible endpoint — baseURL is entered in the selector and stored on the agent.
   custom: {
     label: "Custom (OpenAI-compatible)",
@@ -255,6 +219,27 @@ const MANUAL_CATALOG: Record<string, CatalogEntry> = {
 
 export const CATALOG: Record<string, CatalogEntry> = { ...GENERATED_CATALOG, ...MANUAL_CATALOG };
 export const MANUAL_IDS = Object.keys(MANUAL_CATALOG); // for scripts/gen-catalog.ts
+
+// Providers niti offered before November 2026 and no longer does (it keeps the ten most used,
+// scripts/gen-catalog.ts). A saved agent on one is told what to use instead.
+export const RETIRED_PROVIDERS: Record<string, string> = {
+  "github-copilot": "use the anthropic, openai or google provider with an API key",
+  groq: "use openrouter, or custom with https://api.groq.com/openai/v1",
+  together: "use openrouter, or custom with https://api.together.xyz/v1",
+  fireworks: "use openrouter, or custom with https://api.fireworks.ai/inference/v1",
+  cerebras: "use openrouter, or custom with https://api.cerebras.ai/v1",
+  minimax: "use openrouter (minimax/…), or custom with MiniMax's endpoint",
+  "perplexity-agent": "use openrouter, or custom with https://api.perplexity.ai/v1",
+  huggingface: "use openrouter, or custom with Hugging Face's router URL",
+  "novita-ai": "use openrouter, or custom",
+  baseten: "use openrouter, or custom",
+  nvidia: "use openrouter (nvidia/…), or custom with https://integrate.api.nvidia.com/v1",
+  scaleway: "use openrouter, or custom",
+  digitalocean: "use openrouter, or custom",
+  siliconflow: "use openrouter, or custom",
+  requesty: "use openrouter, or custom",
+  "ollama-cloud": "use openrouter, or custom",
+};
 
 // The hand-maintained entries above carry client, auth and category; their model lists come from
 // the registry snapshot like everyone else's, so none is frozen by hand. live-catalog.ts replaces

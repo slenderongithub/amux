@@ -448,8 +448,8 @@ export function keepOffChatOnly(plan: Plan, roles: RoleInfo[]): Plan {
 // `turns`: the team's local models don't fit in memory together, so they take turns (runtime.ts).
 export async function makePlan(lead: PlannerAgent, goal: string, roles: RoleInfo[], history: Exchange[] = [], unfinished: string[] = [], turns = false): Promise<Plan> {
   // An Agent's config carries its provider; a bare PlannerAgent (tests) has none and plans as standard.
-  const cfg = lead.config as { provider?: string; profile?: "local" | "standard" };
-  const profile = profileFor({ provider: cfg.provider ?? "", profile: cfg.profile });
+  const cfg = lead.config as { provider?: string; model?: string; profile?: "local" | "standard" };
+  const profile = profileFor({ provider: cfg.provider ?? "", model: cfg.model, profile: cfg.profile });
   const local = profile.name === "local";
   if (local) {
     try {

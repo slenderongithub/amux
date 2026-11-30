@@ -18,6 +18,10 @@ test("provider-prefixed ids (OpenRouter) are priced on the model half", () => {
 
 test("local runtimes are free whatever they name their model", () => {
   expect(priceFor("ollama", "llama3.3")).toEqual({ input: 0, output: 0 });
+  expect(priceFor("lmstudio", "qwen2.5-coder")).toEqual({ input: 0, output: 0 });
+  // niti's own runtime: a local Qwen is not billed as cloud Qwen by its name prefix.
+  expect(priceFor("local", "unsloth/Qwen3.5-9B-GGUF:Q4_K_M")).toEqual({ input: 0, output: 0 });
+  expect(costOf("local", "unsloth/Qwen3.5-9B-GGUF:Q4_K_M", 1_000_000, 1_000_000).usd).toBe(0);
 });
 
 test("an unknown model reports unpriced rather than guessing", () => {
@@ -82,7 +86,7 @@ test("Anthropic reports cache beside the input count, so it is still added, not 
   expect(inputIncludesCache("anthropic")).toBe(false);
   expect(inputIncludesCache("openai")).toBe(true);
   expect(inputIncludesCache("google")).toBe(true);
-  expect(inputIncludesCache("github-copilot")).toBe(true);
+  expect(inputIncludesCache("openrouter")).toBe(true);
   // 1M uncached + 1M read: both billed, nothing subtracted.
   expect(costOf("anthropic", "claude-sonnet-4-6", 1_000_000, 0, 1_000_000).usd).toBeCloseTo(3 + 0.3, 6);
 });

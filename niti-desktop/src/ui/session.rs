@@ -8,7 +8,7 @@ use gpui_component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState, Textarea};
 use gpui_component::Disableable as _;
 use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
-use gpui_component::resizable::{h_resizable, resizable_panel};
+use gpui_base::InteractiveElementExt as _;
 use gpui_component::switch::Switch;
 use gpui_component::text::TextView;
 use gpui_component::Sizable as _;
@@ -27,7 +27,7 @@ const WINDOW: usize = 150;
 
 /// What the session page keeps between frames.
 pub struct SessionUi {
-    /// The Files pane's width, as dragged; the title bar centres the breadcrumb over what's left.
+    /// The Files pane's width: FILES_W, or wider as dragged; the title bar centres the breadcrumb over what's left.
     pub files_w: f32,
     pub file_filter: Entity<InputState>,
     pub only_touched: bool,
@@ -85,8 +85,10 @@ fn toggle_open(w: &mut Workspace, key: &str) {
     }
 }
 
-/// The Files pane's starting width (with its half of the gap between the panes).
-pub const FILES_W: f32 = 284.;
+/// The Files pane's width until it is dragged wider (with its half of the gap between the panes).
+pub const FILES_W: f32 = 248.;
+/// As wide as dragging takes it.
+const FILES_MAX: f32 = 564.;
 
 pub fn render(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) -> AnyElement {
     let show_context = ws.context_pane && !ws.focus_mode;
@@ -110,23 +112,50 @@ pub fn render(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
     // No agents column: the rail lists the team and the tabs switch between them (the owner:
     // minimal, nothing said twice). An agent's menu lives on its tab.
     // The transcript and the files are two panes apart, each rounded; the gap is the divider.
+    // The Files pane keeps its own width: FILES_W until it is dragged wider (to FILES_MAX), and a
+    // double click on its edge puts it back. As a panel in a resizable group it also grew with the
+    // window, taking the transcript's room (the owner: "a fixed space … then expandable").
     let t = tokens(cx).clone();
-    let mut group = h_resizable(SharedString::from(format!("session-{show_context}"))).with_handle_appearance(kit::pane_handle());
-    group = group.child(resizable_panel().child(div().size_full().when(show_context, |d| d.pr(px(4.))).child(kit::pane(&t).size_full().child(main))));
-    if show_context {
+    let transcript = div().flex_1().min_w_0().h_full().when(show_context, |d| d.pr(px(4.))).child(kit::pane(&t).size_full().child(main));
+    let files = show_context.then(|| {
         let me = cx.entity().downgrade();
-        group = group.on_resize(move |state, _, cx| {
-            let w = state.read(cx).sizes().get(1).map(|p| f32::from(*p));
-            if let Some(w) = w {
+        let edge = gpui_component::resizable::resize_handle::<ResizeFiles, ResizeFiles>("files-edge", Axis::Horizontal)
+            .with_appearance(kit::pane_handle())
+            .inside(gpui_component::resizable::HandleEdge::Leading)
+            .on_drag(ResizeFiles, |drag, _, _, cx| cx.new(|_| drag.clone()))
+            .on_double_click(move |_, _, cx| {
                 let _ = me.update(cx, |ws, cx| {
-                    ws.sess.files_w = w;
+                    ws.sess.files_w = FILES_W;
                     cx.notify();
                 });
-            }
-        });
-        group = group.child(resizable_panel().size(px(ws.sess.files_w)).size_range(px(244.)..px(564.)).child(div().size_full().pl(px(4.)).child(kit::pane(&t).size_full().child(context_pane(ws, cx)))));
+            });
+        div()
+            .relative()
+            .flex_none()
+            .w(px(ws.sess.files_w))
+            .h_full()
+            .pl(px(4.))
+            .on_drag_move(cx.listener(|ws, e: &DragMoveEvent<ResizeFiles>, _, cx| {
+                let w = f32::from(e.bounds.right() - e.event.position.x).clamp(FILES_W, FILES_MAX);
+                if (w - ws.sess.files_w).abs() >= 1. {
+                    ws.sess.files_w = w;
+                    cx.notify();
+                }
+            }))
+            .child(kit::pane(&t).size_full().child(context_pane(ws, cx)))
+            .child(div().absolute().left_0().top_0().bottom_0().child(edge))
+    });
+    div().size_full().flex().flex_row().child(transcript).children(files).into_any_element()
+}
+
+/// What dragging the Files pane's edge carries; it draws nothing under the pointer.
+#[derive(Clone)]
+struct ResizeFiles;
+
+impl Render for ResizeFiles {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
     }
-    div().size_full().child(group).into_any_element()
 }
 
 /// The run's title row (the main reference's run page): the goal, a status chip, a meta row —

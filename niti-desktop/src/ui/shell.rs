@@ -210,7 +210,7 @@ impl Workspace {
             .flex_none()
             .items_center()
             .gap(px(8.))
-            .h(px(52.))
+            .h(px(super::theme::TITLE_BAR_H))
             // The run pill starts at the page panel's left edge.
             .pl(px(if self.focus_mode { 88. } else if self.sidebar_collapsed { 24. } else { 0. }))
             .pr(px(10.))

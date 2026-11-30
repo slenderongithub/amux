@@ -37,8 +37,8 @@ test("newest first; deprecated, tool-less, image/audio and dated duplicates are 
   expect(pickModels(Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`m${i}`, chat(`2026-01-${String(i + 1).padStart(2, "0")}`)])), "x")).toHaveLength(12);
 });
 
-test("OpenAI's Responses-only families are left out; OpenRouter offers major labs without :free copies", () => {
-  expect(pickModels({ "gpt-x": chat("2026-01-01", { family: "gpt" }), "gpt-x-pro": chat("2026-01-02", { family: "gpt-pro" }), "gpt-x-codex": chat("2026-01-03", { family: "gpt-codex" }) }, "openai")).toEqual(["gpt-x"]);
+test("OpenAI's -pro models are left out, -codex ones offered; OpenRouter offers major labs without :free copies", () => {
+  expect(pickModels({ "gpt-x": chat("2026-01-01", { family: "gpt" }), "gpt-x-pro": chat("2026-01-02", { family: "gpt-pro" }), "gpt-x-codex": chat("2026-01-03", { family: "gpt-codex" }) }, "openai")).toEqual(["gpt-x-codex", "gpt-x"]);
   expect(pickModels({ "openai/gpt-x": chat("2026-01-01"), "openai/gpt-x:free": chat("2026-01-02"), "tiny-reseller/model": chat("2026-01-03") }, "openrouter")).toEqual(["openai/gpt-x"]);
 });
 
@@ -134,4 +134,16 @@ test("a local runtime's model list comes from the endpoint saved with auth login
   } finally {
     delete process.env.NITI_AUTH_FILE;
   }
+});
+
+test("each provider's most used coding model leads its list; domain-tuned variants are left out", () => {
+  const models = {
+    "gpt-6.2-sol-healthcare": chat("2026-11-01"),
+    "gpt-6-luna": chat("2026-07-01"),
+    "gpt-6.2-sol": chat("2026-10-01"),
+    "gpt-6.3-preview": chat("2026-11-20"),
+  };
+  expect(pickModels(models, "openai")).toEqual(["gpt-6.2-sol", "gpt-6-luna", "gpt-6.3-preview"]);
+  // A name that isn't listed leaves the order newest first.
+  expect(pickModels({ "a-1": chat("2026-01-01"), "a-2": chat("2026-02-01") }, "deepseek")).toEqual(["a-2", "a-1"]);
 });

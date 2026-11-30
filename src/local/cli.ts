@@ -15,7 +15,10 @@ const TIER: Record<string, string> = { "runs-well": "runs well", tight: "tight",
 function row(m: CatalogModel): string {
   const q = m.pick ? m.quants.find((x) => x.quant === m.pick!.quant) : undefined;
   const tags = [m.tools ? "tools" : "chat only", m.thinking ? "thinking" : "", m.license ?? ""].filter(Boolean).join(", ");
-  return `  ${m.repo}${m.format === "mlx" ? "  [MLX]" : ""}\n      ${params(m.params)} · ${m.pick ? `${m.pick.quant} ${size(q?.size)} · ${TIER[m.pick.fit.tier]}` : "no GGUF quants"} · ${tags} · ${m.downloads.toLocaleString("en-US")} downloads/mo${m.installed.length ? " · installed" : ""}`;
+  // A list result's size is estimated from the parameter count (catalog.ts); ≈ says so. It can be far
+  // off: gpt-oss-20b's Q2_K estimated at 8 GB is a 11.5 GB file, its experts stay MXFP4 at any quant.
+  const sized = `${q?.estimated ? "≈" : ""}${size(q?.size)}`;
+  return `  ${m.repo}${m.format === "mlx" ? "  [MLX]" : ""}\n      ${params(m.params)} · ${m.pick ? `${m.pick.quant} ${sized} · ${TIER[m.pick.fit.tier]}${q?.estimated ? " (estimated)" : ""}` : "no GGUF quants"} · ${tags} · ${m.downloads.toLocaleString("en-US")} downloads/mo${m.installed.length ? " · installed" : ""}`;
 }
 
 // `inEngine`: run from a session's /models, where the runtime is the one its agents are using — a
@@ -36,15 +39,21 @@ export async function modelsCommand(args: string[], out: (s: string) => void = c
       return 0;
     }
     case "get": {
-      const target = rest[0];
-      if (!target) return (out("usage: niti-core models get <repo>[:<quant>]"), 2);
+      const force = rest.includes("--force");
+      const target = rest.find((a) => a !== "--force");
+      if (!target) return (out("usage: niti-core models get <repo>[:<quant>] [--force]"), 2);
       const parsed = parseModelId(target);
       const repo = parsed?.repo ?? target;
       let quant = parsed?.quant;
+      // The exact file sizes (the detail request), not the search list's estimate, decide whether it fits.
+      const d = await modelDetail(repo, dev, fetchImpl);
       if (!quant) {
-        const d = await modelDetail(repo, dev, fetchImpl);
         if (!d.pick) return (out(`${repo} has no quantization that fits this Mac.`), 1);
         quant = d.pick.quant;
+      }
+      const exact = d.quants.find((q) => q.quant === quant);
+      if (d.fits[quant]?.tier === "wont-fit" && !force) {
+        return (out(`${repo}:${quant} is ${size(exact?.size)}, more than this Mac has for models (${size(dev.gpuBudget)}): it won't load. Download it anyway with --force.`), 1);
       }
       let last = 0;
       const done = new Promise<DownloadProgress>((resolve) => {

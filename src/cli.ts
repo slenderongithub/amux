@@ -5,7 +5,6 @@ import pkg from "../package.json";
 import { Engine } from "./engine.ts";
 import { loadAgents, saveAgents, readConfig } from "./config/config.ts";
 import { setKey } from "./keystore/keystore.ts";
-import { startDeviceFlow, pollForToken } from "./providers/copilot.ts";
 import { loadTasks } from "./session.ts";
 import { openDb } from "./store/db.ts";
 import { AuditLog } from "./store/audit-log.ts";
@@ -13,7 +12,7 @@ import { checkTrust, grantTrust } from "./trust/trust-store.ts";
 import { serveMain, buildEngine } from "./server/main.ts";
 import { setCredential, removeCredential, listCredentials } from "./auth/auth-store.ts";
 import { testTavilyKey } from "./tools/web.ts";
-import { CATALOG, providerKeys } from "./providers/catalog.ts";
+import { CATALOG, RETIRED_PROVIDERS, providerKeys } from "./providers/catalog.ts";
 import type { AgentConfig } from "./agent/agent.ts";
 import type { AgentEvent } from "./events/bus.ts";
 import { applyCachedModels } from "./providers/live-catalog.ts";
@@ -35,10 +34,9 @@ const USAGE = `niti-core — the headless engine + scripting CLI.
     niti-core serve [--port=N]    start the local core server (what the Go TUI connects to)
     niti-core --web ["<task>"]    start the server + open the live web dashboard
     niti-core auth login|list|logout <provider>   (auth login tavily: the web-search key)
-    niti-core models [search <q> | get <repo>[:<quant>] | list | found | add <id> | rm <id>]
+    niti-core models [search <q> | get <repo>[:<quant>] [--force] | list | found | add <id> | rm <id>]
                                   models that run on this Mac (recommended by default)
     niti-core keys set <provider> store a BYOK key (legacy; 'auth login' is preferred)
-    niti-core login copilot       sign in with a GitHub Copilot subscription
     niti-core audit verify        check the tamper-evident tool-call/approval log's hash chain
     niti-core trust check|grant   query or approve this directory (do you trust the files here?)
 
@@ -71,13 +69,15 @@ if (args.includes("--version") || args.includes("-v")) {
 // bare one-word first argument that looks like a subcommand is rejected rather than submitted as
 // a prompt — `niti-core stauts` used to reach the orchestrator and cost real money.
 const KNOWN_FLAGS = new Set(["--auto", "--worktree", "--web", "--show-url", "--trust", "--help", "-h", "--version", "-v"]);
-const SUBCOMMANDS = new Set(["keys", "login", "auth", "serve", "init", "resume", "help", "audit", "trust"]);
+const SUBCOMMANDS = new Set(["keys", "auth", "serve", "init", "resume", "help", "audit", "trust"]);
 // Subcommands that never read/execute anything from the project directory — the trust gate below
 // (ensureTrusted) is skipped for these, and for "trust" itself (it IS the trust UI).
 // `models` manages the models folder in Application Support and reads nothing in the project.
-const TRUST_EXEMPT = new Set(["keys", "login", "auth", "trust", "help", "models"]);
+const TRUST_EXEMPT = new Set(["keys", "auth", "trust", "help", "models"]);
+// Flags a subcommand reads itself: `models get … --force`.
+const SUBCOMMAND_FLAGS: Record<string, Set<string>> = { models: new Set(["--force"]) };
 for (const a of args) {
-  if (a.startsWith("-") && !KNOWN_FLAGS.has(a) && !a.startsWith("--port=")) {
+  if (a.startsWith("-") && !KNOWN_FLAGS.has(a) && !a.startsWith("--port=") && !SUBCOMMAND_FLAGS[args[0] ?? ""]?.has(a)) {
     die(`unknown flag '${a}'\n\n${USAGE}`);
   }
 }
@@ -148,16 +148,6 @@ if (args[0] === "keys") {
     process.exit(0);
   }
   die("usage: niti-core keys set <provider>");
-}
-
-if (args[0] === "login") {
-  if (args[1] !== "copilot") die("usage: niti-core login copilot");
-  const dc = await startDeviceFlow();
-  console.log(`\nOpen ${dc.verification_uri} and enter code: ${dc.user_code}\n\nWaiting for authorization…`);
-  const token = await pollForToken(dc.device_code, dc.interval);
-  setCredential({ provider: "github-copilot", type: "oauth", access: token });
-  console.log("Signed in to GitHub Copilot. Select it in /model (provider: GitHub Copilot).");
-  process.exit(0);
 }
 
 if (args[0] === "models") {
@@ -387,7 +377,7 @@ function onShutdown(engine?: Engine, server?: { stop: () => void }): void {
 
 // One provider through the opencode-style flow: pick auth method by category, validate-on-first-use.
 async function authLogin(providerArg?: string): Promise<void> {
-  const provider = (providerArg || prompt("Provider id (e.g. openai, anthropic, google, github-copilot):")?.trim() || "").trim();
+  const provider = (providerArg || prompt("Provider id (e.g. anthropic, openai, google, openrouter):")?.trim() || "").trim();
   // Not a model provider: the key for agents' web_search (src/tools/web.ts).
   if (provider === "tavily") {
     console.log("Web search uses Tavily. A free key (1,000 searches a month, no card) is at https://app.tavily.com");
@@ -400,15 +390,7 @@ async function authLogin(providerArg?: string): Promise<void> {
     return;
   }
   const entry = CATALOG[provider];
-  if (!entry) die(`unknown provider '${provider}'. Try one of: ${providerKeys().slice(0, 16).join(", ")}, …`);
-  if (entry!.client === "copilot") {
-    const dc = await startDeviceFlow();
-    console.log(`\nOpen ${dc.verification_uri} and enter code: ${dc.user_code}\n\nWaiting…`);
-    const token = await pollForToken(dc.device_code, dc.interval);
-    setCredential({ provider, type: "oauth", access: token });
-    console.log(`Signed in to ${entry!.label}.`);
-    return;
-  }
+  if (!entry) die(RETIRED_PROVIDERS[provider] ? `niti no longer offers '${provider}': ${RETIRED_PROVIDERS[provider]}` : `unknown provider '${provider}'. Try one of: ${providerKeys().join(", ")}`);
   if ((entry!.category ?? "byok") === "local" || entry!.keyOptional) {
     const baseURL = (prompt(`Base URL [${entry!.baseURL ?? ""}]:`)?.trim() || entry!.baseURL || "").trim();
     if (baseURL) {

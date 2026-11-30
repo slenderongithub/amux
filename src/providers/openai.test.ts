@@ -119,22 +119,57 @@ test("reasoning_effort is sent only when asked for, since most catalog models re
 test("reasoning is encoded per vendor: 'minimal' only on OpenAI's GPT-5, OpenRouter's own object", () => {
   expect(reasoningEffort("off", "openai", "gpt-5-mini")).toEqual({ reasoning_effort: "minimal" });
   expect(reasoningEffort("off", "openai", "o3")).toEqual({ reasoning_effort: "low" });
-  expect(reasoningEffort("off", "groq", "openai/gpt-oss-120b")).toEqual({ reasoning_effort: "low" }); // groq rejects minimal
+  expect(reasoningEffort("off", "xai", "grok-4.6")).toEqual({ reasoning_effort: "low" }); // xAI rejects minimal
   expect(reasoningEffort("medium", "openrouter", "openai/gpt-5")).toEqual({ reasoning: { effort: "medium" } });
 });
 
-test("native OpenAI gets a prompt_cache_key and max_completion_tokens; compatible vendors get max_tokens", async () => {
+test("native OpenAI gets max_completion_tokens; compatible vendors get max_tokens; the cache key goes where it routes", async () => {
   const native = new OpenAIProvider("gpt-5", "k", undefined, undefined, undefined, { vendor: "openai", cacheKey: "niti-lead", maxOutput: 8000 });
   const seenNative = withStub(native, reply({ content: "ok" }));
   await native.send("S", [{ role: "user", text: "hi" }], []);
   expect(seenNative.params.prompt_cache_key).toBe("niti-lead");
   expect(seenNative.params.max_completion_tokens).toBe(8000);
 
-  const groq = new OpenAIProvider("llama-3.3-70b", "k", "https://api.groq.com/openai/v1", undefined, undefined, { vendor: "groq", cacheKey: "niti-lead", maxOutput: 8000 });
-  const seenGroq = withStub(groq, reply({ content: "ok" }));
-  await groq.send("S", [{ role: "user", text: "hi" }], []);
-  expect("prompt_cache_key" in seenGroq.params).toBe(false); // an OpenAI-only parameter
-  expect(seenGroq.params.max_tokens).toBe(8000);
+  const ds = new OpenAIProvider("deepseek-flash", "k", "https://api.deepseek.com", undefined, undefined, { vendor: "deepseek", cacheKey: "niti-lead", maxOutput: 8000 });
+  const seenDs = withStub(ds, reply({ content: "ok" }));
+  await ds.send("S", [{ role: "user", text: "hi" }], []);
+  expect("prompt_cache_key" in seenDs.params).toBe(false); // DeepSeek caches on its own and has no such field
+  expect(seenDs.params.max_tokens).toBe(8000);
+
+  // xAI: without it "you often pay full input price on a cache-cold server"; Mistral and OpenRouter route on it too.
+  for (const [vendor, model] of [["xai", "grok-4.7"], ["mistral", "devstral-latest"], ["openrouter", "deepseek/deepseek-v4.1-flash"]]) {
+    const v = new OpenAIProvider(model!, "k", "https://x", undefined, undefined, { vendor, cacheKey: "niti-lead" });
+    const seen = withStub(v, reply({ content: "ok" }));
+    await v.send("S", [{ role: "user", text: "hi" }], []);
+    expect(seen.params.prompt_cache_key, vendor).toBe("niti-lead");
+  }
+});
+
+test("each vendor gets reasoning in its own dialect, mapped to a level it accepts", () => {
+  expect(reasoningEffort("off", "deepseek", "deepseek-flash")).toEqual({ thinking: { type: "disabled" } }); // no thinking tokens at all
+  expect(reasoningEffort("medium", "deepseek", "deepseek-v4-pro")).toEqual({ reasoning_effort: "medium" });
+  expect(reasoningEffort("medium", "zai", "glm-5.3")).toEqual({ reasoning_effort: "high" }); // low/high/max only
+  expect(reasoningEffort("off", "zai", "glm-5.3")).toEqual({ reasoning_effort: "low" }); // 5.3 refuses `disabled`
+  expect(reasoningEffort("off", "zai", "glm-5.2")).toEqual({ thinking: { type: "disabled" } });
+  expect(reasoningEffort("medium", "moonshot", "kimi-k3.1-pro")).toEqual({ reasoning_effort: "high" });
+  expect(reasoningEffort("high", "moonshot", "kimi-k2.7-code")).toEqual({}); // K2 takes no effort
+  expect(reasoningEffort("off", "alibaba", "qwen4-max")).toEqual({ enable_thinking: false });
+  expect(reasoningEffort("high", "alibaba", "qwen3.8-flash")).toEqual({ enable_thinking: true });
+  expect(reasoningEffort("medium", "mistral", "zai-glm-5-3")).toEqual({ reasoning_effort: "high" });
+  expect(reasoningEffort("medium", "mistral", "mistral-large-4")).toEqual({ reasoning_effort: "medium" });
+  expect(reasoningEffort("off", "xai", "grok-4.7")).toEqual({ reasoning_effort: "low" });
+});
+
+test("Z.ai keeps earlier reasoning in context; Kimi K3 gets room for its thinking", async () => {
+  const glm = new OpenAIProvider("glm-5.3", "k", "https://api.z.ai/api/paas/v4", undefined, undefined, { vendor: "zai" });
+  const seenGlm = withStub(glm, reply({ content: "ok" }));
+  await glm.send("S", [{ role: "user", text: "hi" }], []);
+  expect(seenGlm.params.thinking).toEqual({ type: "enabled", clear_thinking: false });
+  const kimi = new OpenAIProvider("kimi-k3.1-pro", "k", "https://api.moonshot.ai/v1", undefined, undefined, { vendor: "moonshot" });
+  const seenKimi = withStub(kimi, reply({ content: "ok" }));
+  await kimi.send("S", [{ role: "user", text: "hi" }], []);
+  expect(seenKimi.params.max_tokens).toBe(32_768);
+  expect("temperature" in seenKimi.params).toBe(false); // fixed at 1.0 on K3: any other value is an error
 });
 
 test("usage: reasoning tokens and DeepSeek's cache-hit field are read", async () => {
@@ -160,7 +195,7 @@ test("OpenRouter serving Claude gets cache_control breakpoints; other OpenRouter
   expect(seen.params.messages[0].content).toEqual([{ type: "text", text: "SYS", cache_control: cc }]);
   expect(seen.params.messages[1].content).toEqual([{ type: "text", text: "task", cache_control: cc }]); // previous call's newest
   expect(seen.params.messages[3].content).toEqual([{ type: "text", text: "contents", cache_control: cc }]); // newest
-  expect(seen.params.usage).toEqual({ include: true });
+  expect("usage" in seen.params).toBe(false); // deprecated: OpenRouter always reports usage now
 
   const llama = new OpenAIProvider("meta-llama/llama-3.3-70b-instruct", "k", "https://openrouter.ai/api/v1", undefined, undefined, { vendor: "openrouter" });
   const seenLlama = withStub(llama, reply({ content: "ok" }));
@@ -285,4 +320,45 @@ test("a streamed reply's inline thinking never reaches the live deltas", async (
   expect(out.text).toBe("Hello");
   // llama-server's timings stand in for usage: the cached prefix counts as prompt.
   expect(out.usage).toMatchObject({ inputTokens: 100, outputTokens: 5, cacheReadTokens: 70 });
+});
+
+// Mistral's reasoning models answer with a list of chunks, and want the thinking back next turn.
+test("a reply whose content is a list of thinking and text chunks is read, and its thinking replayed", async () => {
+  const p = new OpenAIProvider("mistral-large-4", "k", "https://api.mistral.ai/v1", undefined, undefined, { vendor: "mistral" });
+  const think = { type: "thinking", thinking: [{ type: "text", text: "17*23: 340+51" }] };
+  withStub(p, reply({ content: [think, { type: "text", text: "391" }], tool_calls: [{ id: "c1", type: "function", function: { name: "read_file", arguments: '{"path":"a"}' } }] }));
+  const out = await p.send("s", [{ role: "user", text: "17*23?" }], []);
+  expect(out.text).toBe("391");
+  expect(out.toolCalls[0]!.name).toBe("read_file");
+  const seen = withStub(p, reply({ content: "ok" }));
+  await p.send("s", [{ role: "user", text: "17*23?" }, { role: "assistant", text: out.text, toolCalls: out.toolCalls, raw: out.raw }, { role: "tool", results: [{ id: "c1", name: "read_file", output: "x" }] }], []);
+  expect(seen.params.messages[2].content).toEqual([think, { type: "text", text: "391" }]);
+  // Another vendor's turn never carries Mistral's chunks.
+  const other = new OpenAIProvider("deepseek-flash", "k", "https://api.deepseek.com", undefined, undefined, { vendor: "deepseek" });
+  const seenOther = withStub(other, reply({ content: "ok" }));
+  await other.send("s", [{ role: "user", text: "q" }, { role: "assistant", text: "391", toolCalls: [], raw: out.raw }], []);
+  expect(seenOther.params.messages[2].content).toBe("391");
+});
+
+test("streamed chunk lists: thinking while it lasts, then plain text", async () => {
+  const p = new OpenAIProvider("mistral-large-4", "k", "https://api.mistral.ai/v1", undefined, undefined, { vendor: "mistral" });
+  const deltas = [
+    [{ type: "thinking", thinking: [{ type: "text", text: "think " }] }],
+    [{ type: "thinking", thinking: [{ type: "text", text: "more" }] }, { type: "text", text: "The " }],
+    "answer.",
+  ];
+  (p as unknown as { client: unknown }).client = {
+    chat: {
+      completions: {
+        create: async () => (async function* () {
+          for (const content of deltas) yield { choices: [{ delta: { content } }] };
+        })(),
+      },
+    },
+  };
+  let live = "";
+  const out = await p.send("s", [{ role: "user", text: "q" }], [], (d) => (live += d));
+  expect(out.text).toBe("The answer.");
+  expect(live).toBe("The answer.");
+  expect(out.raw).toEqual({ openaiReasoning: { vendor: "mistral", chunks: [{ type: "thinking", thinking: [{ type: "text", text: "think more" }] }] } });
 });

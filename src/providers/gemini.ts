@@ -156,11 +156,20 @@ export class GeminiProvider implements Provider {
 // budget, and Pro models cannot switch thinking off at all — a budget of 0 is a 400 there, so
 // "off" becomes the smallest budget Pro accepts. Aliases like gemini-pro-latest name no version, so
 // they keep the budget form, which Gemini 3 still accepts.
+// Gemini 4 (Carbon, Neon, Hydrogen, Argon) and 3.6 / 3.8 Flash take low, medium and high, and
+// answer a thinkingBudget with a 400 — which every Gemini 4 request with a level set was getting
+// (ai.google.dev "Gemini thinking"; Google Cloud's Gemini 4 Carbon guide, November 2026). A
+// "-latest" alias names no version; by now it is a Gemini 3 or later, so it gets the level form,
+// on the two levels every one of them takes.
+const LEVELS_THREE = /gemini-(?:[4-9]|3\.[6-9])/;
+const LEVELS = /gemini-[3-9]|gemini-(?:flash|pro|flash-lite)-latest/;
+
 export function thinkingConfig(r?: Reasoning, model = ""): Record<string, unknown> {
   if (!r) return {};
-  if (/gemini-3/.test(model)) {
-    if (r === "auto") return {}; // the model's own dynamic default
-    return { thinkingConfig: { thinkingLevel: r === "off" || r === "low" ? "low" : "high" } };
+  if (LEVELS.test(model)) {
+    if (r === "auto") return {}; // the model's own default
+    const level = r === "off" || r === "low" ? "low" : r === "medium" && LEVELS_THREE.test(model) ? "medium" : "high";
+    return { thinkingConfig: { thinkingLevel: level } };
   }
   const budget = { off: /pro/.test(model) ? 128 : 0, low: 1024, medium: 8192, high: 24576, auto: -1 }[r];
   return { thinkingConfig: { thinkingBudget: budget } };

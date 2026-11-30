@@ -9,7 +9,7 @@ test("every catalog entry is well-formed", () => {
     expect(e.envVar, `${key} envVar`).toMatch(/^[A-Z0-9_]+$/);
     // custom prompts for the id; local lists what is installed (GET /models?provider=local)
     if (key !== "custom" && key !== "local") expect(e.models.length, `${key} models`).toBeGreaterThan(0);
-    expect(["anthropic", "gemini", "openai", "copilot", "local"]).toContain(e.client);
+    expect(["anthropic", "gemini", "openai", "local"]).toContain(e.client);
     // OpenAI-compatible providers must carry a baseURL to route correctly — except "openai"
     // itself (default URL) and "custom" (URL comes from the agent config).
     if (e.client === "openai" && key !== "openai" && key !== "custom") {
@@ -31,9 +31,17 @@ test("local providers are categorized and need no key; byok excludes them", () =
   expect(byok).not.toContain("ollama");
 });
 
-test("github-copilot is a login provider using the copilot client", () => {
-  expect(providersByCategory("login")).toContain("github-copilot");
-  expect(CATALOG["github-copilot"]!.client).toBe("copilot");
+test("niti offers the ten most used cloud providers, the local runtimes and custom — nothing else", () => {
+  const cloud = Object.keys(CATALOG).filter((k) => CATALOG[k]!.category !== "local" && k !== "custom").sort();
+  expect(cloud).toEqual(["alibaba", "anthropic", "deepseek", "google", "mistral", "moonshot", "openai", "openrouter", "xai", "zai"]);
+  expect(providersByCategory("local").sort()).toEqual(["lmstudio", "local", "ollama"]);
+  expect(providersByCategory("login")).toEqual([]);
+});
+
+test("a retired provider says what to use instead", async () => {
+  const { makeProvider } = await import("./factory.ts");
+  expect(() => makeProvider({ id: "fast", provider: "groq", model: "llama", role: "r", systemPrompt: "s" })).toThrow(/no longer offers 'groq' — use openrouter/);
+  expect(() => makeProvider({ id: "x", provider: "nope", model: "m", role: "r", systemPrompt: "s" })).toThrow(/unknown provider 'nope'/);
 });
 
 test("z.ai is present via the generated catalog (models.dev), routed as OpenAI-compatible", () => {
@@ -41,11 +49,6 @@ test("z.ai is present via the generated catalog (models.dev), routed as OpenAI-c
   expect(CATALOG["zai"]!.client).toBe("openai");
   expect(CATALOG["zai"]!.baseURL).toBe("https://api.z.ai/api/paas/v4");
   expect(CATALOG["zai"]!.models.length).toBeGreaterThan(0);
-});
-
-test("the catalog stays curated, not the full models.dev breadth", () => {
-  expect(Object.keys(CATALOG).length).toBeGreaterThan(20);
-  expect(Object.keys(CATALOG).length).toBeLessThan(60);
 });
 
 test("hand-maintained entries override generated ones on id collision", () => {
@@ -89,7 +92,7 @@ test("context window is per model: Haiku 4.5 is 200k even though the Anthropic d
   expect(contextWindow("anthropic", "claude-opus-4-8")).toBe(1_000_000);
   expect(contextWindow("openai", "gpt-5-mini")).toBe(400_000);
   expect(contextWindow("openrouter", "anthropic/claude-sonnet-4-5")).toBe(200_000); // gateway ids match on the model half
-  expect(contextWindow("groq", "some-unlisted-model")).toBe(128_000); // unknown → conservative default
+  expect(contextWindow("custom", "some-unlisted-model")).toBe(128_000); // unknown → conservative default
 });
 
 test("an Ollama server's own num_ctx overrides the table, since it truncates silently past it", async () => {

@@ -479,3 +479,16 @@ test("search never walks into .niti/ (its worktrees are a second copy of the pro
   // Named directly, niti's own logs are still searchable.
   expect(await runTool({ tool: "grep", pattern: "function total", path: ".niti/logs" }, SEARCH, dir)).toContain(".niti/logs/run.log:1:");
 });
+
+test("a command repeated as its own first arg runs once, not as an argument to itself", () => {
+  expect(normalizeShellInput({ command: "mv", args: ["mv", "src/clients", "src/customers"] })).toEqual({ command: "mv", args: ["src/clients", "src/customers"] });
+  expect(normalizeShellInput({ command: "echo", args: ["echo"] })).toEqual({ command: "echo", args: ["echo"] }); // the only arg: meant
+  expect(normalizeShellInput({ command: "git mv", args: ["git", "x"] })).toEqual({ command: "git", args: ["mv", "git", "x"] }); // command had args of its own
+});
+
+test("an edit whose change is already in the file says so, instead of 'not found'", () => {
+  const file = "a\n  return x < 0 ? 0 : x * k + 287;\nb\n";
+  expect(() => applyEdit(file, "  return x * k + 287;", "  return x < 0 ? 0 : x * k + 287;", false, "h.js")).toThrow("this change is already made, by an earlier edit");
+  expect(() => applyEdit(file, "  return x * k + 287;", "  return x < 0 ? 0 : x * k + 287;", false, "h.js")).toThrow("at line 2");
+  expect(() => applyEdit(file, "nope", "also nope", false, "h.js")).toThrow("oldString not found");
+});

@@ -40,6 +40,7 @@ export class DownloadManager {
     private onProgress: Listener,
     private dev: Pick<Device, "gpuBudget">,
     private fetchImpl: typeof fetch = fetch,
+    private retryMs = 2_000, // first wait before resuming a dropped download; doubles each time, 30 s at most
   ) {}
 
   list(): DownloadProgress[] {
@@ -102,7 +103,7 @@ export class DownloadManager {
         const dest = join(dir, safeRel(f));
         if (existsSync(dest)) continue; // a finished file from an earlier attempt (verified then)
         mkdirSync(dirname(dest), { recursive: true });
-        await this.fetchFile(detail.repo, f, `${dest}.part`, signal, (n) => {
+        await this.fetchResumable(detail.repo, f, `${dest}.part`, signal, (n) => {
           p.received += n;
           windowBytes += n;
           emit();
@@ -150,11 +151,33 @@ export class DownloadManager {
     }
   }
 
+  // A connection that drops mid-file ("socket connection was closed unexpectedly", a reset, a 5xx)
+  // resumes from the bytes already in the .part. A real 12 GB download over home Wi-Fi died at 24% on
+  // one dropped socket. It gives up only after RETRIES attempts in a row that each got nowhere: any
+  // attempt that added bytes starts the count again. A 4xx (gone, forbidden) is final at once.
+  private async fetchResumable(repo: string, file: string, part: string, signal: AbortSignal, onBytes: (n: number) => void): Promise<void> {
+    const RETRIES = 6;
+    for (let attempt = 0; ; attempt++) {
+      const before = existsSync(part) ? statSync(part).size : 0;
+      try {
+        return await this.fetchFile(repo, file, part, signal, onBytes);
+      } catch (err) {
+        const status = (err as { status?: number }).status;
+        const final = signal.aborted || (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429);
+        if (final) throw err;
+        if ((existsSync(part) ? statSync(part).size : 0) > before) attempt = 0;
+        if (attempt >= RETRIES) throw err;
+        await new Promise((r) => setTimeout(r, Math.min(30_000, this.retryMs * 2 ** attempt)));
+        if (signal.aborted) throw err;
+      }
+    }
+  }
+
   private async fetchFile(repo: string, file: string, part: string, signal: AbortSignal, onBytes: (n: number) => void): Promise<void> {
     const have = existsSync(part) ? statSync(part).size : 0;
     const url = `${hfBase()}/${repo}/resolve/main/${file.split("/").map(encodeURIComponent).join("/")}`;
     const res = await this.fetchImpl(url, { signal, headers: have ? { range: `bytes=${have}-` } : {} });
-    if (!res.ok && res.status !== 206) throw new Error(`download of ${file} failed: HTTP ${res.status}`);
+    if (!res.ok && res.status !== 206) throw Object.assign(new Error(`download of ${file} failed: HTTP ${res.status}`), { status: res.status });
     // A server that ignored the Range header sends the whole file again: start the part over.
     const append = have > 0 && res.status === 206;
     const fd = openSync(part, append ? "a" : "w");

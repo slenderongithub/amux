@@ -1,3 +1,5 @@
+import { PATCH_DESCRIPTION } from "./patch.ts";
+import { parseShellLine, looksLikeShellLine, writesOf, readsOf } from "./shell-line.ts";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { lstatSync, realpathSync } from "node:fs";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
@@ -21,12 +23,12 @@ type ToolCall =
   | { tool: "grep"; pattern: string; path?: string; glob?: string; limit?: number; ignoreCase?: boolean };
 
 // Tools that mutate a file at `path` — the set the agent loop checkpoints and locks on.
-export const WRITE_TOOLS = new Set(["write_file", "edit"]);
+export const WRITE_TOOLS = new Set(["write_file", "edit", "apply_patch"]);
 
 // Tools that only look. The agent loop runs a turn's worth of these concurrently instead of one
 // round-trip at a time: four reads and a grep are independent, and serializing them was pure
 // latency — the model had already decided on all of them before the first one ran.
-export const READ_ONLY_TOOLS = new Set(["read_file", "list_dir", "glob", "grep", "repo_map", "diagnostics", "hover", "recall"]);
+export const READ_ONLY_TOOLS = new Set(["read_file", "list_dir", "glob", "grep", "repo_map", "diagnostics", "hover", "recall", "shell_output"]);
 
 // SECURITY BOUNDARY — do not simplify. Resolve the agent-supplied path against the project root.
 // A path that leaves the project — by `../`, by an absolute path, or through a symlink — is
@@ -226,7 +228,7 @@ export function shell(
 
 // Kill `pid` and everything it started. The tree is read *before* anything dies — once a parent is
 // gone its children are re-parented to init and can no longer be found from it.
-function killTree(pid: number | undefined): void {
+export function killTree(pid: number | undefined): void {
   if (!pid) return;
   if (process.platform === "win32") {
     spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", timeout: 5000 });
@@ -601,7 +603,17 @@ export function applyEdit(before: string, oldString: string, newString: string, 
   if (oldString === "") throw new Error(`edit ${path}: oldString must not be empty (use write_file to create a file)`);
   const { old, replacement } = resolveEdit(before, oldString, newString);
   const count = countOf(before, old);
-  if (count === 0) throw new Error(`edit ${path}: oldString not found.${nearestLines(before, oldString)}`);
+  if (count === 0) {
+    // The change is already there: an earlier edit made it, and the model, re-reading the file,
+    // didn't see that. Gemma 4 12B sent the same edit five more times after it had landed, then
+    // wrote the file over with a placeholder sentence.
+    const done = newString.trim() && newString !== oldString ? before.indexOf(newString) : -1;
+    if (done >= 0) {
+      const line = before.slice(0, done).split("\n").length;
+      throw new Error(`edit ${path}: oldString isn't in the file, but newString is, at line ${line}: this change is already made, by an earlier edit. Nothing to do here; move on to what's left.`);
+    }
+    throw new Error(`edit ${path}: oldString not found.${nearestLines(before, oldString)}`);
+  }
   if (count > 1 && !replaceAll) {
     throw new Error(`edit ${path}: oldString occurs ${count} times (${occurrenceLines(before, old)}) — include more surrounding context, or set replaceAll`);
   }
@@ -1032,9 +1044,57 @@ const HASHLINE_SPECS: Record<string, ToolSpec> = {
   },
 };
 
-export function toolSpecs(allowed: string[], opts: { hashline?: boolean } = {}): ToolSpec[] {
-  return allowed.map((n) => (opts.hashline && HASHLINE_SPECS[n]) || SPECS[n]).filter((s): s is ToolSpec => Boolean(s));
+// patch: `apply_patch` stands where `edit` would (agent.ts runs it as edits and writes).
+export function toolSpecs(allowed: string[], opts: { hashline?: boolean; patch?: boolean; shellLines?: boolean } = {}): ToolSpec[] {
+  return allowed
+    .map((n) => (opts.patch && n === "edit" ? PATCH_SPEC : opts.shellLines && n === "shell" ? SHELL_LINE_SPEC : (opts.hashline && HASHLINE_SPECS[n]) || SPECS[n]))
+    .filter((s): s is ToolSpec => Boolean(s));
 }
+
+// The shell tool as a cloud model gets it (profile.shellLines): a command line, as Claude Code's Bash
+// and Codex's shell take one.
+export const SHELL_LINE_SPEC: ToolSpec = {
+  name: "shell",
+  description:
+    "Run a command in the project root. 'command' is a command line: one program and its arguments, or several joined with &&, ||, ; and |, with > >> < and 2>&1 redirects (run by /bin/sh). Not accepted, because niti checks every part of a line before it runs: $ (variables, $(…)), backticks, ( ), {a,b}, ~, a trailing &, heredocs and if/for. Alternatively put the program alone in 'command' and its arguments in 'args', passed literally.",
+  parameters: {
+    type: "object",
+    properties: {
+      command: { type: "string" },
+      args: { type: "array", items: { type: "string" } },
+      background: { type: "boolean", description: "true for a server, watcher or long build: start it, get its first output and an id after 3 s, then use shell_output and shell_kill. It is stopped when the task ends." },
+    },
+    required: ["command"],
+  },
+};
+
+// Offered with the line shell (profile.background): the processes a shell call left running.
+export const BACKGROUND_SPECS: ToolSpec[] = [
+  {
+    name: "shell_output",
+    description: "Read what a background process (started with shell background: true) printed since you last read it, and whether it is still running. Waits up to wait_ms (default 2000, at most 30000) for output when there is none yet.",
+    parameters: { type: "object", properties: { id: { type: "string", description: "the id shell returned, e.g. bg1" }, wait_ms: { type: "number" } }, required: ["id"] },
+  },
+  {
+    name: "shell_kill",
+    description: "Stop a background process and everything it started, returning its last output.",
+    parameters: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+  },
+];
+
+export const PATCH_SPEC: ToolSpec = {
+  name: "apply_patch",
+  description: PATCH_DESCRIPTION,
+  parameters: {
+    type: "object",
+    properties: { input: { type: "string", description: "The entire contents of the apply_patch command, from *** Begin Patch to *** End Patch" } },
+    required: ["input"],
+  },
+};
+
+// Appended after TOOL_GUIDANCE for a patch agent, whose 'edit' lines describe a tool it doesn't have.
+export const PATCH_GUIDANCE = `
+- To change files use 'apply_patch' rather than rewriting them: one patch may update, add, rename and delete several files. Copy its context lines exactly from what 'read_file' showed, without the line numbers. Use 'write_file' only to write a new file in full.`;
 
 // Provider tool-call → sandbox ToolCall. Throws on unknown tool (caught by the agent loop).
 // POSIX-style word splitting and nothing more: quotes group, backslashes escape, whitespace
@@ -1084,9 +1144,13 @@ export function splitCommand(line: string): string[] {
 // the documented shape and always wins; tokenizing only fills in when it is absent.
 // A model that sends both (`{"command":"git push --force","args":["origin"]}`) means the line followed
 // by the args — keeping only the first word of `command` silently ran `git origin`.
+// A model that repeats the command as the first arg (`{"command":"mv","args":["mv","a","b"]}`) means
+// it once: run as written it was `mv mv a b`, which Gemma 4 12B retried six times in a rename.
 export function normalizeShellInput(input: Record<string, unknown>): { command: string; args: string[] } {
   const [command = "", ...rest] = splitCommand(String(input.command ?? "").trim());
-  return { command, args: [...rest, ...(Array.isArray(input.args) ? input.args.map(String) : [])] };
+  const args = Array.isArray(input.args) ? input.args.map(String) : [];
+  if (rest.length === 0 && args.length > 1 && args[0] === command) args.shift();
+  return { command, args: [...rest, ...args] };
 }
 
 // Inputs already rewritten to {command, args}. A command that legitimately contains a space (a path
@@ -1098,11 +1162,43 @@ const NORMALIZED = new WeakSet<object>();
 // isEgressShellCall) read the raw input, and they judged `{"command":"git push --force"}` by the
 // whole string as a command name — so `base === "git"` never matched, while execution went on to
 // split it and run git anyway. Checks and execution must see the same call.
-export function canonicalizeShellCall(call: { name: string; input: Record<string, unknown> }): void {
+//
+// `lines` (cloud models, profile.shellLines): a command string with shell syntax in it (`|`, `&&`,
+// `;`, a redirect) and no `args` is a command line, kept whole as {command: line, args: [], line:
+// true} and run by /bin/sh, once shell-line.ts has parsed every part of it. One it can't parse is
+// refused here, with why and how to write it, before anything is asked or run.
+export function canonicalizeShellCall(call: { name: string; input: Record<string, unknown> }, lines = false): void {
   if (call.name !== "shell" || NORMALIZED.has(call.input)) return;
+  const text = String(call.input.command ?? "");
+  const noArgs = !Array.isArray(call.input.args) || call.input.args.length === 0;
+  if (lines && noArgs && looksLikeShellLine(text)) {
+    const parsed = parseShellLine(text);
+    if (!parsed.ok) throw new Error(`shell: niti runs a command line only when it can check every part of it, and this one can't be: ${parsed.reason}.`);
+    call.input = { ...call.input, command: text.trim(), args: [], line: true };
+    NORMALIZED.add(call.input);
+    return;
+  }
   const n = normalizeShellInput(call.input);
   call.input = { ...call.input, command: n.command, args: n.args };
   NORMALIZED.add(call.input);
+}
+
+// A shell call as the commands it runs: one for a plain call, each command of a line.
+export function shellCommands(input: Record<string, unknown>): { command: string; args: string[] }[] {
+  if (input.line === true) {
+    const parsed = parseShellLine(String(input.command ?? ""));
+    // Canonicalized lines always parse; anything else is judged as one opaque command, which is
+    // the strictest reading every check has.
+    if (parsed.ok) return parsed.line.commands.map((c) => ({ command: c.argv[0]!, args: c.argv.slice(1) }));
+  }
+  return [{ command: String(input.command ?? ""), args: Array.isArray(input.args) ? input.args.map(String) : [] }];
+}
+
+// The files a shell line writes and reads through redirects ([] for a plain call).
+export function shellRedirects(input: Record<string, unknown>): { writes: string[]; reads: string[] } {
+  if (input.line !== true) return { writes: [], reads: [] };
+  const parsed = parseShellLine(String(input.command ?? ""));
+  return parsed.ok ? { writes: writesOf(parsed.line), reads: readsOf(parsed.line) } : { writes: [], reads: [] };
 }
 
 export function toSandboxCall(c: ProviderCall): ToolCall {
@@ -1143,6 +1239,8 @@ export function toSandboxCall(c: ProviderCall): ToolCall {
         ...(typeof i.from === "string" && i.from ? { from: i.from, ...(typeof i.to === "string" && i.to ? { to: i.to } : {}) } : {}),
       };
     case "shell": {
+      // A line runs whole in /bin/sh: every command in it was parsed and judged before this.
+      if (i.line === true && NORMALIZED.has(c.input)) return { tool: "shell", command: "/bin/sh", args: ["-c", String(i.command ?? "")] };
       const n = NORMALIZED.has(c.input) ? { command: String(i.command ?? ""), args: (i.args as unknown[]).map(String) } : normalizeShellInput(i);
       return { tool: "shell", command: n.command, args: n.args };
     }

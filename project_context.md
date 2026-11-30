@@ -75,7 +75,13 @@ in one disappears from the others (the core answers by id; a second answer gets 
 3. **The agent loop** (`agent/agent.ts`): multi-turn tool use (read-only calls in a turn run
    concurrently), a verification pass before a task that changed files may report done
    (`agent/verify.ts`, with a guard against gaming its own checks), stall detection (`agent/stall.ts`),
-   context compaction near the ceiling (`agent/context.ts`), a todo list (`agent/todo.ts`),
+   context compaction near the ceiling (`agent/context.ts`; a request a provider still refuses as
+   too big has its largest tool results cut to fit, or the history compacted, and is sent again,
+   at most twice, with the window it reported learned; a Claude agent's history is append-only —
+   no masking of old results, and the turns kept after a compaction lose their thinking — because
+   Claude 5.x binds each thinking block to everything before it, and a 400 for one that no longer
+   verifies is answered by stripping the thinking and sending again, `providers/anthropic.ts`),
+   a todo list (`agent/todo.ts`),
    per-model-family steering (`agent/steering.ts`), a PageRank repo map in the system prompt
    (`agent/repomap.ts`), and forks (`spawn_fork`, same tools and permissions, depth-capped).
    A reply that is nothing but one call with broken JSON (a file's quotes unescaped, its lines as
@@ -85,9 +91,65 @@ in one disappears from the others (the core answers by id; a second answer gets 
    Malformed calls are answered, never run blind (`agent/toolcalls.ts`): arguments are repaired when
    they are nearly JSON and otherwise refused with the parse error; a missing or mistyped required
    argument is named; a tool that doesn't exist gets the nearest real one.
+   **Environment** (`agent/environment.ts`): every agent's system prompt carries a snapshot taken
+   once per engine (it is in the cached prefix): the date and platform, the git branch and how many
+   changes are uncommitted, the runtimes the project's files point at with their versions (node,
+   bun, python3 for an empty folder) and which are missing, the package manager from the lockfile,
+   the package.json scripts that test, check, build or run it, and the checks niti will run.
+   `environment: false` leaves it out; eval's `--environment off` A/Bs it.
+   **Feedback on writes** (`agent/feedback.ts`): with a language server configured for the file, a
+   `write_file` or `edit` result carries the errors it reports right after the change (errors only;
+   the first write to a file lists all, later ones only what is new, by message; 10 at most, 5 for a
+   local model). With no language server for it, a written JS/TS file is compiled by Bun's own
+   transpiler in-process (`compileCheck`): a syntax error, a const assigned to or a name declared
+   twice comes back with the line, for cloud and local agents alike. A standard-profile agent that can read may `write_file` over an existing file only
+   once it has read it as it now is (`Agent.unseen`, by modification time, across the conversation;
+   its own writes keep it current): otherwise the call is refused with "read it first". A local
+   model's second `edit` in a row to one file that doesn't match is answered with the instruction
+   to read it and rewrite it whole with `write_file`.
+   **apply_patch** (`tools/patch.ts`): a GPT model in the cloud (`editFormatFor`: family `openai`,
+   standard profile) gets OpenAI's `apply_patch` in place of `edit`, the format Codex trains it on
+   (`*** Begin Patch`, Add/Update/Delete/Move, `@@` hunks found by context; exact, then trailing
+   whitespace, trimmed, typographic punctuation folded; context lines keep the file's own text). It
+   is also read from a shell call `apply_patch <<'EOF' …`. Every file is worked out first, so a hunk
+   that doesn't apply fails the whole patch with nothing written; then each file is one ordinary
+   call through every gate (approval, locks, checkpoint, teammates): an update is the smallest
+   unique `edit` covering the change (`minimalEdit`, so the approval shows those lines), an add a
+   `write_file`, a delete or the old side of a move an `rm`. A refusal stops the patch and says what
+   landed. Paths stay inside the project. `editFormat: str_replace` opts a GPT model out.
+   **Shell lines** (`tools/shell-line.ts`, `profile.shellLines`, cloud models only): a `shell`
+   command string with shell syntax and no `args` is a command line, `npm test 2>&1 | tail -40` or
+   `cd web && npm run build`, run whole by `/bin/sh -c` once it parses: words and quotes, `&&`,
+   `||`, `;`, `|`, newlines, `>` `>>` `<` `N>&M`, and leading `NODE_ENV=`-style assignments from a
+   short safe list. Anything resolved at run time is refused with how to write it (`$`, backticks,
+   `( )`, `{a,b}`, `~`, a trailing `&`, heredocs, `|&` and `&>`, if/for/eval/source/export, `PATH=`
+   or `NODE_OPTIONS=`), fail-closed like Claude Code's and Codex's parsers. Every check runs on every
+   command (`shellCommands`) and every redirect target (`shellRedirects`): danger, egress, secrets,
+   leaving the project, a redirect into `.git/` or `.niti/`, and `cd` with `git` in one line
+   (Claude Code's bare-repo rule) all force a person's yes. Permissions decide each command, the
+   strictest winning, and a line that writes a file is never allowed by the built-in read-only
+   list. A local model keeps the literal-argv shell and its one-call-per-command refusals.
+   **Background processes** (`tools/background.ts`, `profile.background`, cloud only): `shell` with
+   `background: true` passes every gate a shell call does, then starts the process (same sandbox
+   and scrubbed environment) and answers after up to 3 s with its id and first output, the way
+   Codex's exec_command yields. `shell_output({id, wait_ms})` reads what it printed since, and
+   `shell_kill({id})` stops it and its children. At most 4 per run, 200k characters of unread output
+   each (newest kept), 30 minutes at most, and every one is stopped when the run that started it
+   ends (per run, not per agent: a review loop ending never stops its task's server).
+   **Hooks** (`agent/hooks.ts`, agents.yaml `hooks:`): commands a project runs in the loop, shaped
+   like Claude Code's (JSON on stdin, a tool-name matcher, exit 2 or `{"decision":"block"}` to
+   block). `PreToolUse` runs once a call's arguments are checked, before anything is asked or run,
+   and can only stop it: a hook can never allow what the safety checks would ask about.
+   `PostToolUse` runs after a call succeeded and its stderr (on exit 2) or `additionalContext` is
+   appended to the result. `Stop` runs when a task would end and can send it back, at most 3 times a
+   run. A hook that fails to run is a warning, never a block. They come only from agents.yaml, which
+   is read once the folder is trusted and which an agent can't write without a person's yes.
    **Profiles** (`agent/profile.ts`): how the harness talks to a model. `standard` (cloud) is the
    above unchanged. `local` (provider `local`, `ollama`, `lmstudio`, or `profile: local` on the agent)
-   is for 4–30B models on a laptop: a short `LOCAL_GUIDANCE` instead of `TOOL_GUIDANCE` (one call at a
+   is for the models a laptop runs — a model served here with 100B+ parameters that calls tools
+   natively in niti's check gets `standard` instead (`strongLocal`; measured: gpt-oss-20b is as
+   accurate either way and 19% cheaper on `local`), and `standard` on this Mac keeps the runtime's own
+   settings (`STANDARD_ON_DEVICE`) — for 4–30B models: a short `LOCAL_GUIDANCE` instead of `TOOL_GUIDANCE` (one call at a
    time, no batching or forks), project instructions capped at 6k characters with a pointer to the
    file, a 12-file map, no `list_dir`/`repo_map`/`hover`/`spawn_fork` and only named MCP tools,
    warning at 65% and compacting at 75% of the real window, 16k-character results, a repeat guard
@@ -139,7 +201,10 @@ in one disappears from the others (the core answers by id; a second answer gets 
    - the server: started in the sandbox (network off, localhost on) with `PORT`, it must answer
      within 10 s, serve the site's `index.html` at `/` and answer the routes the task names;
    - the seams: the page's `fetch` paths against the server's routes;
-   - when deployment was asked for: run steps in the README.
+   - when deployment was asked for: run steps in the README;
+   - the project's own tests (package.json's `test` script, `verify.ts testCheck`), when they passed
+     at the start of the task: run beside its first model call, again at `finish`, and a failure is
+     a must (the PASS_TO_PASS check: tests that already failed aren't the agent's to fix).
    A split task's server and deploy checks follow its own part (`ownPart`); the look and the name
    follow the whole request. Failures go back as the next turn, naming file and fix, three times.
    After that, a must failure leaves the task `unverified`, and quality failures are shown with the
@@ -152,7 +217,10 @@ in one disappears from the others (the core answers by id; a second answer gets 
    part calls for. They are `web-page` (palette as variables, a Google Fonts pair, hero, spacing
    scale, responsive grid, hover and focus states, real copy), `server-api` (built-in modules,
    `PORT`, serve the site and `/api/` JSON, a start script), `deploy` (package.json, README run and
-   deploy steps), `tests` and `cli`. Each pairs with the checks above. A project replaces one with
+   deploy steps), `tests` and `cli`. Each pairs with the checks above. The first three, and the
+   check that a server can be started, apply only when the task makes something (its words: build,
+   create, add, style…) or the project had no code before the run (`accept.ts buildsNew`): a fix
+   or a rename in an existing app isn't told how to make a site or a server. A project replaces one with
    `.niti/skills/<name>/SKILL.md`. An
    engine that dies
    under a request (the MLX server's generation thread) is restarted and the request retried once;
@@ -179,9 +247,23 @@ in one disappears from the others (the core answers by id; a second answer gets 
    `store/audit-log.ts` keeps a hash-chained log of tool calls and approvals (`niti-core audit verify`).
    `secrets.ts` names credential files: an agent reads one only when you approve that exact call, and
    grep never scans one, so a key can't reach a model's context.
-7. **Providers.** One `Provider` interface: native Anthropic and Gemini clients, one OpenAI-compatible
-   client for the rest of the Models.dev catalog (`providers/catalog.ts` + generated), GitHub Copilot
-   OAuth. Keys in the OS keychain with env-var fallback (`auth/auth-store.ts`).
+7. **Providers.** One `Provider` interface: native Anthropic and Gemini clients, OpenAI's own models
+   on the Responses API (`providers/openai-responses.ts`: stateless, each reply's output — encrypted
+   reasoning included — replayed in order; Chat Completions has no tool calling on GPT-6 Astra or
+   GPT-6.1 Sol; xAI's Grok goes the same way, for the encrypted reasoning it returns there), and one
+   OpenAI-compatible Chat Completions client for the rest. niti offers the ten most used cloud providers (Nov 2026: Stack Overflow's
+   survey, OpenRouter's request share, Menlo's spend data): Anthropic, OpenAI, Google, OpenRouter,
+   DeepSeek, Alibaba (Qwen), Mistral, xAI, Moonshot (Kimi) and Z.ai (GLM), plus the local runtimes and
+   `custom` for any other OpenAI-compatible endpoint (`providers/catalog.ts`; the generated half
+   comes from models.dev, `scripts/gen-catalog.ts`; each list leads with that provider's most used
+   coding models, `live-catalog.ts LEAD`, which a new agent gets, and leaves out domain-tuned variants). A saved agent on a provider niti dropped
+   (GitHub Copilot, Groq, Together, Fireworks, Cerebras and the smaller gateways) is told what to use
+   instead (`RETIRED_PROVIDERS`). Each OpenAI-compatible vendor gets its own dialect
+   (`providers/openai.ts`): reasoning levels mapped to the ones it accepts (`reasoningEffort`),
+   `prompt_cache_key` where it routes to a warm cache (OpenAI, xAI, Mistral, OpenRouter), Z.ai's
+   Preserved Thinking and Kimi K3's 32k output floor (`vendorDefaults`), each vendor's reasoning
+   replayed in its own field, and Mistral's chunk-list replies read. Keys in the OS keychain with
+   env-var fallback (`auth/auth-store.ts`).
 8. **Persistence.** Every turn is stored as sessions → messages → parts in SQLite (`.niti/niti.db`),
    so conversations survive a restart. Each write is checkpointed first, which `/rewind` reverts.
    `/branch` snapshots the tree to a git branch. The task board saves to `.niti/session.json`.
@@ -197,6 +279,9 @@ in one disappears from the others (the core answers by id; a second answer gets 
     only. `/awake off` checks `pmset` itself, because lid-closed sleep is Mac-wide and survives a
     reboot or a dead watchdog: if it is still off, it asks for admin once and turns it back on.
 12. **LSP and MCP** side by side in the tool list; a missing server is a message, never a crash.
+    Besides the servers `lsp:` names, the core starts the installed one for each of the project's
+    languages (`lsp/detect.ts`: typescript-language-server, the project's own first; gopls;
+    basedpyright or pyright; rust-analyzer), lazily, on a file of that language; `lsp: false` stops it.
     `watch.ts` reports edits made outside niti.
     **The web** (`tools/web.ts`, `web` in `allowedTools` grants all three): `web_fetch` reads a page
     as markdown (main content only, 3 MB and 12k characters by default, public addresses only:
@@ -212,15 +297,26 @@ in one disappears from the others (the core answers by id; a second answer gets 
     LM Studio). `catalog.ts` reads the Hub live (one list request with `expand[]=gguf` carries
     parameters, architecture, context and chat template; cached 15 min); a model can call tools when
     its chat template renders `tools`. `fit.ts` says Runs well / Tight / Won't fit from the Mac's
-    memory and the GPU working-set cap (about ⅔ of memory up to 36 GB, ¾ above), and `bestQuant` picks
-    the download (Q4_K_M unless there's room to step up or a need to step down). `downloads.ts`
-    resumes with Range requests, verifies each file's sha256, and writes the manifest last, so only
+    memory and the GPU working-set cap (about ⅔ of memory up to 36 GB, ¾ above): the KV cache is
+    estimated from the parameter count before download, and counted from the GGUF header's attention
+    shape once installed (`discover.ts KvShape`, `fit.ts kvBytes`: sliding-window layers hold only
+    their window, a hybrid's linear-attention layers a small state), which is what gives Gemma 4 12B
+    and Qwen3.5 9B 32k rather than 8k–16k on a 16 GB Mac. `bestQuant` picks
+    the download (`models get` checks the exact file sizes first and refuses one that won't fit
+    without `--force`; search sizes are estimates from the parameter count, shown with ≈) (Q4_K_M unless there's room to step up or a need to step down). `downloads.ts`
+    resumes with Range requests (and on its own when a connection drops mid-file: backoff from 2 s,
+    six tries without progress before it gives up, a 4xx at once), verifies each file's sha256, and writes the manifest last, so only
     whole models count as installed; it also saves the authors' `generation_config.json` sampling.
     `runtime.ts` starts one server per model on first use (127.0.0.1, a free port, a random `--api-key` only this core knows, `--jinja`,
     `--reasoning-format deepseek`, f16 KV cache because a quantized one hurts tool calls), one
     full-context slot per agent using it (`-np N --no-kv-unified`) so each agent's prompt prefix stays
     cached, learns the real per-slot context from `/props`, and unloads after 15 idle minutes or when
-    the core exits. **Memory:** a model loads only beside models it fits with (`admit`, by `fit.ts`
+    the core exits. **MoE past the budget:** a mixture-of-experts model too big for the GPU on its own
+    (its GGUF header's `expert_count`) keeps just enough layers' experts on the CPU
+    (`--n-cpu-moe N --load-mode none`, `fit.ts moeOffload`), as llama.cpp's gpt-oss guide runs
+    gpt-oss-20b on 16 GB Macs, instead of paging the Mac; its GPU share is what admission counts.
+    A repo's speculative-decoding draft (`eagle3-…`, `draft`) and any file too small to hold the
+    weights is never offered as a quant (`isAuxiliary`, `plausibleSize`). **Memory:** a model loads only beside models it fits with (`admit`, by `fit.ts`
     need against the GPU budget). Models that don't fit together take turns: ones idle for the swap
     grace (30 s, `NITI_LOCAL_SWAP_GRACE_MS`) give way at once, busy ones are waited for (state
     `waiting`, `waitingFor`). The swap is a `model_swap` note in the waiting agents' transcripts, and
@@ -258,7 +354,7 @@ in one disappears from the others (the core answers by id; a second answer gets 
 
 | Path | Responsibility |
 |---|---|
-| `cli.ts` | `niti-core`: one-shot runs, `serve`, `--web`, `init`, `resume`, `auth` (incl. `tavily`), `models` (local: recommended, search, get, list, rm), `login copilot`, `audit verify`, `trust` |
+| `cli.ts` | `niti-core`: one-shot runs, `serve`, `--web`, `init`, `resume`, `auth` (incl. `tavily`), `models` (local: recommended, search, get, list, rm), `audit verify`, `trust` |
 | `engine.ts` | Wires agents, orchestrator, messaging, approvals, usage, locks, store, watcher, goal and remote into one `EventHub`: `submit`, `resume`, `cancel`, `interruptAgent`, `switchModel`, `rewind` |
 | `config/config.ts` | `.niti/agents.yaml`: agents, permissions, LSP, MCP, options (`loadOptions`); `saveAgents` rewrites only `agents:` |
 | `agent/*` | The agent loop and its parts (above) |
@@ -318,16 +414,18 @@ agents:
     lead: boolean           # plans goals into tasks
     allowedTools, autoApprove: string[]
     baseURL: string         # custom OpenAI-compatible endpoint
-    profile: local|standard # how the harness talks to it; default from the provider
+    profile: local|standard # how the harness talks to it; default from the provider and, on this Mac, the model's size
+    editFormat: patch|str_replace|hashline  # the edit tool; default patch for GPT models in the cloud, else str_replace
     permissions: {tool: {pattern: allow|ask|deny}}
 permissions: {tool: {pattern: allow|ask|deny}}   # project default
-lsp: {name: {command, args?, extensions}}
+lsp: {name: {command, args?, extensions}} | false   # false: no servers started on their own
+hooks: {PreToolUse|PostToolUse|Stop: [{matcher?, command, timeout?}]}
 mcpServers: [{name, command, args?}]
 # options, all optional
 theme · auto · watch · instructions: [files] · maxTurns · maxAgents · worktree · verify: [cmds]|false
 approvalTimeout: seconds   # unanswered approvals are refused after it; 0 = never; default 300
 autoCompact · thinkingMode · lightMode · reduceMotion · showTurnDuration · openAgentsView
-projectInstructions · repoMap · sandbox · remote   # remote: false keeps this project off phones
+projectInstructions · repoMap · environment · sandbox · remote   # remote: false keeps this project off phones
 ```
 
 ## The API every client speaks (`src/server/server.ts`)
@@ -441,7 +539,25 @@ lead × worker on both engines (450 runs, about 4 minutes); `--only=<lead>,<work
 | Desktop app (unit, live, the real app's smoke, lints) | `cd niti-desktop && cargo test --lib && cargo test --test live && cargo build && bun scripts/smoke.ts && cargo clippy --all-targets` |
 | Relay | `cd niti-relay && bun test && bunx tsc --noEmit` |
 | Mobile | `cd niti-mobile && npm run typecheck && bun test ./src && npx expo export --platform ios` |
-| Agent quality (before and after any agent-loop or tool change) | `bun run scripts/eval/run.ts --repeat 3` (cloud) · `--provider local --model <repo>:<quant>` or `--base-url <url> --profile local` (a local model; adds the `suite: local` tasks) |
+| Agent quality (before and after any agent-loop or tool change) | `bun run scripts/eval/run.ts --repeat 3` (cloud) · `--provider local --model <repo>:<quant>` or `--base-url <url> --profile local` (a local model; adds the `suite: local` tasks) · `--suite hard` (the capability suite below) |
+| The hard suite's graders (after adding or changing a hard task) | `bun scripts/eval/validate.ts` |
+
+The default seven eval tasks pass 21/21 on the cheapest Gemini, so they catch regressions but can't
+show an improvement. `--suite hard` (`scripts/eval/hard.ts`, 14 tasks, plus `hard-xl.ts`, 3 tasks the
+size SWE-Bench Pro selects for, with stated requirements) is the capability suite, built the
+SWE-bench way: hidden tests copied into `.eval-hidden/` only after the agent stops, testing only
+what the prompt asks; the project's own suite must still pass, run with its visible tests
+`protect`ed (put back as they began, so editing a test to pass buys nothing; `grade.ts`). Every
+task carries a reference `solution`, and `validate.ts` proves the untouched fixture fails, the
+solution passes, and emptying a protected test without fixing the code still fails.
+Calibration (2026-11-29, single runs): Ornith 9B local 10/14 on the 14; gemini-flash-lite 14/14 and
+5/6 on the XL three, at 50k and 84k tokens per pass, so for cloud models it measures cost and calls
+per task more than pass rate. On all 18 (2026-11-30, a 16 GB M5): Gemma 4 12B 12/18 at an 8k window,
+14/18 at 32k with no compactions; gpt-oss-20b 15/18 on either profile (60k tokens a pass on `local`,
+72k on `standard`); Qwen3.5 9B 39/51 over three runs. What still fails is mostly the model's own
+reasoning (a rounding rule, an empty-string case, a four-file feature), and the graders tell those
+from harness faults: read the failing case's error in the log (`grade.ts firstFailure`), and keep a
+fixture with `--keep` to see the code. A run is ±1 task of noise; `--repeat 3` before concluding.
 
 ## Releasing
 
@@ -494,6 +610,10 @@ repo (as the desktop app runs it) uses `resources/<arch>/llama/` at the root, wh
 - No refresh tokens: the device key is the credential. A relay that knows your email can list your
   devices' names and when your Macs are online, never what they do.
 - Not yet built: Live Activity, approving from the lock screen without opening the app, Android.
+- The per-provider dialects (OpenAI's and xAI's Responses API, Claude 5.x's append-only history,
+  Mistral's chunked replies, each vendor's reasoning levels, Gemini 4's thinking levels) follow each
+  vendor's API reference of November 2026 and are tested against recorded clients, not yet the live
+  APIs except Gemini's.
 
 ## History worth knowing
 

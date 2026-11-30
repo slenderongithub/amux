@@ -1794,7 +1794,7 @@ test("old tool output is masked to save tokens while the recent turns stay fully
   const root = mkdtempSync(join(tmpdir(), "niti-agent-"));
   const files = Array.from({ length: 13 }, (_, i) => `f${i}.txt`);
   const { stub, snapshots } = readEachFile(files, root);
-  await new Agent({ ...cfg, allowedTools: ["read_file"] }, stub, new Bus(), { root }).run("read everything");
+  await new Agent({ ...cfg, provider: "openai", allowedTools: ["read_file"] }, stub, new Bus(), { root }).run("read everything");
 
   // Call 13 (12 tool turns so far): two results are past the recent window, ~25k characters — under
   // the mark, so nothing is touched. Masking waits until a pass is worth the cache miss it causes.
@@ -1808,6 +1808,17 @@ test("old tool output is masked to save tokens while the recent turns stay fully
   // And it is a real saving: the call added one ~12k result, yet the request got ~17k smaller.
   const size = (turns: Turn[]) => JSON.stringify(turns).length;
   expect(size(snapshots[12]!) - size(last)).toBeGreaterThan(17_000);
+});
+
+// Claude's preserved thinking binds each thinking block to everything before it, so a rewritten old
+// result would invalidate the thinking after it (anthropic.ts stripThinking): history stays as sent.
+test("a Claude agent's old tool output is never rewritten; compaction keeps its history valid instead", async () => {
+  const root = mkdtempSync(join(tmpdir(), "niti-agent-"));
+  const files = Array.from({ length: 13 }, (_, i) => `f${i}.txt`);
+  const { stub, snapshots } = readEachFile(files, root);
+  await new Agent({ ...cfg, provider: "anthropic", model: "claude-sonnet-5-5", allowedTools: ["read_file"] }, stub, new Bus(), { root }).run("read everything");
+  const last = snapshots[13]!;
+  for (let i = 0; i < 13; i++) expect(seenOutput(last, `r${i}`)).toContain(`f${i}.txt line 0`);
 });
 
 test("a file whose earlier read was masked comes back in full when it is read again, not as a pointer to nothing", async () => {
@@ -1824,7 +1835,7 @@ test("a file whose earlier read was masked comes back in full when it is read ag
       return f ? { text: "", toolCalls: [{ id: `r${n++}`, name: "read_file", input: { path: f } }] } : { text: "done", toolCalls: [] };
     },
   };
-  await new Agent({ ...cfg, allowedTools: ["read_file"] }, stub, new Bus(), { root }).run("read, then read the first again");
+  await new Agent({ ...cfg, provider: "openai", allowedTools: ["read_file"] }, stub, new Bus(), { root }).run("read, then read the first again");
   const finalTurns = seen[seen.length - 1]!;
   expect(seenOutput(finalTurns, "r0")).toStartWith("[Previous output masked"); // a.txt's first read was masked…
   expect(seenOutput(finalTurns, "r13")).toContain("a.txt line 0"); // …so the re-read is the whole file, not "[unchanged: …]"
@@ -2244,4 +2255,44 @@ test("the lead's JSON asks are recorded, so a plan that went wrong can be read a
   expect(sessions.map((s) => s.kind)).toEqual(["plan"]);
   const msgs = store.loadTurns(sessions[0]!.id);
   expect(msgs.map((m) => (m.role === "tool" ? "" : m.text))).toEqual(["plan this", '[{"description":"x","role":"a"}]']);
+});
+
+test("after a compaction a Claude agent's kept turns go back without their thinking; another vendor's keep their reasoning", async () => {
+  const run = async (provider: string, model: string) => {
+    const seen: Turn[][] = [];
+    let n = 0;
+    const stub: Provider = {
+      async send(sys, turns, tools) {
+        if (!tools?.length && sys !== "s") return { text: "summary of the work so far", toolCalls: [] }; // the compaction
+        seen.push(structuredClone(turns));
+        n++;
+        const raw = provider === "anthropic" ? [{ type: "thinking", thinking: `t${n}`, signature: "sig" }, { type: "tool_use", id: `c${n}`, name: "todo", input: { items: [] } }] : { openaiReasoning: { vendor: provider, content: `t${n}` } };
+        if (n <= 6) return { text: "", toolCalls: [{ id: `c${n}`, name: "todo", input: { items: [{ text: `step ${n}`, status: "pending" }] } }], raw, usage: { inputTokens: n === 6 ? 990_000 : 1_000, outputTokens: 10 } };
+        return { text: "done", toolCalls: [] };
+      },
+    };
+    await new Agent({ ...cfg, provider, model, allowedTools: [] }, stub, new Bus()).run("work");
+    return seen.at(-1)!.filter((t): t is Extract<Turn, { role: "assistant" }> => t.role === "assistant" && !!t.raw);
+  };
+  const claude = await run("anthropic", "claude-sonnet-5-5");
+  expect(claude.length).toBeGreaterThan(0);
+  for (const t of claude) expect(JSON.stringify(t.raw)).not.toContain('"thinking"');
+  const deepseek = await run("deepseek", "deepseek-flash");
+  expect(deepseek.some((t) => JSON.stringify(t.raw).includes("openaiReasoning"))).toBe(true);
+});
+
+test("a reply cut off at the output limit keeps an OpenAI-compatible vendor's reasoning (DeepSeek 400s without it)", async () => {
+  const seen: Turn[][] = [];
+  let n = 0;
+  const stub: Provider = {
+    async send(_s, turns) {
+      seen.push(structuredClone(turns));
+      if (n++ === 0) return { text: "", toolCalls: [{ id: "1", name: "write_file", input: { path: "a.ts", content: "half" } }], truncated: true, raw: { openaiReasoning: { vendor: "deepseek", content: "plan" } } };
+      return { text: "done", toolCalls: [] };
+    },
+  };
+  await new Agent({ ...cfg, provider: "deepseek", model: "deepseek-flash" }, stub, new Bus()).run("write a.ts");
+  const cut = seen[1]!.find((t): t is Extract<Turn, { role: "assistant" }> => t.role === "assistant")!;
+  expect(cut.toolCalls).toEqual([]);
+  expect(cut.raw).toEqual({ openaiReasoning: { vendor: "deepseek", content: "plan" } });
 });

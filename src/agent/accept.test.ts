@@ -170,9 +170,39 @@ test("briefs: a task gets the ones its own part calls for, and a project can rew
   // The pages' builder gets no server brief when the server is a teammate's, however it mentions the API.
   expect(briefsFor(`create script.js that loads the menu from the API\n\nTeammates' files: backend owns server.js\n\n(Part of the request: ${goal})`).map((b) => b.name)).toEqual([]);
   expect(briefsFor("rename the variable x to count")).toEqual([]);
+  // A route module in an existing app is not a request for a server.
+  expect(briefsFor("Add a comments route that works the same way as the others, and make sure it is exported alongside them.")).toEqual([]);
   const root = project({ ".niti/skills/web-page/SKILL.md": "---\nname: web-page\ndescription: ours\n---\nUse our brand kit: --ink #111, Söhne." });
   expect(withBriefs("restyle the landing page", root)).toContain("Use our brand kit");
   expect(withBriefs("restyle the landing page", root)).not.toContain("Google Fonts");
+});
+
+// The site, server and deploy briefs, and the demand for a startable server, are about making one.
+test("a fix or a rename in an existing project gets no build briefs and isn't asked for a server", async () => {
+  const { briefsFor } = await import("./briefs.ts");
+  const app = project({ "package.json": "{}", "src/api/clients.js": "export const getClient = () => 1;\n", "src/clients/index.js": "export const x = 1;\n" });
+  const rename = 'Rename clients to customers: move src/api/clients.js to src/api/customers.js; the API results use the key customer.';
+  expect(briefsFor(rename)).toEqual([{ name: "server-api", text: expect.any(String) }]); // no project to go by
+  expect(briefsFor(rename, app)).toEqual([]);
+  // "page" of results and "npm start" are not a site and a new server.
+  expect(briefsFor("GET /api/items?page=2 skips items (npm start runs the server). Find the cause and fix it.", app)).toEqual([]);
+  // Asked to make one, or nothing there yet: the briefs apply.
+  expect(briefsFor("Add a page that lists the customers, served by the API", app).map((b) => b.name)).toEqual(["web-page", "server-api"]);
+  expect(briefsFor("A REST API for todos", project({ "README.md": "todo" })).map((b) => b.name)).toEqual(["server-api"]);
+  // The rename wrote code but no server: nothing demands one.
+  writeFileSync(join(app, "src/api/customers.js"), "export const getCustomer = () => 1;\n");
+  const r = await acceptWork(app, { task: rename, written: ["src/api/customers.js"] });
+  expect(r.checks.some((c) => c.name === "a server that starts")).toBe(false);
+  // A rename that moved and rewrote every file is still a change to an existing project: what the
+  // project held when the task started decides, not which files this run happened to write.
+  const moved = project({ "package.json": "{}", "src/api/customers.js": "export const getCustomer = () => 1;\n", "src/customers/index.js": "export const x = 1;\n" });
+  const all = ["src/api/customers.js", "src/customers/index.js"];
+  expect((await acceptWork(moved, { task: rename, written: all, hadCode: true })).checks.some((c) => c.name === "a server that starts")).toBe(false);
+  expect((await acceptWork(moved, { task: rename, written: all })).checks.some((c) => c.name === "a server that starts")).toBe(true); // the old guess
+  // And a server the agent wrote anyway isn't then held to an API the task never asked for.
+  writeFileSync(join(moved, "server.js"), 'import http from "node:http";\nhttp.createServer((q, s) => s.end("ok")).listen(process.env.PORT ?? 3000);\n');
+  const withServer = await acceptWork(moved, { task: rename, written: [...all, "server.js"], hadCode: true });
+  expect(withServer.checks.some((c) => c.name === "the API the task asks for")).toBe(false);
 });
 
 test("a contact form's 'Your name' label is real copy, not a placeholder", async () => {
@@ -181,4 +211,30 @@ test("a contact form's 'Your name' label is real copy, not a placeholder", async
   expect(r.checks.find((c) => c.name.includes("no placeholders"))!.ok).toBe(true);
   const stand = project({ "index.html": page("<h1>Bean There</h1><footer>© Your Company Name</footer>"), "styles.css": RICH_CSS });
   expect((await acceptWork(stand, { task: TASK, written: ["index.html"] })).checks.find((c) => c.name.includes("no placeholders"))!.ok).toBe(false);
+});
+
+test("the acceptance checks' file list never goes into a directory filegraph.ts ignores", async () => {
+  const { projectFiles } = await import("./accept.ts");
+  const root = mkdtempSync(join(tmpdir(), "niti-accept-"));
+  for (const d of ["src", "niti-desktop/src", "coverage", "target"]) mkdirSync(join(root, d), { recursive: true });
+  for (const f of ["src/a.js", "niti-desktop/src/b.js", "coverage/c.js", "target/d.js"]) writeFileSync(join(root, f), "");
+  expect(projectFiles(root, [".js"])).toEqual(["src/a.js"]);
+});
+
+test("tests that passed when the task started and fail now are a must-fix, with the failure", async () => {
+  const root = mkdtempSync(join(tmpdir(), "niti-accept-"));
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "x", type: "module", scripts: { test: "node --test" } }));
+  writeFileSync(join(root, "sum.js"), "export const sum = (a, b) => a + b;\n");
+  writeFileSync(join(root, "sum.test.js"), 'import { test } from "node:test";\nimport assert from "node:assert";\nimport { sum } from "./sum.js";\ntest("adds", () => assert.equal(sum(2, 3), 5));\n');
+  const tests = { name: "npm test", command: "npm", args: ["test"] };
+  const green = await acceptWork(root, { task: "fix the sum", written: ["sum.js"], tests });
+  expect(green.checks.find((c) => c.name === "the project's tests still pass")?.ok).toBe(true);
+  writeFileSync(join(root, "sum.js"), "export const sum = (a, b) => a - b;\n");
+  const red = await acceptWork(root, { task: "fix the sum", written: ["sum.js"], tests });
+  const c = red.checks.find((x) => x.name === "the project's tests still pass")!;
+  expect(c.ok).toBe(false);
+  expect(c.grade).toBe("must");
+  expect(c.detail).toContain("`npm test` passed before you started and fails now");
+  // Without a baseline (none, or the tests already failed), nothing is asked of them.
+  expect((await acceptWork(root, { task: "fix the sum", written: ["sum.js"] })).checks.some((x) => x.name === "the project's tests still pass")).toBe(false);
 });

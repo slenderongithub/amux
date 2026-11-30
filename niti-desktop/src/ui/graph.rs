@@ -114,6 +114,8 @@ pub struct GraphView {
     roster_key: String,
     focus: FocusHandle,
     dark: bool,
+    /// The palette the nodes wear: an accent switch changes it without changing `dark`.
+    palette: [Hsla; 8],
     _subs: Vec<Subscription>,
 }
 
@@ -212,6 +214,7 @@ impl GraphView {
             roster_key: String::new(),
             focus: cx.focus_handle(),
             dark: true,
+            palette: [transparent_black(); 8],
             _subs: subs,
         }
     }
@@ -275,12 +278,19 @@ impl GraphView {
         if self.mode != Mode::Project {
             return;
         }
-        let groups = [t.agents[0], t.agents[1], t.agents[2], t.agents[3], t.agents[4], t.agents[5], t.primary, t.info];
-        let mut gi: HashMap<String, Hsla> = HashMap::new();
+        // The accent's own scheme (theme.rs graph_palette), biggest folder first: it wears the
+        // accent's hue, the next ones the hues nearest it. Ties keep the order the folders appear.
+        let mut sizes: Vec<(String, usize)> = Vec::new();
+        for n in &self.nodes {
+            match sizes.iter_mut().find(|g| g.0 == n.group) {
+                Some(g) => g.1 += 1,
+                None => sizes.push((n.group.clone(), 1)),
+            }
+        }
+        sizes.sort_by_key(|g| std::cmp::Reverse(g.1));
+        let gi: HashMap<String, Hsla> = sizes.into_iter().enumerate().map(|(k, (g, _))| (g, t.graph[k % t.graph.len()])).collect();
         for n in &mut self.nodes {
-            let k = gi.len();
-            let c = *gi.entry(n.group.clone()).or_insert(groups[k % groups.len()]);
-            n.color = c;
+            n.color = gi[&n.group];
         }
     }
 
@@ -676,8 +686,9 @@ impl GraphView {
     // --- data in -------------------------------------------------------------------------------
 
     fn sync(&mut self, ws: &GraphInput, t: &Tokens, cx: &mut Context<Self>) {
-        if self.dark != t.dark {
+        if self.dark != t.dark || self.palette != t.graph {
             self.dark = t.dark;
+            self.palette = t.graph;
             self.recolor(t);
         }
         match self.mode {

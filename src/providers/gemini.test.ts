@@ -23,6 +23,12 @@ test("Pro models can't turn thinking off, and Gemini 3 takes a level instead of 
   expect(thinkingConfig("low", "gemini-3-pro-preview")).toEqual({ thinkingConfig: { thinkingLevel: "low" } });
   expect(thinkingConfig("high", "gemini-3-flash")).toEqual({ thinkingConfig: { thinkingLevel: "high" } });
   expect(thinkingConfig("auto", "gemini-3-pro-preview")).toEqual({});
+  // Gemini 4 refuses a thinkingBudget (400) and takes medium too; so do 3.6 / 3.8 Flash.
+  expect(thinkingConfig("medium", "gemini-4-carbon")).toEqual({ thinkingConfig: { thinkingLevel: "medium" } });
+  expect(thinkingConfig("off", "gemini-4-neon")).toEqual({ thinkingConfig: { thinkingLevel: "low" } });
+  expect(thinkingConfig("medium", "gemini-3.8-flash")).toEqual({ thinkingConfig: { thinkingLevel: "medium" } });
+  expect(thinkingConfig("medium", "gemini-3-pro-preview")).toEqual({ thinkingConfig: { thinkingLevel: "high" } }); // low/high only
+  expect(thinkingConfig("medium", "gemini-flash-latest")).toEqual({ thinkingConfig: { thinkingLevel: "high" } });
 });
 
 test("thinking tokens are counted as output — candidatesTokenCount leaves them out", async () => {

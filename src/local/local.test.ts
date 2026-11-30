@@ -13,7 +13,7 @@ process.env.NITI_MLX_ENGINE_DIR = join(dir, "engine");
 delete process.env.NITI_HF_URL;
 delete process.env.NITI_OFFLINE;
 
-const { quantOf, quantFiles, bitsPerWeight, isAuxiliary } = await import("./quant.ts");
+const { quantOf, quantFiles, bitsPerWeight, isAuxiliary, plausibleSize } = await import("./quant.ts");
 const { fitModel, bestQuant, gpuBudget } = await import("./fit.ts");
 const { searchCatalog, modelDetail, clearCatalogCache, templateHasTools, cleanReadme } = await import("./catalog.ts");
 const { parseModelId, listInstalled, getInstalled, saveManifest, removeInstalled, repoDir } = await import("./store.ts");
@@ -139,6 +139,13 @@ test("quantFiles groups shards, drops projectors and orders smallest first", () 
   expect(q[1]!.sha256).toEqual(["a", "b"]);
   expect(q[1]!.size).toBe(30);
   expect(isAuxiliary("mmproj-model-f16.gguf")).toBe(true);
+  // A repo's speculative-decoding draft model is not a quant of the model.
+  expect(isAuxiliary("eagle3-gpt-oss-20b-Q8_0.gguf")).toBe(true);
+  expect(quantFiles([{ rfilename: "gpt-oss-20b-MXFP4.gguf", size: 12.1e9 }, { rfilename: "eagle3-gpt-oss-20b-Q8_0.gguf", size: 0.92e9 }]).map((x) => x.quant)).toEqual(["MXFP4"]);
+  // And whatever its name, a file too small to hold the weights is not one either.
+  expect(plausibleSize(0.92e9, 20.9e9)).toBe(false);
+  expect(plausibleSize(5.7e9, 9e9)).toBe(true);
+  expect(plausibleSize(undefined, 9e9)).toBe(true);
   expect(bitsPerWeight("UD-Q4_K_XL")).toBeGreaterThan(4);
 });
 
@@ -255,6 +262,52 @@ test("a download resumes from its .part, verifies the checksum, and installs wit
   await expect(dm.start("unsloth/Qwen3-4B-GGUF", "Q4_K_M")).rejects.toThrow("already installed");
 });
 
+test("a connection dropped mid-file is resumed from the .part, not the end of the download", async () => {
+  removeInstalled("unsloth/Qwen3-4B-GGUF:Q4_K_M");
+  rmSync(repoDir("unsloth/Qwen3-4B-GGUF"), { recursive: true, force: true });
+  let drops = 0;
+  const flaky = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const res = await fakeHub(input, init);
+    // The first two weight requests send some bytes, then the socket closes.
+    if (String(input).includes("/resolve/main/") && drops < 2) {
+      drops++;
+      const bytes = new Uint8Array(await res.arrayBuffer()).subarray(0, 700);
+      const body = new ReadableStream({
+        start(c) {
+          c.enqueue(bytes);
+          c.error(new Error("The socket connection was closed unexpectedly"));
+        },
+      });
+      return new Response(body, { status: res.status });
+    }
+    return res;
+  }) as typeof fetch;
+  const events: { state: string; error?: string }[] = [];
+  const dm = new DownloadManager((p) => events.push({ state: p.state, error: p.error }), MAC16, flaky, 1);
+  await dm.start("unsloth/Qwen3-4B-GGUF", "Q4_K_M");
+  await waitFor(() => events.find((e) => e.state === "done" || e.state === "error"));
+  expect(events.at(-1)).toEqual({ state: "done", error: undefined });
+  expect(drops).toBe(2);
+  expect(readFileSync(join(repoDir("unsloth/Qwen3-4B-GGUF"), "Qwen3-4B-Q4_K_M.gguf")).equals(WEIGHTS)).toBe(true);
+});
+
+test("a download that is gone (404) fails at once, without retrying", async () => {
+  let asked = 0;
+  const gone = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes("/resolve/main/")) {
+      asked++;
+      return new Response("gone", { status: 404 });
+    }
+    return fakeHub(input, init);
+  }) as typeof fetch;
+  const events: { state: string; error?: string }[] = [];
+  const dm = new DownloadManager((p) => events.push({ state: p.state, error: p.error }), MAC16, gone, 1);
+  await dm.start("unsloth/Qwen3-4B-GGUF", "Q8_0");
+  await waitFor(() => events.find((e) => e.state === "error"));
+  expect(events.at(-1)!.error).toContain("HTTP 404");
+  expect(asked).toBe(1);
+});
+
 test("a corrupted download fails its checksum and installs nothing", async () => {
   const events: { state: string; error?: string }[] = [];
   const dm = new DownloadManager((p) => events.push({ state: p.state, error: p.error }), MAC16, fakeHub);
@@ -301,6 +354,22 @@ test("serverArgs: loopback only, jinja, reasoning extracted, one full-context sl
   expect(args).toContain("--no-kv-unified");
   expect(args).not.toContain("-ctk");
   expect(at("--api-key")).toBe("k");
+  expect(args).not.toContain("--n-cpu-moe"); // everything on the GPU unless it can't fit
+  const moe = serverArgs({ id: "a/b-GGUF:Q4_K_M", repo: "a/b-GGUF", quant: "Q4_K_M", files: ["b-Q4_K_M.gguf"], bytes: 1, installedAt: 0 }, { port: 1, slots: 1, ctx: 8192, cpuMoe: 9 });
+  expect(moe[moe.indexOf("--n-cpu-moe") + 1]).toBe("9");
+  expect(moe[moe.indexOf("--load-mode") + 1]).toBe("none");
+});
+
+test("moeOffload: an MoE model past the GPU budget keeps just enough layers' experts on the CPU", async () => {
+  const { moeOffload } = await import("./fit.ts");
+  // gpt-oss-20b on a 16 GB Mac: a 12.1 GB file, 24 layers of 32 experts, 14.4 GB needed at 8k context.
+  const n = moeOffload(14.36e9, 11.51e9, 12.11e9, 24, 32)!;
+  expect(n).toBeGreaterThan(0);
+  expect(n).toBeLessThan(24);
+  expect(14.36e9 - (n * 12.11e9 * 0.9) / 24).toBeLessThanOrEqual(11.51e9 * 0.9); // what stays on the GPU fits
+  expect(moeOffload(8e9, 11.51e9, 7e9, 24, 32)).toBeUndefined(); // fits already
+  expect(moeOffload(14e9, 11.51e9, 12e9, 32, 0)).toBeUndefined(); // dense: no experts to move
+  expect(moeOffload(90e9, 11.51e9, 58e9, 24, 32)).toBe(24); // never more layers than it has
 });
 
 test("requestExtras: the model's sampling over the defaults, the slot, and the thinking switch", () => {
@@ -412,6 +481,27 @@ test("niti-core models: recommended, search, get the best quant, list, rm", asyn
   expect(await modelsCommand(["rm", "unsloth/Qwen3-4B-GGUF:Q4_K_M"], out, fakeHub)).toBe(0);
   expect(await modelsCommand(["rm", "nope"], out, fakeHub)).toBe(2);
   expect(await modelsCommand(["bogus"], out, fakeHub)).toBe(2);
+});
+
+test("models get checks the exact file size before downloading: a model too big for this Mac is refused", async () => {
+  const { modelsCommand } = await import("./cli.ts");
+  // The Hub's exact size for this quant is 12 GB, as gpt-oss-20b's Q2_K really is; the list estimated far less.
+  const big = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/api/models/unsloth/gpt-oss-20b-GGUF") {
+      return Response.json({ ...hubModel("unsloth/gpt-oss-20b-GGUF", { gguf: { total: 20.9e9, architecture: "gpt-oss", context_length: 131072, chat_template: TOOLS_TEMPLATE } }), siblings: [{ rfilename: "gpt-oss-20b-Q2_K.gguf", size: 11.47e9, lfs: { sha256: SHA, size: 11.47e9 } }] });
+    }
+    return fakeHub(input, init);
+  }) as typeof fetch;
+  const lines: string[] = [];
+  expect(await modelsCommand(["get", "unsloth/gpt-oss-20b-GGUF:Q2_K"], (l) => lines.push(l), big)).toBe(1);
+  expect(lines.at(-1)).toContain("is 11.5 GB, more than this Mac has for models");
+  expect(lines.at(-1)).toContain("--force");
+  expect(lines.some((l) => l.startsWith("Downloading"))).toBe(false);
+  // Search sizes are estimates, and say so.
+  lines.length = 0;
+  expect(await modelsCommand(["search", "qwen"], (l) => lines.push(l), fakeHub)).toBe(0);
+  expect(lines.join("\n")).toContain("(estimated)");
 });
 
 // ---- MLX ---------------------------------------------------------------------------------------

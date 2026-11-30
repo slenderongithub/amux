@@ -2,7 +2,8 @@ import { test, expect } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { profileFor, capInstructions, LOCAL, STANDARD, LOCAL_GUIDANCE } from "./profile.ts";
+import { profileFor, capInstructions, editFormatFor, LOCAL, STANDARD, STANDARD_ON_DEVICE, LOCAL_GUIDANCE } from "./profile.ts";
+import { saveManifest, modelDir, type ProbeResult } from "../local/store.ts";
 import { repairJson, parseToolArgs, extractTextToolCalls, checkArgs, unknownToolMessage, closestTool, splitThinking } from "./toolcalls.ts";
 import { RepeatGuard } from "./stall.ts";
 import { LocalProvider } from "../local/provider.ts";
@@ -20,12 +21,42 @@ test("models on this Mac get the local profile; cloud and custom endpoints the s
   expect(profileFor({ provider: "anthropic" })).toBe(STANDARD);
   expect(profileFor({ provider: "custom" })).toBe(STANDARD);
   expect(profileFor({ provider: "custom", profile: "local" })).toBe(LOCAL);
-  expect(profileFor({ provider: "local", profile: "standard" })).toBe(STANDARD);
+  expect(LOCAL.charsPerToken).toBeLessThan(STANDARD.charsPerToken); // small windows size results conservatively
+  // Asked for by name on this Mac: the standard scaffolding, with the runtime's own settings.
+  expect(profileFor({ provider: "local", profile: "standard" })).toBe(STANDARD_ON_DEVICE);
+  expect(STANDARD_ON_DEVICE).toMatchObject({ name: "standard", actionProtocol: false, forks: true, maxResultChars: STANDARD.maxResultChars, charsPerToken: LOCAL.charsPerToken, textToolCalls: true });
+});
+
+test("a capable model on this Mac gets the standard scaffolding; a small one keeps the local profile", () => {
+  const dir = mkdtempSync(join(tmpdir(), "niti-models-"));
+  const before = process.env.NITI_LOCAL_MODELS_DIR;
+  process.env.NITI_LOCAL_MODELS_DIR = dir;
+  try {
+    const probe: ProbeResult = { version: 1, checkedAt: 0, engine: "llama.cpp", toolMode: "native", planMode: "json", stops: [], thinking: "none", verdict: "ready", notes: [] };
+    const model = (repo: string, params: number, p = probe) => {
+      const m = { id: `${repo}:Q4_K_M`, repo, quant: "Q4_K_M", files: ["m.gguf"], bytes: 1, params, installedAt: 0, probe: p };
+      saveManifest(m);
+      writeFileSync(join(modelDir(m), "m.gguf"), "GGUF"); // installed means its weights are there
+    };
+    model("big/Coder-32B-GGUF", 120e9);
+    model("small/Chat-9B-GGUF", 9e9);
+    model("mid/Oss-20B-GGUF", 21e9); // gpt-oss-20b: as accurate with the local profile, 19% cheaper
+    model("big/Textual-70B-GGUF", 140e9, { ...probe, toolMode: "text" });
+    expect(profileFor({ provider: "local", model: "big/Coder-32B-GGUF:Q4_K_M" })).toBe(STANDARD_ON_DEVICE);
+    expect(profileFor({ provider: "local", model: "small/Chat-9B-GGUF:Q4_K_M" })).toBe(LOCAL);
+    expect(profileFor({ provider: "local", model: "mid/Oss-20B-GGUF:Q4_K_M" })).toBe(LOCAL);
+    expect(profileFor({ provider: "local", model: "big/Textual-70B-GGUF:Q4_K_M" })).toBe(LOCAL); // big, but can't call tools on its own
+    expect(profileFor({ provider: "local", model: "big/Coder-32B-GGUF:Q4_K_M", profile: "local" })).toBe(LOCAL); // asked for
+    expect(editFormatFor({ provider: "local", model: "big/Coder-32B-GGUF:Q4_K_M" })).toBe("str_replace");
+  } finally {
+    if (before === undefined) delete process.env.NITI_LOCAL_MODELS_DIR;
+    else process.env.NITI_LOCAL_MODELS_DIR = before;
+  }
 });
 
 test("the standard profile is exactly what every agent had before profiles", () => {
   expect(STANDARD.guidance).toBe(TOOL_GUIDANCE);
-  expect(STANDARD).toMatchObject({ warnRatio: 0.85, compactRatio: 0.95, maxResultChars: 60_000, maskHighWater: 30_000, dropTools: [], mcpBlanket: true, forks: true, textToolCalls: false, jsonAsks: false });
+  expect(STANDARD).toMatchObject({ warnRatio: 0.85, compactRatio: 0.95, maxResultChars: 60_000, charsPerToken: 3, maskHighWater: 30_000, dropTools: [], mcpBlanket: true, forks: true, textToolCalls: false, jsonAsks: false });
   expect(STANDARD.repeatGuard).toBeUndefined();
   expect(capInstructions("x".repeat(100_000), STANDARD.instructionsMax).length).toBe(100_000);
 });
@@ -459,4 +490,55 @@ test("local: an agent that wrote its files and then only verifies is finished by
   expect(seen.tools.length).toBe(9); // the write, then 8 turns of reading, then niti's checks pass
   expect(checks[0]).toContain("niti checks the work instead of waiting for finish");
   expect(checks[1]).toContain("all");
+});
+
+test("local: work that breaks a test which passed when the task started is sent back with the failure", async () => {
+  const root = mkdtempSync(join(tmpdir(), "niti-profile-"));
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "x", type: "module", scripts: { test: "node --test" } }));
+  writeFileSync(join(root, "sum.js"), "export const sum = (a, b) => a + b;\n");
+  writeFileSync(join(root, "sum.test.js"), 'import { test } from "node:test";\nimport assert from "node:assert";\nimport { sum } from "./sum.js";\ntest("adds", () => assert.equal(sum(2, 3), 5));\n');
+  const seen = { tools: [] as string[][], formats: [] as (string | undefined)[], turns: [] as Turn[][] };
+  const write = (body: string) => () => ({ text: "", toolCalls: [{ id: crypto.randomUUID(), name: "write_file", input: { path: "sum.js", content: body } }] });
+  const p = scripted([write("export const sum = (a, b) => a - b;\nexport const twice = (a) => sum(a, a);\n"), () => finishCall(), write("export const sum = (a, b) => a + b;\nexport const twice = (a) => sum(a, a);\n"), () => finishCall()], seen);
+  const r = await new Agent({ ...localCfg, allowedTools: ["write_file"] }, p, new Bus(), { root }).runDetailed("add a twice helper to sum.js");
+  const sentBack = seen.turns.flat().filter((t): t is Extract<Turn, { role: "user" }> => t.role === "user").map((t) => t.text).find((t) => t.includes("passed before you started"));
+  expect(sentBack).toContain("`npm test` passed before you started and fails now");
+  expect(r.outcome).toBe("done");
+});
+
+test("local: untouched tests passing don't end a run the agent hasn't finished", async () => {
+  const root = mkdtempSync(join(tmpdir(), "niti-profile-"));
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "x", type: "module", scripts: { test: "node --test" } }));
+  writeFileSync(join(root, "a.test.js"), 'import { test } from "node:test";\ntest("ok", () => {});\n');
+  const seen = { tools: [] as string[][], formats: [] as (string | undefined)[], turns: [] as Turn[][] };
+  let n = 0;
+  // One write, then a long run of looking around without changing anything (a stuck rename), then finish.
+  const p = scripted(
+    [
+      () => ({ text: "", toolCalls: [{ id: "w", name: "write_file", input: { path: "notes.txt", content: "plan\n" } }] }),
+      ...Array.from({ length: 12 }, () => () => ({ text: "", toolCalls: [{ id: `r${n++}`, name: "read_file", input: { path: "package.json", offset: n } }] })),
+      () => finishCall(),
+    ],
+    seen,
+  );
+  const bus = new Bus();
+  const said: string[] = [];
+  bus.subscribe((e) => said.push(String(e.payload)));
+  const r = await new Agent({ ...localCfg, allowedTools: ["write_file", "read_file"] }, p, bus, { root }).runDetailed("rename the clients module to customers");
+  expect(r.outcome).toBe("done");
+  expect(r.text).toBe("made it"); // ended by its finish, not by "niti's checks pass" mid-way
+  expect(said.some((s) => s.includes("Done — niti's checks pass"))).toBe(false);
+});
+
+test("local: a write_file that would erase most of a large file is refused once; sent again, it goes through", async () => {
+  const root = mkdtempSync(join(tmpdir(), "niti-profile-"));
+  const big = Array.from({ length: 1721 }, (_, i) => `export const v${i} = ${i};`).join("\n");
+  writeFileSync(join(root, "handlers.js"), big);
+  const seen = { tools: [] as string[][], formats: [] as (string | undefined)[], turns: [] as Turn[][] };
+  const wipe = () => ({ text: "", toolCalls: [{ id: crypto.randomUUID(), name: "write_file", input: { path: "handlers.js", content: "[The file content is too large to be repeated]" } }] });
+  const p = scripted([wipe, wipe, () => finishCall()], seen);
+  await new Agent({ ...localCfg, allowedTools: ["write_file"] }, p, new Bus(), { root }).runDetailed("fix handler 287");
+  const results = seen.turns.flat().filter((t): t is Extract<Turn, { role: "tool" }> => t.role === "tool").map((t) => t.results[0]!.output);
+  expect(results.some((r) => r.includes("would replace handlers.js (1721 lines) with 1 line"))).toBe(true);
+  expect(readFileSync(join(root, "handlers.js"), "utf8")).toStartWith("[The file content"); // the repeat was taken as meant
 });

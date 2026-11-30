@@ -129,6 +129,9 @@ test("a result's budget shrinks with the room left below the compaction line", (
   expect(resultBudgetChars(990_000, 1_000_000, 0.95, 1)).toBe(3_000);
   // Unknown window: no dynamic sizing, only the ceiling.
   expect(resultBudgetChars(500_000, 0, 0.95, 1)).toBe(MAX_RESULT_CHARS);
+  // A local model counts 2 characters a token (line-numbered code is dense): Gemma's 8k window,
+  // 1,703 tokens used, one read → ~4.4k tokens left below 75%, about 8.9k characters, not 13.3k.
+  expect(resultBudgetChars(1_703, 8_192, 0.75, 1, 2)).toBe(8_882);
 });
 
 test("promptTokens counts the cached part for Anthropic, whose input_tokens excludes it", () => {
@@ -312,4 +315,33 @@ test("shouldAutoCompact honors the switch and the threshold", () => {
   expect(shouldAutoCompact(true, 900, 1000, 0.95)).toBe(false);
   expect(shouldAutoCompact(false, 960, 1000, 0.95)).toBe(false); // off: never, however full
   expect(shouldAutoCompact(true, 960, 0, 0.95)).toBe(false); // unknown window
+});
+
+test("each provider's way of saying a request is too big is recognised, with the sizes it gives", async () => {
+  const { contextOverflow } = await import("./context.ts");
+  expect(contextOverflow(new Error("400 request (10248 tokens) exceeds the available context size (8192 tokens), try increasing it"))).toEqual({ sent: 10_248, limit: 8_192 });
+  expect(contextOverflow(new Error('{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 215000 tokens > 200000 maximum"}}'))).toEqual({ sent: 215_000, limit: 200_000 });
+  expect(contextOverflow(new Error("This model's maximum context length is 128000 tokens. However, your messages resulted in 130000 tokens."))).toEqual({ sent: 130_000, limit: 128_000 });
+  expect(contextOverflow(new Error("The input token count (2800010) exceeds the maximum number of tokens allowed (1048575)."))).toEqual({ sent: 2_800_010, limit: 1_048_575 });
+  expect(contextOverflow(new Error("The input token count exceeds the maximum number of tokens allowed 1048576."))).toEqual({});
+  expect(contextOverflow(new Error("Your input exceeds the context window of this model."))).toEqual({});
+  // Not overflows: a rate limit, an unrelated 400, a parameter that's too long.
+  expect(contextOverflow(new Error("429 rate limit exceeded"))).toBeUndefined();
+  expect(contextOverflow(new Error("400 invalid tool schema"))).toBeUndefined();
+  expect(contextOverflow(new Error("string_above_max_length: maximum context length"))).toBeUndefined();
+});
+
+test("cutting results takes the middle out of the largest until the turns fit, and keeps a minimum", async () => {
+  const { cutResults, turnChars } = await import("./context.ts");
+  const turns = [
+    { role: "user" as const, text: "go" },
+    { role: "tool" as const, results: [{ id: "a", name: "read_file", output: "x".repeat(40_000) }, { id: "b", name: "read_file", output: "small" }] },
+  ];
+  expect(cutResults(turns, 10_000)).toBe(true);
+  expect(turnChars(turns)).toBeLessThanOrEqual(10_000);
+  expect(turns[1]!.results![0]!.output).toContain("omitted from the middle");
+  expect(turns[1]!.results![1]!.output).toBe("small");
+  // A target below what's left after every result is at its minimum: cut as far as it goes, report it doesn't fit.
+  expect(cutResults(turns, 500)).toBe(false);
+  expect(turns[1]!.results![0]!.output.length).toBeLessThan(1_400);
 });
