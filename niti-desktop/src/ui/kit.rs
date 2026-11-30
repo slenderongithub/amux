@@ -13,7 +13,7 @@ use gpui_component::Icon;
 use gpui_component::tooltip::Tooltip;
 use std::time::Duration;
 
-use super::theme::{MONO, R_LG, R_MD, R_SM, R_XL, Tokens, Tone, tint, tokens};
+use super::theme::{MONO, R_LG, R_MD, R_XL, Tokens, Tone, tint, tokens};
 
 // --- motion --------------------------------------------------------------------------------
 
@@ -711,9 +711,6 @@ pub fn spark(id: &str, values: &[f64], color: Hsla, w: f32, h: f32, cx: &App) ->
     }
     row
 }
-
-#[allow(dead_code)]
-pub const RADII: (f32, f32) = (R_SM, R_MD);
 
 /// Markdown in niti's own type, not the markdown view's defaults: modest headings, a little more
 /// air between paragraphs, code on the muted fill with large corners, tables that scroll sideways.
