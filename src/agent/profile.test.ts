@@ -2,7 +2,8 @@ import { test, expect } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { profileFor, capInstructions, LOCAL, STANDARD, LOCAL_GUIDANCE } from "./profile.ts";
+import { profileFor, capInstructions, editFormatFor, LOCAL, STANDARD, STANDARD_ON_DEVICE, LOCAL_GUIDANCE } from "./profile.ts";
+import { saveManifest, modelDir, type ProbeResult } from "../local/store.ts";
 import { repairJson, parseToolArgs, extractTextToolCalls, checkArgs, unknownToolMessage, closestTool, splitThinking } from "./toolcalls.ts";
 import { RepeatGuard } from "./stall.ts";
 import { LocalProvider } from "../local/provider.ts";
@@ -21,7 +22,36 @@ test("models on this Mac get the local profile; cloud and custom endpoints the s
   expect(profileFor({ provider: "custom" })).toBe(STANDARD);
   expect(profileFor({ provider: "custom", profile: "local" })).toBe(LOCAL);
   expect(LOCAL.charsPerToken).toBeLessThan(STANDARD.charsPerToken); // small windows size results conservatively
-  expect(profileFor({ provider: "local", profile: "standard" })).toBe(STANDARD);
+  // Asked for by name on this Mac: the standard scaffolding, with the runtime's own settings.
+  expect(profileFor({ provider: "local", profile: "standard" })).toBe(STANDARD_ON_DEVICE);
+  expect(STANDARD_ON_DEVICE).toMatchObject({ name: "standard", actionProtocol: false, forks: true, maxResultChars: STANDARD.maxResultChars, charsPerToken: LOCAL.charsPerToken, textToolCalls: true });
+});
+
+test("a capable model on this Mac gets the standard scaffolding; a small one keeps the local profile", () => {
+  const dir = mkdtempSync(join(tmpdir(), "niti-models-"));
+  const before = process.env.NITI_LOCAL_MODELS_DIR;
+  process.env.NITI_LOCAL_MODELS_DIR = dir;
+  try {
+    const probe: ProbeResult = { version: 1, checkedAt: 0, engine: "llama.cpp", toolMode: "native", planMode: "json", stops: [], thinking: "none", verdict: "ready", notes: [] };
+    const model = (repo: string, params: number, p = probe) => {
+      const m = { id: `${repo}:Q4_K_M`, repo, quant: "Q4_K_M", files: ["m.gguf"], bytes: 1, params, installedAt: 0, probe: p };
+      saveManifest(m);
+      writeFileSync(join(modelDir(m), "m.gguf"), "GGUF"); // installed means its weights are there
+    };
+    model("big/Coder-32B-GGUF", 120e9);
+    model("small/Chat-9B-GGUF", 9e9);
+    model("mid/Oss-20B-GGUF", 21e9); // gpt-oss-20b: as accurate with the local profile, 19% cheaper
+    model("big/Textual-70B-GGUF", 140e9, { ...probe, toolMode: "text" });
+    expect(profileFor({ provider: "local", model: "big/Coder-32B-GGUF:Q4_K_M" })).toBe(STANDARD_ON_DEVICE);
+    expect(profileFor({ provider: "local", model: "small/Chat-9B-GGUF:Q4_K_M" })).toBe(LOCAL);
+    expect(profileFor({ provider: "local", model: "mid/Oss-20B-GGUF:Q4_K_M" })).toBe(LOCAL);
+    expect(profileFor({ provider: "local", model: "big/Textual-70B-GGUF:Q4_K_M" })).toBe(LOCAL); // big, but can't call tools on its own
+    expect(profileFor({ provider: "local", model: "big/Coder-32B-GGUF:Q4_K_M", profile: "local" })).toBe(LOCAL); // asked for
+    expect(editFormatFor({ provider: "local", model: "big/Coder-32B-GGUF:Q4_K_M" })).toBe("str_replace");
+  } finally {
+    if (before === undefined) delete process.env.NITI_LOCAL_MODELS_DIR;
+    else process.env.NITI_LOCAL_MODELS_DIR = before;
+  }
 });
 
 test("the standard profile is exactly what every agent had before profiles", () => {

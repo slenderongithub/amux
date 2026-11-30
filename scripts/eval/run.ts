@@ -186,7 +186,7 @@ function paced(inner: Provider): Provider {
 async function runOne(task: Task): Promise<Attempt> {
   const dir = setup(task);
   const usage = new TracingUsage();
-  const prof = profileFor({ provider, profile: profileName });
+  const prof = profileFor({ provider, model, profile: profileName });
   const cfg: AgentConfig = {
     id: "eval",
     provider,
@@ -267,7 +267,7 @@ function wilson(k: number, n: number): [number, number] {
 // --suite local|hard|all: the local-model tasks run by default under the local profile, else only on
 // request. The hard suite (hard.ts, graded by hidden tests) runs only when asked for, so the
 // default and local baselines stay comparable with runs from before it existed.
-const suite = flag("suite", profileFor({ provider, profile: profileName }).name === "local" ? "local+default" : "default");
+const suite = flag("suite", profileFor({ provider, model, profile: profileName }).name === "local" ? "local+default" : "default");
 const inSuite = TASKS.filter((t) =>
   suite === "all" ? true : suite === "hard" ? t.suite === "hard" : suite === "local" ? t.suite === "local" : suite === "local+default" ? t.suite !== "hard" : !t.suite,
 );
@@ -277,7 +277,7 @@ if (selected.length === 0) {
   process.exit(1);
 }
 
-console.log(`\n  ${provider}/${model} · ${profileFor({ provider, profile: profileName }).name} profile${` · ${editFormatFor({ provider, model, profile: profileName, editFormat })} edits`}${repoMap ? "" : " · no repo map"} · ${selected.length} tasks${repeat > 1 ? ` × ${repeat}` : ""}\n`);
+console.log(`\n  ${provider}/${model} · ${profileFor({ provider, model, profile: profileName }).name} profile${` · ${editFormatFor({ provider, model, profile: profileName, editFormat })} edits`}${repoMap ? "" : " · no repo map"} · ${selected.length} tasks${repeat > 1 ? ` × ${repeat}` : ""}\n`);
 
 let passed = 0;
 let scored = 0;

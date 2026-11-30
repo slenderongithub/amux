@@ -146,7 +146,10 @@ in one disappears from the others (the core answers by id; a second answer gets 
    is read once the folder is trusted and which an agent can't write without a person's yes.
    **Profiles** (`agent/profile.ts`): how the harness talks to a model. `standard` (cloud) is the
    above unchanged. `local` (provider `local`, `ollama`, `lmstudio`, or `profile: local` on the agent)
-   is for 4–30B models on a laptop: a short `LOCAL_GUIDANCE` instead of `TOOL_GUIDANCE` (one call at a
+   is for the models a laptop runs — a model served here with 100B+ parameters that calls tools
+   natively in niti's check gets `standard` instead (`strongLocal`; measured: gpt-oss-20b is as
+   accurate either way and 19% cheaper on `local`), and `standard` on this Mac keeps the runtime's own
+   settings (`STANDARD_ON_DEVICE`) — for 4–30B models: a short `LOCAL_GUIDANCE` instead of `TOOL_GUIDANCE` (one call at a
    time, no batching or forks), project instructions capped at 6k characters with a pointer to the
    file, a 12-file map, no `list_dir`/`repo_map`/`hover`/`spawn_fork` and only named MCP tools,
    warning at 65% and compacting at 75% of the real window, 16k-character results, a repeat guard
@@ -411,7 +414,7 @@ agents:
     lead: boolean           # plans goals into tasks
     allowedTools, autoApprove: string[]
     baseURL: string         # custom OpenAI-compatible endpoint
-    profile: local|standard # how the harness talks to it; default from the provider
+    profile: local|standard # how the harness talks to it; default from the provider and, on this Mac, the model's size
     editFormat: patch|str_replace|hashline  # the edit tool; default patch for GPT models in the cloud, else str_replace
     permissions: {tool: {pattern: allow|ask|deny}}
 permissions: {tool: {pattern: allow|ask|deny}}   # project default

@@ -9,6 +9,7 @@
 // the local one is a starting point, and the way to change it is scripts/eval with a local model
 // (--provider local), not reasoning about what a small model probably needs.
 import { CATALOG } from "../providers/catalog.ts";
+import { getInstalled } from "../local/store.ts";
 import { TOOL_GUIDANCE } from "../tools/tools.ts";
 import type { RepoMapOptions } from "./repomap.ts";
 import { familyOf } from "./steering.ts";
@@ -135,12 +136,41 @@ export const LOCAL: Profile = {
   background: false,
 };
 
-// An explicit `profile:` wins. Otherwise the models served on this Mac — niti's own runtime, Ollama,
-// LM Studio — get the local profile. A `custom` endpoint stays standard even on a loopback address:
-// it is as often a tunnel to a hosted 400B model as a small one, so it says `profile: local` itself.
-export function profileFor(cfg: { provider: string; profile?: ProfileName }): Profile {
-  if (cfg.profile) return cfg.profile === "local" ? LOCAL : STANDARD;
-  return CATALOG[cfg.provider]?.category === "local" ? LOCAL : STANDARD;
+// The standard profile on a model this Mac serves. The scaffolding is the standard one; what follows
+// from the runtime rather than the model's skill stays as the local profile has it: results sized
+// at local tokenizers' rate on code, a call written as text still read, planner replies constrained
+// to JSON by the engine's grammar, and no network for the sandboxed shell without asking.
+export const STANDARD_ON_DEVICE: Profile = { ...STANDARD, charsPerToken: LOCAL.charsPerToken, textToolCalls: true, jsonAsks: true, shellNetwork: false };
+
+// The local profile's scaffolding — a forced call every turn, acceptance checks that send the work
+// back, briefs, one call at a time, short results — rescues a small model and costs a capable one
+// calls and tokens it didn't need. Planning raised a 30B model's tool calls 474% for +11.6 points
+// and saved a stronger one 30% at the same accuracy; completion gates cost frontier models 1.5–1.8×
+// for little gain (Fan et al. 2026, "An Empirical Study of Harness Design for Coding Agents";
+// Zhang et al. 2026, "Rethinking Verification in Agent Harnesses"). So a local model gets the local
+// profile by what it is, not where it runs: at least this many parameters, and calling tools on its
+// own in niti's model check, earns the standard one.
+//
+// Where the line is: measured on this Mac, gpt-oss-20b passed the same 15 of 18 hard tasks either
+// way, and the local profile cost 19% fewer tokens a pass (60k against 72k): its short results and
+// early compaction save more than its checks spend. In Fan et al. the scaffolding still lifted a 30B
+// model 11.6 points, gave a 120B one nothing, and only cost a 550B one. So: 100B.
+export const STRONG_LOCAL_PARAMS = 100e9;
+
+export function strongLocal(model: string | undefined): boolean {
+  const m = model ? getInstalled(model) : undefined;
+  return !!m && (m.params ?? 0) >= STRONG_LOCAL_PARAMS && m.probe?.toolMode === "native" && m.probe.verdict === "ready";
+}
+
+// An explicit `profile:` wins. Otherwise a model served on this Mac — niti's own runtime, Ollama,
+// LM Studio — gets the local profile unless it is strong (above). A `custom` endpoint stays standard
+// even on a loopback address: it is as often a tunnel to a hosted 400B model as a small one, so it
+// says `profile: local` itself.
+export function profileFor(cfg: { provider: string; model?: string; profile?: ProfileName }): Profile {
+  const onDevice = CATALOG[cfg.provider]?.category === "local";
+  const name = cfg.profile ?? (onDevice && !strongLocal(cfg.model) ? "local" : "standard");
+  if (name === "local") return LOCAL;
+  return onDevice ? STANDARD_ON_DEVICE : STANDARD;
 }
 
 // Skills and project instructions, cut to the profile's budget with a pointer to the rest. A 30k
@@ -157,5 +187,8 @@ export function capInstructions(text: string, max: number): string {
 // GPT model on this Mac (gpt-oss) keeps the local profile's edit until a local eval says otherwise.
 export function editFormatFor(cfg: { provider: string; model: string; profile?: ProfileName; editFormat?: "hashline" | "patch" | "str_replace" }): "hashline" | "patch" | "str_replace" {
   if (cfg.editFormat) return cfg.editFormat;
-  return profileFor(cfg).name === "standard" && familyOf(cfg.provider, cfg.model) === "openai" ? "patch" : "str_replace";
+  // On this Mac gpt-oss-20b passed 16/18 with apply_patch and 15/18 with str_replace, inside the
+  // noise, at 17% more tokens: str_replace, whichever profile it gets.
+  const onDevice = CATALOG[cfg.provider]?.category === "local";
+  return !onDevice && profileFor(cfg).name === "standard" && familyOf(cfg.provider, cfg.model) === "openai" ? "patch" : "str_replace";
 }
