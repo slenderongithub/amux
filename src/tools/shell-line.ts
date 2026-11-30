@@ -260,7 +260,3 @@ export function readsOf(line: ShellLine): string[] {
   return line.commands.flatMap((c) => c.redirects.filter((r) => r.op === "<").map((r) => r.target));
 }
 
-// One command as the rest of niti phrases it: the program, then its arguments.
-export function commandText(c: Command): string {
-  return c.argv.join(" ");
-}
