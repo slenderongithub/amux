@@ -44,6 +44,12 @@ export function makeProvider(cfg: AgentConfig): Provider {
       if (cfg.provider === "openai" && !cfg.baseURL && !resolveBaseURL(cfg.provider)) {
         return new OpenAIResponsesProvider(cfg.model, apiKey, undefined, cfg.reasoning, { cacheKey: `niti-${cfg.id}`, maxOutput: cfg.maxOutput });
       }
+      // xAI recommends its Responses API for Grok: Grok 4.7 returns its reasoning encrypted there,
+      // to be passed back, and Chat Completions "has no field for" it, so each turn lost it.
+      // https://docs.x.ai/developers/model-capabilities/text/reasoning
+      if (cfg.provider === "xai") {
+        return new OpenAIResponsesProvider(cfg.model, apiKey, baseURL, cfg.reasoning, { cacheKey: `niti-${cfg.id}`, maxOutput: cfg.maxOutput, vendor: "xai" });
+      }
       if (cfg.provider === "ollama") void probeOllamaContext(cfg.model, baseURL);
       // cacheKey is per agent: one agent's calls share a system prompt + tool list, so they are the
       // requests OpenAI's prefix cache should route together.

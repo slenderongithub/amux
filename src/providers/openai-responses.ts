@@ -1,4 +1,4 @@
-// OpenAI's own models, through the Responses API. Chat Completions has no function calling for
+// OpenAI's own models, and xAI's Grok, through the Responses API. Chat Completions has no function calling for
 // GPT-6 Astra or GPT-6.1 Sol ("Tool calling requires the Responses API"), the models niti's OpenAI
 // agents default to, and OpenAI says reasoning models do better on Responses: their reasoning
 // carries from one call to the next as encrypted items, where Chat Completions drops it.
@@ -32,6 +32,7 @@ function outputOf(raw: unknown): Output[] | undefined {
 export interface ResponsesOptions {
   cacheKey?: string; // prompt_cache_key: one agent's requests share a prefix, so they share a cache
   maxOutput?: number;
+  vendor?: "openai" | "xai"; // whose levels reasoning maps to (openai.ts reasoningEffort)
 }
 
 export function toInput(turns: Turn[]): Item[] {
@@ -100,7 +101,7 @@ export class OpenAIResponsesProvider implements Provider {
   }
 
   async send(sysPrompt: string, turns: Turn[], tools: ToolSpec[], onDelta?: OnDelta, signal?: AbortSignal, thinking = true, format?: "json"): Promise<ProviderReply> {
-    const effort = (reasoningEffort(thinking ? this.reasoning : undefined, "openai", this.model) as { reasoning_effort?: string }).reasoning_effort;
+    const effort = (reasoningEffort(thinking ? this.reasoning : undefined, this.opts.vendor ?? "openai", this.model) as { reasoning_effort?: string }).reasoning_effort;
     const params: OpenAI.Responses.ResponseCreateParamsNonStreaming = {
       model: this.model,
       instructions: sysPrompt,

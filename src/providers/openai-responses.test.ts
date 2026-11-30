@@ -104,7 +104,7 @@ test("streaming shows the text as it comes and reads the reply from the complete
   expect(out.text).toBe("Hello there");
 });
 
-test("the openai provider uses the Responses API; a proxy on a custom baseURL keeps Chat Completions", async () => {
+test("the openai and xai providers use the Responses API; a proxy on a custom baseURL keeps Chat Completions", async () => {
   // A throwaway auth file: never the real keychain or ~/.config/niti (CLAUDE.md rule 5).
   const { mkdtempSync, writeFileSync } = await import("node:fs");
   const { join } = await import("node:path");
@@ -118,6 +118,9 @@ test("the openai provider uses the Responses API; a proxy on a custom baseURL ke
     const { OpenAIProvider } = await import("./openai.ts");
     expect(makeProvider({ id: "a", provider: "openai", model: "gpt-6.1-sol", role: "r", systemPrompt: "s" })).toBeInstanceOf(OpenAIResponsesProvider);
     expect(makeProvider({ id: "a", provider: "openai", model: "gpt-6.1-sol", role: "r", systemPrompt: "s", baseURL: "https://proxy.example/v1" })).toBeInstanceOf(OpenAIProvider);
+    // Grok too: xAI recommends Responses, where its reasoning carries across turns.
+    writeFileSync(file, JSON.stringify({ credentials: [{ provider: "xai", type: "api", key: "xai-test" }] }));
+    expect(makeProvider({ id: "a", provider: "xai", model: "grok-4.7", role: "r", systemPrompt: "s" })).toBeInstanceOf(OpenAIResponsesProvider);
   } finally {
     if (before === undefined) delete process.env.NITI_AUTH_FILE;
     else process.env.NITI_AUTH_FILE = before;
