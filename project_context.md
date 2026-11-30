@@ -251,7 +251,8 @@ in one disappears from the others (the core answers by id; a second answer gets 
    survey, OpenRouter's request share, Menlo's spend data): Anthropic, OpenAI, Google, OpenRouter,
    DeepSeek, Alibaba (Qwen), Mistral, xAI, Moonshot (Kimi) and Z.ai (GLM), plus the local runtimes and
    `custom` for any other OpenAI-compatible endpoint (`providers/catalog.ts`; the generated half
-   comes from models.dev, `scripts/gen-catalog.ts`). A saved agent on a provider niti dropped
+   comes from models.dev, `scripts/gen-catalog.ts`; each list leads with that provider's most used
+   coding models, `live-catalog.ts LEAD`, which a new agent gets, and leaves out domain-tuned variants). A saved agent on a provider niti dropped
    (GitHub Copilot, Groq, Together, Fireworks, Cerebras and the smaller gateways) is told what to use
    instead (`RETIRED_PROVIDERS`). Each OpenAI-compatible vendor gets its own dialect
    (`providers/openai.ts`): reasoning levels mapped to the ones it accepts (`reasoningEffort`),
