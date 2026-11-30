@@ -499,3 +499,16 @@ test("local: untouched tests passing don't end a run the agent hasn't finished",
   expect(r.text).toBe("made it"); // ended by its finish, not by "niti's checks pass" mid-way
   expect(said.some((s) => s.includes("Done — niti's checks pass"))).toBe(false);
 });
+
+test("local: a write_file that would erase most of a large file is refused once; sent again, it goes through", async () => {
+  const root = mkdtempSync(join(tmpdir(), "niti-profile-"));
+  const big = Array.from({ length: 1721 }, (_, i) => `export const v${i} = ${i};`).join("\n");
+  writeFileSync(join(root, "handlers.js"), big);
+  const seen = { tools: [] as string[][], formats: [] as (string | undefined)[], turns: [] as Turn[][] };
+  const wipe = () => ({ text: "", toolCalls: [{ id: crypto.randomUUID(), name: "write_file", input: { path: "handlers.js", content: "[The file content is too large to be repeated]" } }] });
+  const p = scripted([wipe, wipe, () => finishCall()], seen);
+  await new Agent({ ...localCfg, allowedTools: ["write_file"] }, p, new Bus(), { root }).runDetailed("fix handler 287");
+  const results = seen.turns.flat().filter((t): t is Extract<Turn, { role: "tool" }> => t.role === "tool").map((t) => t.results[0]!.output);
+  expect(results.some((r) => r.includes("would replace handlers.js (1721 lines) with 1 line"))).toBe(true);
+  expect(readFileSync(join(root, "handlers.js"), "utf8")).toStartWith("[The file content"); // the repeat was taken as meant
+});

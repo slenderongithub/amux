@@ -2280,3 +2280,19 @@ test("after a compaction a Claude agent's kept turns go back without their think
   const deepseek = await run("deepseek", "deepseek-flash");
   expect(deepseek.some((t) => JSON.stringify(t.raw).includes("openaiReasoning"))).toBe(true);
 });
+
+test("a reply cut off at the output limit keeps an OpenAI-compatible vendor's reasoning (DeepSeek 400s without it)", async () => {
+  const seen: Turn[][] = [];
+  let n = 0;
+  const stub: Provider = {
+    async send(_s, turns) {
+      seen.push(structuredClone(turns));
+      if (n++ === 0) return { text: "", toolCalls: [{ id: "1", name: "write_file", input: { path: "a.ts", content: "half" } }], truncated: true, raw: { openaiReasoning: { vendor: "deepseek", content: "plan" } } };
+      return { text: "done", toolCalls: [] };
+    },
+  };
+  await new Agent({ ...cfg, provider: "deepseek", model: "deepseek-flash" }, stub, new Bus()).run("write a.ts");
+  const cut = seen[1]!.find((t): t is Extract<Turn, { role: "assistant" }> => t.role === "assistant")!;
+  expect(cut.toolCalls).toEqual([]);
+  expect(cut.raw).toEqual({ openaiReasoning: { vendor: "deepseek", content: "plan" } });
+});

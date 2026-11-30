@@ -46,6 +46,9 @@ export interface Profile {
   wholeFileAfterMisses?: number;
   // write_file over an existing file is refused until the agent has read it as it now is.
   readBeforeOverwrite: boolean;
+  // write_file that would erase most of a large file is refused once (agent.ts): a small model that
+  // can't make an edit land sometimes "rewrites" the file as a line or two.
+  shrinkGuard: boolean;
   // shell takes a command line (pipes, &&, redirects), run by /bin/sh once every part of it parses
   // and passes the checks (tools/shell-line.ts). Off: the literal-argv shell, whose refusals of
   // shell syntax tell a small model to make one call per command.
@@ -76,6 +79,7 @@ export const STANDARD: Profile = {
   maxTurns: 30,
   editDiagnostics: 10,
   readBeforeOverwrite: true,
+  shrinkGuard: false,
   shellLines: true,
   background: true,
 };
@@ -126,6 +130,7 @@ export const LOCAL: Profile = {
   // Off until a local eval says otherwise: a refused write costs a small model a whole turn, and
   // the action protocol already keeps it to its own files.
   readBeforeOverwrite: false,
+  shrinkGuard: true,
   shellLines: false,
   background: false,
 };

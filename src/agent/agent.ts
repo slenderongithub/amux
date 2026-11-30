@@ -477,6 +477,7 @@ interface RunOptions {
 // What one turn of a loop needs to know about where it sits: how deep in an ask chain, how deep in
 // a fork chain, and which session row its turns and checkpoints belong to.
 interface LoopCtx {
+  shrinkAsked?: Set<string>; // write_file calls refused once for erasing most of a file (path + content)
   askDepth: number;
   forkDepth: number;
   sessionId?: string;
@@ -1316,7 +1317,11 @@ export class Agent {
   // arguments — a write_file whose content stops mid-file. Nothing in it runs; the model is told why.
   // Kept without `raw`, whose provider blocks would include the half-written tool call.
   private cutOff(turns: Turn[], reply: ProviderReply, sessionId?: string): void {
-    this.push(turns, { role: "assistant", text: reply.text || "(cut off)", toolCalls: [] }, sessionId, reply.usage);
+    // The reasoning an OpenAI-compatible vendor returned stays: DeepSeek refuses (400) a tool
+    // conversation where any assistant turn lacks its reasoning_content. Native blocks (Anthropic's,
+    // Gemini's) are dropped — they hold the half-written call.
+    const reasoning = reply.raw && typeof reply.raw === "object" && !Array.isArray(reply.raw) && "openaiReasoning" in reply.raw ? { raw: reply.raw } : {};
+    this.push(turns, { role: "assistant", text: reply.text || "(cut off)", toolCalls: [], ...reasoning }, sessionId, reply.usage);
     this.push(turns, { role: "user", text: CUT_OFF }, sessionId);
     this.bus.publish({ agentId: this.config.id, type: "warning", payload: "reply hit the output-token limit — nothing in it ran; asking for smaller steps", time: Date.now() });
   }
@@ -1556,6 +1561,19 @@ export class Agent {
   // maskObservations for why not sooner). Only `turns` — what is sent — changes; the session store
   // keeps the full log of what happened. A masked read can no longer be pointed back to, so the
   // repeat-read record is dropped with it: the next read of that file comes back in full.
+  // Line counts when writing `content` to `path` would leave under a fifth of a file of 200+ lines.
+  private async erases(path: string, content: string): Promise<{ from: number; to: number } | undefined> {
+    let before: string;
+    try {
+      before = await readFile(safePath(this.root, path), "utf8");
+    } catch {
+      return undefined; // a new file, or one outside the project (refused elsewhere)
+    }
+    const from = before.split("\n").length;
+    const to = content.split("\n").length;
+    return from >= 200 && to < from * 0.2 ? { from, to } : undefined;
+  }
+
   // A Claude model with preserved thinking needs its history append-only: rewriting an old tool
   // result invalidates every thinking block after it, and the next request can fail (anthropic.ts
   // stripThinking). Anthropic's own advice for these models is compaction, not pruning.
@@ -1825,6 +1843,16 @@ export class Agent {
     if (call.name === "write_file" && this.profile.readBeforeOverwrite && allowed.includes("read_file")) {
       const stale = this.unseen(String(call.input.path ?? ""));
       if (stale) return refuse(`error: ${stale} — read_file it first${stale.includes("changed") ? " again" : ""}, then write it. To change part of it, use edit.`, `write_file ${call.input.path}: ${stale}`);
+    }
+    // Gemma 4 12B, stuck on an edit, replaced a 1,721-line file with one placeholder sentence. Asked
+    // once; the same write sent again goes through, since a rewrite can be meant.
+    if (call.name === "write_file" && this.profile.shrinkGuard) {
+      const erased = await this.erases(String(call.input.path ?? ""), String(call.input.content ?? ""));
+      const key = `${call.input.path}\u0000${String(call.input.content ?? "")}`;
+      if (erased && !(ctx.shrinkAsked ??= new Set()).has(key)) {
+        ctx.shrinkAsked.add(key);
+        return refuse(`error: this would replace ${call.input.path} (${erased.from} lines) with ${erased.to} line${erased.to === 1 ? "" : "s"}, deleting almost all of it. To change part of a file use edit, copying oldString from read_file. If you do mean to replace the whole file, send the same write_file again.`, `write_file ${call.input.path}: would erase most of the file`);
+      }
     }
     try {
       canonicalizeShellCall(call, this.profile.shellLines);

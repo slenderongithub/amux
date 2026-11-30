@@ -603,7 +603,17 @@ export function applyEdit(before: string, oldString: string, newString: string, 
   if (oldString === "") throw new Error(`edit ${path}: oldString must not be empty (use write_file to create a file)`);
   const { old, replacement } = resolveEdit(before, oldString, newString);
   const count = countOf(before, old);
-  if (count === 0) throw new Error(`edit ${path}: oldString not found.${nearestLines(before, oldString)}`);
+  if (count === 0) {
+    // The change is already there: an earlier edit made it, and the model, re-reading the file,
+    // didn't see that. Gemma 4 12B sent the same edit five more times after it had landed, then
+    // wrote the file over with a placeholder sentence.
+    const done = newString.trim() && newString !== oldString ? before.indexOf(newString) : -1;
+    if (done >= 0) {
+      const line = before.slice(0, done).split("\n").length;
+      throw new Error(`edit ${path}: oldString isn't in the file, but newString is, at line ${line}: this change is already made, by an earlier edit. Nothing to do here; move on to what's left.`);
+    }
+    throw new Error(`edit ${path}: oldString not found.${nearestLines(before, oldString)}`);
+  }
   if (count > 1 && !replaceAll) {
     throw new Error(`edit ${path}: oldString occurs ${count} times (${occurrenceLines(before, old)}) — include more surrounding context, or set replaceAll`);
   }
