@@ -43,8 +43,8 @@ test("upsert replaces the same provider, does not duplicate", () => {
 });
 
 test("oauth credential resolves to its access token", () => {
-  setCredential({ provider: "github-copilot", type: "oauth", access: "gho_abc" });
-  expect(resolveApiKey("github-copilot")).toBe("gho_abc");
+  setCredential({ provider: "openrouter", type: "oauth", access: "oauth-token" });
+  expect(resolveApiKey("openrouter")).toBe("oauth-token");
 });
 
 test("local credential exposes its baseURL and no api key", () => {
@@ -55,11 +55,11 @@ test("local credential exposes its baseURL and no api key", () => {
 
 test("remove deletes a credential and prunes the file when empty", () => {
   setCredential({ provider: "openai", type: "api", key: "sk" });
-  setCredential({ provider: "groq", type: "api", key: "gk" });
+  setCredential({ provider: "deepseek", type: "api", key: "gk" });
   removeCredential("openai");
   expect(getCredential("openai")).toBeUndefined();
-  expect(resolveApiKey("groq")).toBe("gk");
-  removeCredential("groq");
+  expect(resolveApiKey("deepseek")).toBe("gk");
+  removeCredential("deepseek");
   expect(existsSync(process.env.NITI_AUTH_FILE!)).toBe(false);
 });
 

@@ -241,8 +241,13 @@ in one disappears from the others (the core answers by id; a second answer gets 
    `secrets.ts` names credential files: an agent reads one only when you approve that exact call, and
    grep never scans one, so a key can't reach a model's context.
 7. **Providers.** One `Provider` interface: native Anthropic and Gemini clients, one OpenAI-compatible
-   client for the rest of the Models.dev catalog (`providers/catalog.ts` + generated), GitHub Copilot
-   OAuth. Keys in the OS keychain with env-var fallback (`auth/auth-store.ts`).
+   client for the rest. niti offers the ten most used cloud providers (Nov 2026: Stack Overflow's
+   survey, OpenRouter's request share, Menlo's spend data): Anthropic, OpenAI, Google, OpenRouter,
+   DeepSeek, Alibaba (Qwen), Mistral, xAI, Moonshot (Kimi) and Z.ai (GLM), plus the local runtimes and
+   `custom` for any other OpenAI-compatible endpoint (`providers/catalog.ts`; the generated half
+   comes from models.dev, `scripts/gen-catalog.ts`). A saved agent on a provider niti dropped
+   (GitHub Copilot, Groq, Together, Fireworks, Cerebras and the smaller gateways) is told what to use
+   instead (`RETIRED_PROVIDERS`). Keys in the OS keychain with env-var fallback (`auth/auth-store.ts`).
 8. **Persistence.** Every turn is stored as sessions → messages → parts in SQLite (`.niti/niti.db`),
    so conversations survive a restart. Each write is checkpointed first, which `/rewind` reverts.
    `/branch` snapshots the tree to a git branch. The task board saves to `.niti/session.json`.
@@ -329,7 +334,7 @@ in one disappears from the others (the core answers by id; a second answer gets 
 
 | Path | Responsibility |
 |---|---|
-| `cli.ts` | `niti-core`: one-shot runs, `serve`, `--web`, `init`, `resume`, `auth` (incl. `tavily`), `models` (local: recommended, search, get, list, rm), `login copilot`, `audit verify`, `trust` |
+| `cli.ts` | `niti-core`: one-shot runs, `serve`, `--web`, `init`, `resume`, `auth` (incl. `tavily`), `models` (local: recommended, search, get, list, rm), `audit verify`, `trust` |
 | `engine.ts` | Wires agents, orchestrator, messaging, approvals, usage, locks, store, watcher, goal and remote into one `EventHub`: `submit`, `resume`, `cancel`, `interruptAgent`, `switchModel`, `rewind` |
 | `config/config.ts` | `.niti/agents.yaml`: agents, permissions, LSP, MCP, options (`loadOptions`); `saveAgents` rewrites only `agents:` |
 | `agent/*` | The agent loop and its parts (above) |

@@ -38,28 +38,13 @@ const SKIP_IDS = new Set([
   "v0",
 ]);
 
-// Recognizable inference providers worth offering unprompted. models.dev's registry is 149+ wide
-// and mostly small resellers/gateways (LucidQuery, Claudinio, ...) — noise in a picker a new user
-// sees on first launch. Anything not listed here is still usable via "custom…"; this only trims
-// what's shown by default. Extend as providers earn a spot.
-const ALLOW_IDS = new Set([
-  "deepseek",
-  "openrouter",
-  "perplexity-agent",
-  "huggingface",
-  "novita-ai",
-  "baseten",
-  "nvidia",
-  "scaleway",
-  "digitalocean",
-  "siliconflow",
-  "minimax",
-  "zai",
-  "alibaba",
-  "requesty",
-  "ollama-cloud",
-  "lmstudio",
-]);
+// The providers niti offers, chosen by use (November 2026): the labs developers use most —
+// Stack Overflow's 2026 survey (Anthropic 74.6%, OpenAI 74.3%, Google 54.5%, DeepSeek 18.9%, Qwen
+// 10.1%, Mistral 9.8%, xAI 7.6%, Moonshot 4.0%, Zhipu 2.2%) and OpenRouter's request share (DeepSeek,
+// OpenAI, Google, Qwen, Z.ai at the top) — plus OpenRouter, which reaches every other model with one
+// key. Anthropic, OpenAI, Google, Mistral, xAI and Moonshot are hand-maintained in catalog.ts; these
+// are the rest. Any other OpenAI-compatible endpoint is still usable through "custom".
+const ALLOW_IDS = new Set(["deepseek", "openrouter", "zai", "alibaba", "lmstudio"]);
 
 function clientFor(npm: string | undefined): "anthropic" | "openai" | "skip" {
   if (!npm) return "skip";

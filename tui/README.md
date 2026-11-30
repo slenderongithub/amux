@@ -96,7 +96,7 @@ niti-core resume                   # finish the last session's leftovers
 niti-core init                     # setup wizard
 niti-core serve [--port=N]         # the server the TUI starts
 niti-core --web ["<task>"]         # server + the web dashboard
-niti-core auth login|list|logout <provider> · login copilot · auth login tavily
+niti-core auth login|list|logout <provider> · auth login tavily
 niti-core models [recommended]     # models that run well here and can call tools
 niti-core models search <query>    # the Hugging Face catalogue
 niti-core models get <repo>[:<quant>]   # download (the best quant for this Mac by default)

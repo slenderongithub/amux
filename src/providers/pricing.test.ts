@@ -86,7 +86,7 @@ test("Anthropic reports cache beside the input count, so it is still added, not 
   expect(inputIncludesCache("anthropic")).toBe(false);
   expect(inputIncludesCache("openai")).toBe(true);
   expect(inputIncludesCache("google")).toBe(true);
-  expect(inputIncludesCache("github-copilot")).toBe(true);
+  expect(inputIncludesCache("openrouter")).toBe(true);
   // 1M uncached + 1M read: both billed, nothing subtracted.
   expect(costOf("anthropic", "claude-sonnet-4-6", 1_000_000, 0, 1_000_000).usd).toBeCloseTo(3 + 0.3, 6);
 });

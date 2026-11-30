@@ -129,7 +129,7 @@ function cacheReadPrice(provider: string, p: Price): number {
 
 // Whether a provider's reported input count already contains its cache reads. Anthropic's
 // `input_tokens` is only the uncached tail, with reads and writes reported beside it. OpenAI
-// (`prompt_tokens`), Gemini (`promptTokenCount`) and Copilot (which wraps the OpenAI client) report
+// (`prompt_tokens`) and Gemini (`promptTokenCount`) report
 // the whole prompt and the cached part as a breakdown of it. Adding the cache term on top of those
 // billed every cached token at 1.1x instead of 0.1x.
 export function inputIncludesCache(provider: string): boolean {
