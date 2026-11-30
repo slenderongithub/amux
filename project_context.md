@@ -194,7 +194,10 @@ in one disappears from the others (the core answers by id; a second answer gets 
    - the server: started in the sandbox (network off, localhost on) with `PORT`, it must answer
      within 10 s, serve the site's `index.html` at `/` and answer the routes the task names;
    - the seams: the page's `fetch` paths against the server's routes;
-   - when deployment was asked for: run steps in the README.
+   - when deployment was asked for: run steps in the README;
+   - the project's own tests (package.json's `test` script, `verify.ts testCheck`), when they passed
+     at the start of the task: run beside its first model call, again at `finish`, and a failure is
+     a must (the PASS_TO_PASS check: tests that already failed aren't the agent's to fix).
    A split task's server and deploy checks follow its own part (`ownPart`); the look and the name
    follow the whole request. Failures go back as the next turn, naming file and fix, three times.
    After that, a must failure leaves the task `unverified`, and quality failures are shown with the

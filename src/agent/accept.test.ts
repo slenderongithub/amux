@@ -210,3 +210,21 @@ test("the acceptance checks' file list never goes into a directory filegraph.ts 
   for (const f of ["src/a.js", "niti-desktop/src/b.js", "coverage/c.js", "target/d.js"]) writeFileSync(join(root, f), "");
   expect(projectFiles(root, [".js"])).toEqual(["src/a.js"]);
 });
+
+test("tests that passed when the task started and fail now are a must-fix, with the failure", async () => {
+  const root = mkdtempSync(join(tmpdir(), "niti-accept-"));
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "x", type: "module", scripts: { test: "node --test" } }));
+  writeFileSync(join(root, "sum.js"), "export const sum = (a, b) => a + b;\n");
+  writeFileSync(join(root, "sum.test.js"), 'import { test } from "node:test";\nimport assert from "node:assert";\nimport { sum } from "./sum.js";\ntest("adds", () => assert.equal(sum(2, 3), 5));\n');
+  const tests = { name: "npm test", command: "npm", args: ["test"] };
+  const green = await acceptWork(root, { task: "fix the sum", written: ["sum.js"], tests });
+  expect(green.checks.find((c) => c.name === "the project's tests still pass")?.ok).toBe(true);
+  writeFileSync(join(root, "sum.js"), "export const sum = (a, b) => a - b;\n");
+  const red = await acceptWork(root, { task: "fix the sum", written: ["sum.js"], tests });
+  const c = red.checks.find((x) => x.name === "the project's tests still pass")!;
+  expect(c.ok).toBe(false);
+  expect(c.grade).toBe("must");
+  expect(c.detail).toContain("`npm test` passed before you started and fails now");
+  // Without a baseline (none, or the tests already failed), nothing is asked of them.
+  expect((await acceptWork(root, { task: "fix the sum", written: ["sum.js"] })).checks.some((x) => x.name === "the project's tests still pass")).toBe(false);
+});

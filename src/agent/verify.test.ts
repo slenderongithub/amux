@@ -102,3 +102,37 @@ test("a long failing check keeps its end, where test runners print the failure",
   expect(v.report).toContain("FAILED: the real failure");
   expect(v.report.length).toBeLessThan(4_600);
 });
+
+test("the project's test command: package.json's test script through its package manager, never npm's placeholder", async () => {
+  const { testCheck } = await import("./verify.ts");
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = (scripts: Record<string, string> | undefined, lock?: string) => {
+    const root = mkdtempSync(join(tmpdir(), "niti-tests-"));
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "x", ...(scripts ? { scripts } : {}) }));
+    if (lock) writeFileSync(join(root, lock), "");
+    return root;
+  };
+  expect(testCheck(dir({ test: "node --test" }))?.name).toBe("npm test");
+  expect(testCheck(dir({ test: "vitest run" }, "pnpm-lock.yaml"))?.name).toBe("pnpm test");
+  expect(testCheck(dir({ test: "bun test" }, "bun.lock"))?.args).toEqual(["run", "test"]);
+  expect(testCheck(dir({ test: 'echo "Error: no test specified" && exit 1' }))).toBeUndefined();
+  expect(testCheck(dir(undefined))).toBeUndefined();
+  expect(testCheck(mkdtempSync(join(tmpdir(), "niti-tests-")))).toBeUndefined();
+});
+
+test("tests count as the baseline only when they pass before the work starts", async () => {
+  const { greenTests } = await import("./verify.ts");
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const project = (body: string) => {
+    const root = mkdtempSync(join(tmpdir(), "niti-tests-"));
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "x", type: "module", scripts: { test: "node --test" } }));
+    writeFileSync(join(root, "a.test.js"), `import { test } from "node:test";\nimport assert from "node:assert";\ntest("a", () => { ${body} });\n`);
+    return root;
+  };
+  expect((await greenTests(project("assert.equal(1, 1);")))?.name).toBe("npm test");
+  expect(await greenTests(project("assert.equal(1, 2);"))).toBeUndefined();
+});

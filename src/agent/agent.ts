@@ -30,7 +30,7 @@ import { LocalProvider, type TurnOptions } from "../local/provider.ts";
 import { getInstalled } from "../local/store.ts";
 import { createHash } from "node:crypto";
 import { defaultSettings, type RuntimeSettings } from "../settings.ts";
-import { runChecks, checkSurface, enforcerFiles, taskEditsCheckFile, failureMessage, type Check, type CheckRole } from "./verify.ts";
+import { runChecks, checkSurface, enforcerFiles, taskEditsCheckFile, failureMessage, greenTests, type Check, type CheckRole } from "./verify.ts";
 import { parseTodos, renderTodos, todoAck, type TodoItem } from "./todo.ts";
 import { acceptMessage, acceptWork, isIntegration } from "./accept.ts";
 import { withBriefs } from "./briefs.ts";
@@ -646,6 +646,9 @@ export class Agent {
     // loaded (runtime.ts learnContext), and before that this is the catalog's guess. Sizing tool
     // results by the guess (16k) against a server holding 8k overflowed the next request.
     let context = contextWindow(this.config.provider, this.config.model);
+    // Whether the project's tests pass before any of this task's work: run beside the first model
+    // call and awaited before its tools, so the baseline is the untouched project.
+    const testsAtStart = protocol ? greenTests(this.root, this.sandbox, this.signal()) : Promise.resolve(undefined);
     let warned = false;
     let quotaWarned = false;
     let verifyRounds = 0;
@@ -665,7 +668,7 @@ export class Agent {
     // niti's acceptance checks run on the agent's behalf. "done": they pass (must-fixes, at least);
     // "sent": the failures went back as the next turn; "none": nothing to check, or out of rounds.
     const checkFor = async (final: boolean): Promise<"done" | "sent" | "none"> => {
-      const a = await acceptWork(this.root, { task, written: [...(ctx.written ?? [])], sandbox: this.sandbox, signal: this.signal() });
+      const a = await acceptWork(this.root, { task, written: [...(ctx.written ?? [])], sandbox: this.sandbox, signal: this.signal(), tests: await testsAtStart });
       if (!a.checks.length) return final ? "done" : "none";
       const failing = a.checks.filter((c) => !c.ok);
       this.bus.publish({ agentId: id, type: failing.length ? "warning" : "thought", protocol: "checks", checks: a.checks.map((c) => ({ name: c.name, ok: c.ok, detail: c.detail, grade: c.grade })), payload: failing.length ? `checked the work: ${failing.length} of ${a.checks.length} checks fail — ${failing.map((c) => c.name).join("; ")}` : `checked the work: all ${a.checks.length} checks pass`, time: Date.now() });
@@ -705,6 +708,7 @@ export class Agent {
           // (a forced turn could otherwise pick it again and again).
           const tools = protocol && (ctx.todoCalls ?? 0) > 0 && !acted ? this.buildTools(allowed, ctx).filter((t) => t.name !== "todo") : this.buildTools(allowed, ctx);
           const reply = await this.fitting(turns, ctx, () => (protocol ? this.localTurn(turns, tools, onDelta, i === 0 || rejected > 0) : this.send(turns, tools, onDelta)));
+          if (i === 0) await testsAtStart;
           // Under the protocol a reply with no call is either refused (and must not reach the chat)
           // or never happens; finish's summary is published where it's read, below.
           if (reply.text && !(protocol && reply.toolCalls.length === 0)) {
@@ -793,7 +797,7 @@ export class Agent {
             // server) — see accept.ts. Failures go back as the next turn, three times; then a must
             // failure leaves the task unverified, and quality ones are shown with the finished task.
             if (protocol && (ctx.wrote || isIntegration(task))) {
-              const a = await acceptWork(this.root, { task, written: [...(ctx.written ?? [])], sandbox: this.sandbox, signal: this.signal() });
+              const a = await acceptWork(this.root, { task, written: [...(ctx.written ?? [])], sandbox: this.sandbox, signal: this.signal(), tests: await testsAtStart });
               const failing = a.checks.filter((c) => !c.ok);
               if (a.checks.length) {
                 this.bus.publish({ agentId: id, type: failing.length ? "warning" : "thought", protocol: "checks", checks: a.checks.map((c) => ({ name: c.name, ok: c.ok, detail: c.detail, grade: c.grade })), payload: failing.length ? `checked the work: ${failing.length} of ${a.checks.length} checks fail — ${failing.map((c) => c.name).join("; ")}` : `checked the work: all ${a.checks.length} checks pass`, time: Date.now() });

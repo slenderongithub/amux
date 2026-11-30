@@ -48,6 +48,33 @@ export function detectChecks(root = process.cwd()): Check[] {
   return [];
 }
 
+// The project's own test command, when it has one niti can run without guessing: package.json's
+// "test" script, through the project's package manager. Not npm init's placeholder, which fails.
+export function testCheck(root: string): Check | undefined {
+  if (!existsSync(join(root, "package.json"))) return undefined;
+  const test = packageScripts(root)?.test;
+  if (typeof test !== "string" || !test.trim() || /no test specified/i.test(test)) return undefined;
+  const has = (f: string) => existsSync(join(root, f));
+  // `bun test` is Bun's own runner, not the script: the script is `bun run test`.
+  if (has("bun.lock") || has("bun.lockb")) return { name: "bun run test", command: "bun", args: ["run", "test"] };
+  const runner = has("pnpm-lock.yaml") ? "pnpm" : has("yarn.lock") ? "yarn" : "npm";
+  return { name: `${runner} test`, command: runner, args: ["test"] };
+}
+
+// That command, if the project's tests pass right now; undefined if there are none, they fail, or
+// they couldn't be run. A local task that leaves tests which passed when it started failing isn't
+// done (accept.ts) — the regression check SWE-bench calls PASS_TO_PASS. Only tests that passed
+// before: one that already failed was never the agent's to fix, unless the task says so.
+export async function greenTests(root: string, sandbox = false, signal?: AbortSignal): Promise<Check | undefined> {
+  const c = testCheck(root);
+  if (!c) return undefined;
+  try {
+    return (await runChecks(root, [c], sandbox, signal)).ok ? c : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // `verify:` from agents.yaml — a list of command lines, split on whitespace like the shell tool's
 // fallback. ponytail: no quote handling; a check that needs quoting can live in a package script,
 // which is where a check that complicated belongs anyway.

@@ -461,3 +461,17 @@ test("local: an agent that wrote its files and then only verifies is finished by
   expect(checks[0]).toContain("niti checks the work instead of waiting for finish");
   expect(checks[1]).toContain("all");
 });
+
+test("local: work that breaks a test which passed when the task started is sent back with the failure", async () => {
+  const root = mkdtempSync(join(tmpdir(), "niti-profile-"));
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "x", type: "module", scripts: { test: "node --test" } }));
+  writeFileSync(join(root, "sum.js"), "export const sum = (a, b) => a + b;\n");
+  writeFileSync(join(root, "sum.test.js"), 'import { test } from "node:test";\nimport assert from "node:assert";\nimport { sum } from "./sum.js";\ntest("adds", () => assert.equal(sum(2, 3), 5));\n');
+  const seen = { tools: [] as string[][], formats: [] as (string | undefined)[], turns: [] as Turn[][] };
+  const write = (body: string) => () => ({ text: "", toolCalls: [{ id: crypto.randomUUID(), name: "write_file", input: { path: "sum.js", content: body } }] });
+  const p = scripted([write("export const sum = (a, b) => a - b;\nexport const twice = (a) => sum(a, a);\n"), () => finishCall(), write("export const sum = (a, b) => a + b;\nexport const twice = (a) => sum(a, a);\n"), () => finishCall()], seen);
+  const r = await new Agent({ ...localCfg, allowedTools: ["write_file"] }, p, new Bus(), { root }).runDetailed("add a twice helper to sum.js");
+  const sentBack = seen.turns.flat().filter((t): t is Extract<Turn, { role: "user" }> => t.role === "user").map((t) => t.text).find((t) => t.includes("passed before you started"));
+  expect(sentBack).toContain("`npm test` passed before you started and fails now");
+  expect(r.outcome).toBe("done");
+});

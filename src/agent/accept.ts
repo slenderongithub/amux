@@ -14,6 +14,7 @@ import { createConnection, createServer } from "node:net";
 import { dirname, extname, join, normalize } from "node:path";
 import { wrap } from "../sandbox.ts";
 import { IGNORE } from "../graph/filegraph.ts";
+import { runChecks, type Check } from "./verify.ts";
 
 export interface AcceptCheck {
   name: string; // what was checked, in a few words ("linked files exist")
@@ -32,6 +33,7 @@ export interface AcceptInput {
   written: string[]; // project-relative paths this run wrote
   sandbox?: boolean;
   signal?: AbortSignal;
+  tests?: Check; // the project's test command, which passed when the task started (verify.ts greenTests)
 }
 
 // The task as planned: what the scheduler appends after it (teammates' outputs) is not this task's
@@ -433,6 +435,14 @@ export async function acceptWork(root: string, input: AcceptInput): Promise<Acce
     const text = readme ? (read(root, readme) ?? "") : "";
     const steps = /npm (start|run)|node \S+|python3? \S+|docker (build|run)|bun (run|start)|npx /i.test(text);
     checks.push({ name: "run and deploy steps in the README", ok: steps, grade: "quality", detail: steps ? undefined : `${readme ? `${readme} doesn't say how to run it` : "There's no README.md"}. Write how to install, run (e.g. \`npm install && npm start\`) and deploy it.` });
+  }
+
+  // The tests that passed before the work began still pass. Gemma 4 12B finished a reservations
+  // feature with the project's own sell test failing ("Cannot access 'available' before
+  // initialization"): it never ran it, and nothing else did.
+  if (input.tests) {
+    const r = await runChecks(root, [input.tests], input.sandbox ?? false, input.signal);
+    checks.push({ name: "the project's tests still pass", ok: r.ok, grade: "must", detail: r.ok ? undefined : `\`${input.tests.name}\` passed before you started and fails now. Fix the code so they pass again (change a test only if the task changes what it checks):\n${r.report}` });
   }
 
   return { ok: checks.every((c) => c.ok), checks };
