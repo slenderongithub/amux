@@ -1,4 +1,4 @@
-import type { MessageKind, TaskStatus } from "./types";
+import type { TaskStatus } from "./types";
 
 // Agent identity, the TUI's rule (tui/internal/theme/theme.go:285-292): by roster position, never
 // by name — a colour cycling through the theme's six agent colours (never red) and a glyph avatar.
@@ -27,24 +27,6 @@ export function statusColor(s: AgentStatus | TaskStatus | string): string {
       return "var(--info)";
     default:
       return "var(--muted-foreground)";
-  }
-}
-
-export function messageColor(kind: MessageKind | string): string {
-  switch (kind) {
-    case "question":
-      return "var(--warning)";
-    case "answer":
-      return "var(--success)";
-    case "handoff":
-    case "artifact":
-      return "var(--info)";
-    case "review":
-      return "var(--pink)";
-    case "note":
-      return "var(--agent-6)";
-    default:
-      return "var(--primary)";
   }
 }
 

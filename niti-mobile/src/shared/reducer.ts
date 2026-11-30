@@ -652,21 +652,6 @@ export function steerTarget(s: SessionState, focused?: string): string | undefin
   return working ?? s.leadId ?? s.order[0];
 }
 
-export function workingAgents(s: SessionState): string[] {
-  return s.order.filter((id) => s.agents[id]?.status === "working");
-}
-
-// The agent nearest its context limit, for the header's ctx meter.
-export function deepestContext(s: SessionState): { id: string; pct: number } | undefined {
-  let best: { id: string; pct: number } | undefined;
-  for (const id of s.order) {
-    const a = s.agents[id]!;
-    const pct = a.ctxLimit ? Math.min(100, Math.round((a.usage.lastInput * 100) / a.ctxLimit)) : 0;
-    if (!best || pct > best.pct) best = { id, pct };
-  }
-  return best;
-}
-
 export function taskCounts(tasks: Task[]) {
   const c = { total: tasks.length, done: 0, running: 0, failed: 0, pending: 0 };
   for (const t of tasks) {

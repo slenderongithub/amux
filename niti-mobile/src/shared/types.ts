@@ -255,51 +255,6 @@ type ServerEventBody =
 
 export type ServerEvent = ServerEventBody & { seq: number; time: number };
 
-export interface CommandInfo {
-  name: string;
-  description: string;
-}
-
-export interface CommandResult {
-  ok: boolean;
-  message: string;
-  view?: string;
-  error?: string;
-}
-
-export interface Stats {
-  perDay: { date: string; tokens: number; msgs: number }[];
-  perModel: { name: string; inTokens: number; outTokens: number; msgs: number; usd: number; priced: boolean }[];
-  sessions: number;
-  inTokens: number;
-  outTokens: number;
-  longestSessionMs: number;
-  totalUsd: number;
-  costComplete: boolean;
-}
-
-export interface FileGraph {
-  nodes: { id: string; label: string; group: string }[];
-  edges: { from: string; to: string }[];
-}
-
-export interface Providers {
-  byok: { id: string; label: string }[];
-  local: { id: string; label: string }[];
-  login: { id: string; label: string }[];
-}
-
-export interface Credential {
-  provider: string;
-  type: "api" | "oauth" | "local";
-}
-
-export interface Checkpoint {
-  id: number;
-  path: string;
-  createdAt: number;
-}
-
 export interface SessionRow {
   id: string;
   agentId: string;
@@ -311,8 +266,6 @@ export interface SessionRow {
   createdAt: number;
   updatedAt: number;
 }
-
-export type WorktreeStatus = { active: false } | { active?: undefined; path: string; branch: string; diffStat: string };
 
 // --- local models (src/local/*) ---------------------------------------------------------------
 
@@ -356,45 +309,7 @@ export interface CatalogModel {
   pick?: { quant: string; fit: Fit };
   installed: string[];
 }
-export interface ModelDetail extends CatalogModel {
-  readme: string;
-  fits: Record<string, Fit>;
-}
-export interface CatalogResult {
-  models: CatalogModel[];
-  offline?: boolean;
-  error?: string;
-}
 export type SortKey = "downloads" | "likes" | "trendingScore" | "lastModified";
-export interface CatalogQuery {
-  tab: "recommended" | "all";
-  q?: string;
-  sort?: SortKey;
-  tools?: boolean;
-  fits?: boolean;
-  size?: "small" | "medium" | "large";
-  format?: ModelFormat | "any";
-}
-export interface InstalledModel {
-  id: string;
-  repo: string;
-  quant: string;
-  format?: ModelFormat;
-  path?: string; // added from elsewhere on this Mac: its files stay there
-  source?: string;
-  files: string[];
-  bytes: number;
-  params?: number;
-  architecture?: string;
-  contextLength?: number;
-  tools?: boolean;
-  thinking?: boolean;
-  license?: string;
-  installedAt: number;
-  lastUsed?: number;
-  toolFormat?: "native" | "generic" | "none";
-  probe?: ModelProbe;
-}
 
 // What niti's one-time check found out about a local model (src/local/probe.ts).
 export interface ModelProbe {
@@ -412,13 +327,6 @@ export interface ModelProbe {
   notes: string[];
 }
 
-// Whether a team's local models fit in memory together (POST /local/team-fit).
-export interface TeamFit {
-  together: boolean;
-  need: number;
-  budget: number;
-  models: { id: string; need: number }[];
-}
 export type DownloadState = "queued" | "downloading" | "verifying" | "done" | "error" | "cancelled";
 export interface DownloadProgress {
   id: string;
@@ -444,30 +352,4 @@ export interface RuntimeStatus {
   ctx?: number;
   slots?: number;
   error?: string;
-}
-export interface LocalDevice {
-  device: { totalMemory: number; gpuBudget: number; appleSilicon: boolean; chip: string };
-  modelsDir: string;
-  diskUsage: number;
-  runtimeAvailable: boolean;
-  mlx: { supported: boolean; installed: boolean; installing: boolean; bytes?: number };
-  runtime: RuntimeStatus[];
-}
-
-// A model already on this Mac (LM Studio's folder, the Hugging Face cache) niti can add in place.
-export interface FoundModel {
-  id: string;
-  repo: string;
-  quant: string;
-  format: ModelFormat;
-  path: string;
-  files: string[];
-  bytes: number;
-  source: string;
-  params?: number;
-  contextLength?: number;
-  architecture?: string;
-  tools?: boolean;
-  thinking?: boolean;
-  added: boolean;
 }
