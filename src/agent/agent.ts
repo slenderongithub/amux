@@ -1492,7 +1492,7 @@ export class Agent {
   // usage figure describes a history that no longer exists, so only the fixed ceiling applies.
   private resultBudgetFor(reply: { usage?: Usage; toolCalls: ToolCall[] }, context: number, compacted: boolean): number | undefined {
     if (compacted || !reply.usage) return undefined;
-    return resultBudgetChars(this.contextFill(reply.usage) + reply.usage.outputTokens, context, this.profile.compactRatio, reply.toolCalls.length);
+    return resultBudgetChars(this.contextFill(reply.usage) + reply.usage.outputTokens, context, this.profile.compactRatio, reply.toolCalls.length, this.profile.charsPerToken);
   }
 
   // Bound one tool result before it enters the history (where it is re-sent on every later turn),

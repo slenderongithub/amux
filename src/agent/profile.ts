@@ -23,6 +23,7 @@ export interface Profile {
   warnRatio: number; // "context n% full" heads-up
   compactRatio: number; // auto-compact past this fraction of the window
   maxResultChars: number; // one tool result's ceiling, however much room is left
+  charsPerToken: number; // what a tool result is assumed to cost when sized to the room left
   maskHighWater: number; // characters of old tool output before a masking pass
   dropTools: string[]; // built-in tools left out of the list
   mcpBlanket: boolean; // whether `mcp` in allowedTools grants every MCP tool
@@ -63,6 +64,7 @@ export const STANDARD: Profile = {
   warnRatio: 0.85,
   compactRatio: 0.95,
   maxResultChars: 60_000,
+  charsPerToken: 3,
   maskHighWater: 30_000,
   dropTools: [],
   mcpBlanket: true,
@@ -105,6 +107,9 @@ export const LOCAL: Profile = {
   warnRatio: 0.65,
   compactRatio: 0.75,
   maxResultChars: 16_000,
+  // Code read with line numbers is dense: Gemma 4 spent ~1.9 characters a token on it (each digit
+  // of a line number is a token). Sized at 3, one read of a large file overflowed an 8k window.
+  charsPerToken: 2,
   maskHighWater: 12_000,
   dropTools: ["list_dir", "repo_map", "hover"],
   mcpBlanket: false,

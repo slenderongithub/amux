@@ -136,11 +136,11 @@ export function promptTokens(provider: string, u: Usage): number {
 
 // Characters each of this turn's `calls` tool results may occupy: what is left below `ratio` of the
 // window after the request that just returned and the reply it produced, shared between the calls.
-export function resultBudgetChars(usedTokens: number, context: number, ratio: number, calls: number): number {
+export function resultBudgetChars(usedTokens: number, context: number, ratio: number, calls: number, charsPerToken = CHARS_PER_TOKEN): number {
   if (context <= 0) return MAX_RESULT_CHARS;
   const room = context * ratio - usedTokens;
   const share = Math.max(MIN_RESULT_TOKENS, room / Math.max(1, calls));
-  return Math.min(MAX_RESULT_CHARS, Math.floor(share * CHARS_PER_TOKEN));
+  return Math.min(MAX_RESULT_CHARS, Math.floor(share * charsPerToken));
 }
 
 // Keep the start and the end, drop the middle, and say so. The end is kept because it is where a

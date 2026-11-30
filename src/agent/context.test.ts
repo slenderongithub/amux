@@ -129,6 +129,9 @@ test("a result's budget shrinks with the room left below the compaction line", (
   expect(resultBudgetChars(990_000, 1_000_000, 0.95, 1)).toBe(3_000);
   // Unknown window: no dynamic sizing, only the ceiling.
   expect(resultBudgetChars(500_000, 0, 0.95, 1)).toBe(MAX_RESULT_CHARS);
+  // A local model counts 2 characters a token (line-numbered code is dense): Gemma's 8k window,
+  // 1,703 tokens used, one read → ~4.4k tokens left below 75%, about 8.9k characters, not 13.3k.
+  expect(resultBudgetChars(1_703, 8_192, 0.75, 1, 2)).toBe(8_882);
 });
 
 test("promptTokens counts the cached part for Anthropic, whose input_tokens excludes it", () => {

@@ -20,12 +20,13 @@ test("models on this Mac get the local profile; cloud and custom endpoints the s
   expect(profileFor({ provider: "anthropic" })).toBe(STANDARD);
   expect(profileFor({ provider: "custom" })).toBe(STANDARD);
   expect(profileFor({ provider: "custom", profile: "local" })).toBe(LOCAL);
+  expect(LOCAL.charsPerToken).toBeLessThan(STANDARD.charsPerToken); // small windows size results conservatively
   expect(profileFor({ provider: "local", profile: "standard" })).toBe(STANDARD);
 });
 
 test("the standard profile is exactly what every agent had before profiles", () => {
   expect(STANDARD.guidance).toBe(TOOL_GUIDANCE);
-  expect(STANDARD).toMatchObject({ warnRatio: 0.85, compactRatio: 0.95, maxResultChars: 60_000, maskHighWater: 30_000, dropTools: [], mcpBlanket: true, forks: true, textToolCalls: false, jsonAsks: false });
+  expect(STANDARD).toMatchObject({ warnRatio: 0.85, compactRatio: 0.95, maxResultChars: 60_000, charsPerToken: 3, maskHighWater: 30_000, dropTools: [], mcpBlanket: true, forks: true, textToolCalls: false, jsonAsks: false });
   expect(STANDARD.repeatGuard).toBeUndefined();
   expect(capInstructions("x".repeat(100_000), STANDARD.instructionsMax).length).toBe(100_000);
 });
