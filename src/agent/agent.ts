@@ -34,7 +34,7 @@ import { runChecks, checkSurface, enforcerFiles, taskEditsCheckFile, failureMess
 import { parseTodos, renderTodos, todoAck, type TodoItem } from "./todo.ts";
 import { acceptMessage, acceptWork, isIntegration } from "./accept.ts";
 import { withBriefs } from "./briefs.ts";
-import { editDiagnostics, wholeFileHint, compileCheck, type DiagMemory } from "./feedback.ts";
+import { editDiagnostics, wholeFileHint, compileCheck, importCheck, type DiagMemory } from "./feedback.ts";
 import { parsePatch, applyChunks, minimalEdit, PatchError, unwrapPatch } from "../tools/patch.ts";
 import { Background } from "../tools/background.ts";
 import { runHooks, MAX_STOP_BLOCKS, type Hooks, type HookResult } from "./hooks.ts";
@@ -2047,10 +2047,11 @@ export class Agent {
         // After the event: the transcript shows the write as soon as it lands, not after the
         // language server has had its say. Appended past admit's cap, so the cap can't cut it off.
         if (this.lsp?.clientFor(safePath(this.root, writeRel, true)) && !outside && after !== undefined) {
-          return this.admit(call, output, ctx) + (await editDiagnostics(this.lsp, safePath(this.root, writeRel), writeRel, (ctx.diagnostics ??= new Map()), this.profile.editDiagnostics));
+          return this.admit(call, output, ctx) + (await editDiagnostics(this.lsp, safePath(this.root, writeRel), writeRel, (ctx.diagnostics ??= new Map()), this.profile.editDiagnostics)) + (outside ? "" : importCheck(this.root, writeRel, after));
         }
-        // No language server for it: Bun's transpiler still catches what won't compile.
-        if (after !== undefined) return this.admit(call, output, ctx) + compileCheck(writeRel, after);
+        // No language server for it: Bun's transpiler still catches what won't compile, and a
+        // name imported that its module doesn't export (feedback.ts importCheck).
+        if (after !== undefined) return this.admit(call, output, ctx) + (compileCheck(writeRel, after) || (outside ? "" : importCheck(this.root, writeRel, after)));
       }
       return this.admit(call, output, ctx);
     } catch (err) {

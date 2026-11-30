@@ -178,3 +178,39 @@ test("without a language server, a JS or TS file that won't compile says so righ
   expect(lastResult(seen)).toContain("src/total.js won't compile");
   expect(lastResult(seen)).toContain("src/total.js:3:10");
 });
+
+test("a JS module importing a name its source doesn't export is caught, both ways, after the write", async () => {
+  const { importCheck } = await import("./feedback.ts");
+  const { mkdirSync } = await import("node:fs");
+  const root = mkdtempSync(join(tmpdir(), "niti-fb-"));
+  mkdirSync(join(root, "src/lib"), { recursive: true });
+  writeFileSync(join(root, "src/store.js"), "export function getRecord(id) {}\nexport function allRecords() {}\n");
+  writeFileSync(join(root, "src/service.js"), 'import { getRecord } from "./store.js";\nexport function sell() {}\nexport default 1;\n');
+  // Gemma's mistake: the store's function imported from the service.
+  const report = 'import { getRecord, sell as s } from "./service.js";\nimport svc from "./service.js";\n';
+  const out = importCheck(root, "src/report.js", report);
+  expect(out).toContain("src/report.js imports getRecord from ./service.js, which exports default, sell");
+  expect(out).not.toContain("imports sell");
+  // The other way: an edit that renames an export others still import.
+  writeFileSync(join(root, "src/report.js"), 'import { sell } from "./service.js";\n');
+  const renamed = importCheck(root, "src/service.js", 'export function sellItem() {}\n');
+  expect(renamed).toContain("src/report.js imports sell from src/service.js, which now exports sellItem");
+  // Clean, and the cases it can't know: a re-export followed, CommonJS, TypeScript, a missing file.
+  writeFileSync(join(root, "src/lib/index.js"), 'export * from "../store.js";\n');
+  expect(importCheck(root, "src/a.js", 'import { allRecords } from "./lib/index.js";\nimport { sell } from "./service.js";\n')).toBe("");
+  expect(importCheck(root, "src/b.js", 'import { nope } from "./lib/index.js";\n')).toContain("imports nope from ./lib/index.js");
+  writeFileSync(join(root, "src/cjs.js"), "module.exports = { x: 1 };\n");
+  expect(importCheck(root, "src/c.js", 'import { x } from "./cjs.js";\n')).toBe("");
+  expect(importCheck(root, "src/d.ts", 'import { nope } from "./store.js";\n')).toBe("");
+  expect(importCheck(root, "src/e.js", 'import { nope } from "./gone.js";\nimport { y } from "pkg";\n')).toBe("");
+});
+
+test("an agent's write that imports a missing name is told so in the write's result", async () => {
+  const root = mkdtempSync(join(tmpdir(), "niti-fb-"));
+  writeFileSync(join(root, "store.js"), "export function getRecord() {}\n");
+  writeFileSync(join(root, "service.js"), "export function sell() {}\n");
+  const seen: Turn[][] = [];
+  await new Agent(cfg, scripted([{ name: "write_file", input: { path: "report.js", content: 'import { getRecord } from "./service.js";\nexport const r = 1;\n' } }], seen), new Bus(), { root }).run("go");
+  expect(lastResult(seen)).toStartWith("wrote report.js");
+  expect(lastResult(seen)).toContain("report.js imports getRecord from ./service.js, which exports sell");
+});

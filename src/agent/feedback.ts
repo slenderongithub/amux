@@ -7,7 +7,10 @@
 // Only errors: warnings and hints on every edit are noise a model will try to "fix". Only what is
 // new: a file that already had three errors before the agent touched it would otherwise repeat
 // them under every edit, and the model would start fixing code the task never asked it to touch.
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { posix } from "node:path";
 import type { LspRegistry } from "../lsp/registry.ts";
+import { projectFiles } from "./accept.ts";
 
 type Diag = { line: number; column: number; severity: string; message: string };
 
@@ -102,4 +105,106 @@ function twiceDeclared(rel: string, content: string): string {
     first.set(name, i + 1);
   }
   return "";
+}
+
+// --- Imports that name what isn't exported --------------------------------------------------------
+//
+// `import { getRecord } from "./service.js"` when service.js has no such export: Node refuses to load
+// the whole module ("does not provide an export named"), and so every module that imports it. With no
+// language server nothing says so until the code runs, and a test that never loads that file stays
+// green. Gemma 4 12B lost the reservations task this way: report.js imported getRecord from the
+// service, not the store. Checked both ways after a write: the names the file imports, and the names
+// other files import from it (an edit that drops or renames an export).
+//
+// Plain JavaScript modules only. TypeScript's type-only exports vanish from Bun's scan, so a check
+// there would be wrong; TypeScript projects get a language server for this. A target that is
+// CommonJS, or re-exports a module the check can't read, is skipped rather than guessed at.
+const JS_MODULE = /\.(m?js|jsx)$/;
+const MAX_IMPORT_PROBLEMS = 5;
+
+type Imported = { names: string[]; spec: string };
+
+// The relative imports of a module and the names each takes (`default` for a default import).
+// Namespace imports take no names, so there is nothing to check.
+function importsOf(content: string): Imported[] {
+  const out: Imported[] = [];
+  const re = /\b(?:import\s+(?:([\w$]+)\s*,?\s*)?(?:\{([^}]*)\})?|export\s*\{([^}]*)\})\s*from\s*["'](\.{1,2}\/[^"']+)["']/g;
+  for (const m of content.matchAll(re)) {
+    const names = (m[2] ?? m[3] ?? "")
+      .split(",")
+      .map((n) => n.trim().split(/\s+as\s+/)[0]!.trim())
+      .filter((n) => n && !n.startsWith("type ") && n !== "type");
+    if (m[1] && m[1] !== "type") names.push("default");
+    if (names.length) out.push({ names, spec: m[4]! });
+  }
+  return out;
+}
+
+// The project file an import specifier names, as Node resolves a relative ESM import: the exact path.
+function resolveFrom(root: string, from: string, spec: string): string | undefined {
+  const rel = posix.normalize(posix.join(posix.dirname(from), spec));
+  if (rel.startsWith("..") || !JS_MODULE.test(rel)) return undefined;
+  try {
+    return statSync(`${root}/${rel}`).isFile() ? rel : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// What a module exports, following `export * from` through relative files. Undefined when that
+// can't be known: CommonJS, a parse error, a re-export from a package or a file that isn't there.
+function exportsOf(root: string, rel: string, content: string | undefined, depth = 0): Set<string> | undefined {
+  try {
+    const text = content ?? readFileSync(`${root}/${rel}`, "utf8");
+    if (!/^\s*export\b/m.test(text)) return undefined;
+    const names = new Set(new Bun.Transpiler({ loader: rel.endsWith(".jsx") ? "jsx" : "js" }).scan(text).exports);
+    for (const m of text.matchAll(/^\s*export\s*\*\s*from\s*["']([^"']+)["']/gm)) {
+      const next = m[1]!.startsWith(".") ? resolveFrom(root, rel, m[1]!) : undefined;
+      const more = next && depth < 3 ? exportsOf(root, next, undefined, depth + 1) : undefined;
+      if (!more) return undefined;
+      for (const n of more) if (n !== "default") names.add(n);
+    }
+    return names;
+  } catch {
+    return undefined;
+  }
+}
+
+const listed = (names: Set<string>) => {
+  const all = [...names].sort();
+  return all.length > 12 ? `${all.slice(0, 12).join(", ")}, …` : all.join(", ") || "nothing";
+};
+
+// "" when every name imported to or from the file just written exists.
+export function importCheck(root: string, rel: string, content: string): string {
+  if (!JS_MODULE.test(rel) || !existsSync(root)) return "";
+  const problems: string[] = [];
+  // What this file takes from others.
+  for (const { names, spec } of importsOf(content)) {
+    const target = resolveFrom(root, rel, spec);
+    const has = target && exportsOf(root, target, undefined);
+    if (!has) continue;
+    const missing = names.filter((n) => !has.has(n));
+    if (missing.length) problems.push(`${rel} imports ${missing.join(", ")} from ${spec}, which exports ${listed(has)}`);
+  }
+  // What others take from this file.
+  const mine = exportsOf(root, rel, content);
+  if (mine) {
+    for (const other of projectFiles(root, [".js", ".mjs", ".jsx"], 200)) {
+      if (other === rel || problems.length >= MAX_IMPORT_PROBLEMS) continue;
+      let text: string;
+      try {
+        text = readFileSync(`${root}/${other}`, "utf8");
+      } catch {
+        continue;
+      }
+      for (const { names, spec } of importsOf(text)) {
+        if (resolveFrom(root, other, spec) !== rel) continue;
+        const missing = names.filter((n) => !mine.has(n));
+        if (missing.length) problems.push(`${other} imports ${missing.join(", ")} from ${rel}, which now exports ${listed(mine)}`);
+      }
+    }
+  }
+  if (!problems.length) return "";
+  return `\n\n[niti: Node won't load a module that imports a name its source doesn't export:\n${problems.slice(0, MAX_IMPORT_PROBLEMS).map((p) => `- ${p}`).join("\n")}]`;
 }
