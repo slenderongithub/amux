@@ -175,3 +175,39 @@ test("a reply stopped at max_tokens is flagged truncated", async () => {
   withStub(p, { ...reply([{ type: "text", text: "all" }]), stop_reason: "end_turn" });
   expect((await p.send("s", [{ role: "user", text: "x" }], [])).truncated).toBe(false);
 });
+
+// Claude 5.x preserved thinking: a thinking block whose prefix changed fails Anthropic's prefix check.
+test("a request refused for a thinking block bound to another conversation is retried without thinking, and the history keeps it out", async () => {
+  const p = new AnthropicProvider("claude-fable-5-2", "k");
+  const sent: any[] = [];
+  let n = 0;
+  (p as unknown as { client: unknown }).client = {
+    messages: {
+      create: async (params: any) => {
+        sent.push(structuredClone(params));
+        if (n++ === 0) throw Object.assign(new Error("messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation."), { status: 400 });
+        return reply([{ type: "text", text: "ok" }]);
+      },
+    },
+  };
+  const raw = [{ type: "thinking", thinking: "plan", signature: "sig" }, { type: "tool_use", id: "t1", name: "read_file", input: { path: "a" } }];
+  const turns: Turn[] = [
+    { role: "user", text: "go" },
+    { role: "assistant", text: "", toolCalls: [{ id: "t1", name: "read_file", input: { path: "a" } }], raw },
+    { role: "tool", results: [{ id: "t1", name: "read_file", output: "x" }] },
+  ];
+  const out = await p.send("SYS", turns, []);
+  expect(out.text).toBe("ok");
+  expect(sent.length).toBe(2);
+  expect(JSON.stringify(sent[1].messages)).not.toContain('"thinking"');
+  expect(JSON.stringify(sent[1].messages)).toContain('"tool_use"');
+  expect((turns[1] as { raw: unknown[] }).raw.map((b: any) => b.type)).toEqual(["tool_use"]); // stays stripped
+});
+
+test("other errors are not retried", async () => {
+  const p = new AnthropicProvider("claude-opus-5-5", "k");
+  let n = 0;
+  (p as unknown as { client: unknown }).client = { messages: { create: async () => (n++, Promise.reject(Object.assign(new Error("overloaded"), { status: 529 }))) } };
+  await expect(p.send("S", [{ role: "user", text: "hi" }], [])).rejects.toThrow("overloaded");
+  expect(n).toBe(1);
+});

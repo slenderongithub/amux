@@ -45,6 +45,23 @@ function blocksToReply(content: Anthropic.ContentBlock[]): ProviderReply {
   return { text, toolCalls, raw: content }; // raw replayed next turn to preserve thinking blocks
 }
 
+// Claude's preserved thinking (Fable 5.x, Mythos, Opus/Sonnet/Haiku 5.5): each thinking block is
+// bound to everything before it — system, tools and every earlier message. Change any of it (a
+// rewritten tool result, a summary in front of kept turns) and the block fails Anthropic's prefix
+// check: a 400 on Fable 5.2, a possible one on the 5.5 models. Anthropic's recovery is to strip the
+// thinking and carry on; dropping it costs the model re-reasoning, not correctness.
+// https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks
+export function stripThinking(content: unknown): unknown {
+  if (!Array.isArray(content)) return content;
+  return content.filter((b) => !(b && typeof b === "object" && ((b as { type?: string }).type === "thinking" || (b as { type?: string }).type === "redacted_thinking")));
+}
+
+// The 400 a failed prefix check (or an unverifiable thinking signature) returns.
+export function isThinkingBindingError(err: unknown): boolean {
+  const e = err as { status?: number; message?: string };
+  return (e?.status === undefined || e.status === 400) && /bound to a different conversation|Invalid `?signature`? in `?thinking`? block/i.test(String(e?.message ?? err));
+}
+
 export class AnthropicProvider implements Provider {
   private client: Anthropic;
   private lastRateLimit?: RateLimit; // captured at the fetch layer → works for streaming too
@@ -83,6 +100,18 @@ export class AnthropicProvider implements Provider {
   }
 
   async send(sysPrompt: string, turns: Turn[], tools: ToolSpec[], onDelta?: OnDelta, signal?: AbortSignal, thinking = true): Promise<ProviderReply> {
+    try {
+      return await this.sendOnce(sysPrompt, turns, tools, onDelta, signal, thinking);
+    } catch (err) {
+      if (!this.native || signal?.aborted || !isThinkingBindingError(err)) throw err;
+      // Strip it from the history itself, not just this request: the same blocks would fail again on
+      // every later turn, each one paying for a refused request first.
+      for (const t of turns) if (t.role === "assistant" && t.raw) t.raw = stripThinking(t.raw);
+      return this.sendOnce(sysPrompt, turns, tools, onDelta, signal, thinking);
+    }
+  }
+
+  private async sendOnce(sysPrompt: string, turns: Turn[], tools: ToolSpec[], onDelta: OnDelta | undefined, signal: AbortSignal | undefined, thinking: boolean): Promise<ProviderReply> {
     let messages: Anthropic.MessageParam[] = turns.map((t) => {
       if (t.role === "user") return { role: "user", content: t.text };
       if (t.role === "assistant") {

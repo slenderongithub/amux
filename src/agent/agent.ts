@@ -1,5 +1,7 @@
 import type { Provider, Turn, ToolResult, ToolSpec, ToolCall, Usage, Reasoning, ProviderReply, OnDelta, RateLimit } from "../providers/provider.ts";
 import { summarizeError } from "../providers/provider.ts";
+import { stripThinking } from "../providers/anthropic.ts";
+import { familyOf } from "./steering.ts";
 import type { Bus } from "../events/bus.ts";
 import type { Approve } from "../approval.ts";
 import type { McpTools } from "../mcp/mcp.ts";
@@ -367,6 +369,14 @@ function withBudgetNote(results: ToolResult[], turn: number, maxTurns: number): 
   if (!note || results.length === 0) return results;
   const last = results[results.length - 1]!;
   return [...results.slice(0, -1), { ...last, output: `${last.output}\n\n${note}` }];
+}
+
+// A replayed assistant turn without its reasoning: Claude's thinking blocks, or the reasoning an
+// OpenAI-compatible gateway (OpenRouter serving Claude) carried beside it.
+function withoutThinking(raw: unknown): unknown {
+  if (Array.isArray(raw)) return stripThinking(raw);
+  if (raw && typeof raw === "object" && "openaiReasoning" in raw) return undefined;
+  return raw;
 }
 
 export type RunOutcome = "done" | "failed" | "exhausted" | "unverified";
@@ -1238,7 +1248,11 @@ export class Agent {
   // send(), so a rate limit is waited out and /cancel interrupts it like any other call.
   private async compact(turns: Turn[], ctx: LoopCtx, reply: ProviderReply, context: number, label: string): Promise<boolean> {
     if (reply.toolCalls.length === 0 || !reply.usage || !shouldAutoCompact(this.settings.autoCompact, this.contextFill(reply.usage), context, this.profile.compactRatio)) return false;
-    return this.compactNow(turns, ctx, label);
+    const compacted = await this.compactNow(turns, ctx, label);
+    // The reply that set it off joins the history after the summary, so its thinking — produced
+    // against the history before — no longer verifies either.
+    if (compacted && this.appendOnly() && reply.raw) reply.raw = withoutThinking(reply.raw);
+    return compacted;
   }
 
   private async compactNow(turns: Turn[], ctx: LoopCtx, label: string): Promise<boolean> {
@@ -1246,6 +1260,9 @@ export class Agent {
     const summarizer: Provider = { send: (system, t, tools) => this.send(t, tools, undefined, system) };
     turns.splice(0, turns.length, ...(await compactTurns(turns, summarizer, undefined, (u) => this.record(u, undefined, false))));
     if (turns.length >= before) return false;
+    // The turns kept after the summary have a new prefix, so their thinking no longer verifies:
+    // Anthropic's advice for client-side compaction is to remove the kept turns' thinking.
+    if (this.appendOnly()) for (const t of turns) if (t.role === "assistant" && t.raw) t.raw = withoutThinking(t.raw);
     ctx.todosLost = true;
     ctx.reads?.clear();
     this.bus.publish({ agentId: this.config.id, type: "warning", payload: `${label} (${before} → ${turns.length} turns)`, time: Date.now() });
@@ -1539,7 +1556,15 @@ export class Agent {
   // maskObservations for why not sooner). Only `turns` — what is sent — changes; the session store
   // keeps the full log of what happened. A masked read can no longer be pointed back to, so the
   // repeat-read record is dropped with it: the next read of that file comes back in full.
+  // A Claude model with preserved thinking needs its history append-only: rewriting an old tool
+  // result invalidates every thinking block after it, and the next request can fail (anthropic.ts
+  // stripThinking). Anthropic's own advice for these models is compaction, not pruning.
+  private appendOnly(): boolean {
+    return familyOf(this.config.provider, this.config.model) === "anthropic";
+  }
+
   private maskOldObservations(turns: Turn[], ctx: LoopCtx): void {
+    if (this.appendOnly()) return;
     const { masked, savedChars } = maskObservations(turns, { highWater: this.profile.maskHighWater });
     if (masked === 0) return;
     ctx.reads?.clear();

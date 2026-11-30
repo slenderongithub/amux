@@ -77,7 +77,11 @@ in one disappears from the others (the core answers by id; a second answer gets 
    (`agent/verify.ts`, with a guard against gaming its own checks), stall detection (`agent/stall.ts`),
    context compaction near the ceiling (`agent/context.ts`; a request a provider still refuses as
    too big has its largest tool results cut to fit, or the history compacted, and is sent again,
-   at most twice, with the window it reported learned), a todo list (`agent/todo.ts`),
+   at most twice, with the window it reported learned; a Claude agent's history is append-only —
+   no masking of old results, and the turns kept after a compaction lose their thinking — because
+   Claude 5.x binds each thinking block to everything before it, and a 400 for one that no longer
+   verifies is answered by stripping the thinking and sending again, `providers/anthropic.ts`),
+   a todo list (`agent/todo.ts`),
    per-model-family steering (`agent/steering.ts`), a PageRank repo map in the system prompt
    (`agent/repomap.ts`), and forks (`spawn_fork`, same tools and permissions, depth-capped).
    A reply that is nothing but one call with broken JSON (a file's quotes unescaped, its lines as
