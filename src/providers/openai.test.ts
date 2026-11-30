@@ -286,3 +286,44 @@ test("a streamed reply's inline thinking never reaches the live deltas", async (
   // llama-server's timings stand in for usage: the cached prefix counts as prompt.
   expect(out.usage).toMatchObject({ inputTokens: 100, outputTokens: 5, cacheReadTokens: 70 });
 });
+
+// Mistral's reasoning models answer with a list of chunks, and want the thinking back next turn.
+test("a reply whose content is a list of thinking and text chunks is read, and its thinking replayed", async () => {
+  const p = new OpenAIProvider("mistral-large-4", "k", "https://api.mistral.ai/v1", undefined, undefined, { vendor: "mistral" });
+  const think = { type: "thinking", thinking: [{ type: "text", text: "17*23: 340+51" }] };
+  withStub(p, reply({ content: [think, { type: "text", text: "391" }], tool_calls: [{ id: "c1", type: "function", function: { name: "read_file", arguments: '{"path":"a"}' } }] }));
+  const out = await p.send("s", [{ role: "user", text: "17*23?" }], []);
+  expect(out.text).toBe("391");
+  expect(out.toolCalls[0]!.name).toBe("read_file");
+  const seen = withStub(p, reply({ content: "ok" }));
+  await p.send("s", [{ role: "user", text: "17*23?" }, { role: "assistant", text: out.text, toolCalls: out.toolCalls, raw: out.raw }, { role: "tool", results: [{ id: "c1", name: "read_file", output: "x" }] }], []);
+  expect(seen.params.messages[2].content).toEqual([think, { type: "text", text: "391" }]);
+  // Another vendor's turn never carries Mistral's chunks.
+  const other = new OpenAIProvider("deepseek-flash", "k", "https://api.deepseek.com", undefined, undefined, { vendor: "deepseek" });
+  const seenOther = withStub(other, reply({ content: "ok" }));
+  await other.send("s", [{ role: "user", text: "q" }, { role: "assistant", text: "391", toolCalls: [], raw: out.raw }], []);
+  expect(seenOther.params.messages[2].content).toBe("391");
+});
+
+test("streamed chunk lists: thinking while it lasts, then plain text", async () => {
+  const p = new OpenAIProvider("mistral-large-4", "k", "https://api.mistral.ai/v1", undefined, undefined, { vendor: "mistral" });
+  const deltas = [
+    [{ type: "thinking", thinking: [{ type: "text", text: "think " }] }],
+    [{ type: "thinking", thinking: [{ type: "text", text: "more" }] }, { type: "text", text: "The " }],
+    "answer.",
+  ];
+  (p as unknown as { client: unknown }).client = {
+    chat: {
+      completions: {
+        create: async () => (async function* () {
+          for (const content of deltas) yield { choices: [{ delta: { content } }] };
+        })(),
+      },
+    },
+  };
+  let live = "";
+  const out = await p.send("s", [{ role: "user", text: "q" }], [], (d) => (live += d));
+  expect(out.text).toBe("The answer.");
+  expect(live).toBe("The answer.");
+  expect(out.raw).toEqual({ openaiReasoning: { vendor: "mistral", chunks: [{ type: "thinking", thinking: [{ type: "text", text: "think more" }] }] } });
+});
