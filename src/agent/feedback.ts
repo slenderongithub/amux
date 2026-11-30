@@ -77,7 +77,7 @@ export function compileCheck(rel: string, content: string): string {
   if (!loader) return "";
   try {
     new Bun.Transpiler({ loader }).transformSync(content);
-    return twiceDeclared(rel, content);
+    return twiceDeclared(rel, content) || readInOwnInit(rel, content);
   } catch (err) {
     const list = ((err as { errors?: unknown[] })?.errors ?? [err]) as { message?: string; position?: { line?: number; column?: number; lineText?: string } }[];
     const shown = list.slice(0, 3).map((m) => {
@@ -87,6 +87,23 @@ export function compileCheck(rel: string, content: string): string {
     });
     return `\n\n[niti: ${rel} won't compile. Fix this before you move on:\n${shown.join("\n")}]`;
   }
+}
+
+// `const available = available(id)`: the new binding hides the function of that name, and reading it
+// in its own initializer throws "Cannot access 'available' before initialization" whenever the line
+// runs. The transpiler accepts it. Gemma 4 12B wrote exactly this in every reservations run, in a
+// function its visible test never called. A name read as a property (`.available`) or inside a
+// function written in the initializer (not run then) doesn't count.
+function readInOwnInit(rel: string, content: string): string {
+  const lines = content.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const m = /\b(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*([^;]*)/.exec(lines[i]!);
+    if (!m || /=>|\bfunction\b|\bclass\b/.test(m[2]!)) continue;
+    const name = m[1]!;
+    if (!new RegExp(`(^|[^.\\w$])${name.replace(/\$/g, "\\$")}(?![\\w$])`).test(m[2]!)) continue;
+    return `\n\n[niti: ${rel} will throw: ${rel}:${i + 1}:1 "${name}" is read in its own declaration, so it throws "Cannot access '${name}' before initialization" when this line runs. If you meant the function or variable already called ${name}, give the new one another name.\n    ${lines[i]!.trim().slice(0, 160)}]`;
+  }
+  return "";
 }
 
 // Bun's transpiler reads a .js file as a script, where a function declared twice is legal; in an ES

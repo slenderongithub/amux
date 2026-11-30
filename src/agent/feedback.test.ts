@@ -227,3 +227,13 @@ test("an import of a path that doesn't exist names the file of that name elsewhe
   // Nothing of that name anywhere: likely about to be written, so nothing is said.
   expect(importCheck(root, "test.js", 'import { x } from "./later.js";\n')).toBe("");
 });
+
+test("a binding read in its own declaration is caught after the write: it always throws", () => {
+  const svc = 'export function available(id) { return 1; }\nexport function reserve(id, n) {\n  const available = available(id);\n  return available - n;\n}\n';
+  expect(compileCheck("src/service.js", svc)).toContain('src/service.js:3:1 "available" is read in its own declaration');
+  // Not the same: a property, a recursive function, another name, a later use.
+  expect(compileCheck("a.js", "const available = item.available;\n")).toBe("");
+  expect(compileCheck("b.js", "const walk = (n) => (n ? walk(n - 1) : 0);\n")).toBe("");
+  expect(compileCheck("c.js", "const availableNow = available(id);\n")).toBe("");
+  expect(compileCheck("d.ts", "let total = 0;\ntotal = total + 1;\n")).toBe("");
+});
