@@ -18,7 +18,8 @@ settings' sections) shows them as separate rounded panels with a gap between, ne
 (project › page), centred in the bar, and opens the project's menu. niti's accent is light blue by
 default, with twelve other pastels round the colour wheel to pick in Settings → Appearance (Iris
 to Aqua): the current page, the chosen tab and the chosen quantization are the accent's fill with dark
-ink. Plan mode is yellow. A quantization's fit is a green, yellow or red label cut into its card's
+ink, and the project graph's folders wear a scheme of the accent's own (`theme.rs graph_palette`: its
+hue first, eight hues 45° apart, each 3:1 on the canvas). Plan mode is yellow. A quantization's fit is a green, yellow or red label cut into its card's
 lower-right corner. Corners are soft and large (10–20px). Pages are minimal: a title and no
 subtitle, lists and tables over decorated cards, nothing shown twice, 14px Inter with JetBrains
 Mono for data. Labels are text on a solid tint (no icons, dots or outlines); primary buttons are

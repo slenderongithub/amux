@@ -86,7 +86,7 @@ fn toggle_open(w: &mut Workspace, key: &str) {
 }
 
 /// The Files pane's width until it is dragged wider (with its half of the gap between the panes).
-pub const FILES_W: f32 = 284.;
+pub const FILES_W: f32 = 248.;
 /// As wide as dragging takes it.
 const FILES_MAX: f32 = 564.;
 
